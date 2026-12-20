@@ -130,6 +130,7 @@ func (a *Agent) handlePrepareStop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	a.trim.hold() // its own fstrim follows; thaw releases after a failed stop
 	res := map[string]any{"preStop": nil, "dockerStopped": 0}
 	if !req.Force && !a.inspect() {
 		if hr := a.runPreStop(r.Context()); hr != nil {
@@ -298,6 +299,7 @@ func (a *Agent) handleFreeze(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid_timeout", "timeoutSeconds must be in 0-600")
 		return
 	}
+	a.trim.hold()
 	if !a.inspect() {
 		a.recordDocker(r.Context(), 2*time.Second) // a fork or deploy from this snapshot starts them again
 	}
@@ -317,6 +319,7 @@ func (a *Agent) handleFreeze(w http.ResponseWriter, r *http.Request) {
 // POST /v1/internal/thaw (idempotent)
 func (a *Agent) handleThaw(w http.ResponseWriter, r *http.Request) {
 	mounts := a.frz.thaw()
+	a.trim.release()
 	if a.unmarkCleanShutdown() { // a failed stop: the machine runs on (Boat: the sandbox stays usable)
 		go a.restartDocker(context.WithoutCancel(r.Context())) // the containers prepare-stop stopped
 	}

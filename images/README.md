@@ -87,7 +87,7 @@ rootfs/<profile>/            files copied verbatim into /
   landscape, fwupd, packagekit, modemmanager, pollinate, ubuntu-pro-client,
   plymouth, needrestart, udisks2.
 * Units masked: wait-online, apt-daily, motd-news, man-db, e2scrub, the
-  fstrim timer (prepare-stop runs fstrim), dpkg-db-backup, pcrphase,
+  fstrim timer (the guest agent trims about hourly and in prepare-stop), dpkg-db-backup, pcrphase,
   console/keyboard setup.
 * Boot: grub timeout 0 even after an unclean shutdown
   (`GRUB_RECORDFAIL_TIMEOUT=0`), `quiet`, serial console on ttyS0.

@@ -98,6 +98,7 @@ func (z *freezer) freeze(a *Agent, timeoutSec int) ([]string, error) {
 		}
 	}
 	z.timer = time.AfterFunc(time.Duration(timeoutSec)*time.Second, func() {
+		a.trim.release()
 		if m := z.thaw(); len(m) > 0 {
 			a.log.Printf("fsfreeze: auto-thawed %v after %ds", m, timeoutSec)
 		}

@@ -92,6 +92,7 @@ type Agent struct {
 	cliSource  string
 	channel    *Channel
 	frz        freezer
+	trim       trimmer
 	fw         firewallState // direct-port rules (URL-012)
 	browser    browserView
 	stopCh     chan struct{} // closed when Run ends
@@ -306,6 +307,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		go a.historyJanitor()
 		if !a.hist.unmonitor {
 			go a.tracer.run(a.stopCh)
+		}
+		if !a.unpriv {
+			go a.trim.loop(a, a.stopCh)
 		}
 	}
 	chDone := make(chan struct{})

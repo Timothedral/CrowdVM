@@ -98,6 +98,14 @@ sandbox disk sizes that add up to `disk × disk-overcommit` (default 4). It stil
 refuses new VMs, and stops downloading snapshots, before it eats into `disk-reserve`
 (default 10G of free space on your drive).
 
+Sandboxes give back the space they free. Their agent runs `fstrim` about once an hour,
+and QEMU then releases those blocks in the sandbox's disk file. Your drive learns that
+the space is free only when the host filesystem under the data directory trims too.
+Without that, an SSD keeps treating the space as used, which slows writes and wears it
+faster (QLC drives the most). Most Linux distributions run `fstrim.timer` weekly; check
+with `systemctl status fstrim.timer` and turn it on with
+`sudo systemctl enable --now fstrim.timer`. Windows and macOS trim by default.
+
 What a node stores: the base image, the disks of its running sandboxes, and a cache of
 the disks of sandboxes it stopped. Layers that periodic snapshots merged away are erased
 right after the merge, and a stopped sandbox's disk is erased one day after the stop

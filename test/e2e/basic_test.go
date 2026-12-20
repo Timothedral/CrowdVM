@@ -243,6 +243,9 @@ func testExec(t *testing.T, c *cluster) {
 		st := c.cli(t, "exec", id, "--status", pid).last()
 		return get(st, "running") == false, fmt.Sprint(st)
 	})
+	// the agent's periodic trim works in the image (issue #22)
+	r = c.cli(t, "exec", id, "sudo ionice -c3 fstrim -a")
+	expect(t, r.code == 0, "periodic trim command: %v", r)
 
 	// run: create, run, delete in one go
 	before := strings.Count(c.cli(t, "list").ok(t).out, `"id":"bx_`)
