@@ -134,6 +134,7 @@ var (
 	_ vm.LazyStarter   = (*Driver)(nil)
 	_ vm.Renamer       = (*Driver)(nil)
 	_ vm.Reticketer    = (*Driver)(nil)
+	_ vm.PIDer         = (*Driver)(nil)
 )
 
 // vmRecord is persisted as vms/<id>/vm.json (0600: holds the guest token).
@@ -802,6 +803,16 @@ func (d *Driver) Status(id string) (proto.VMStatus, bool) {
 		return proto.VMStatus{}, false
 	}
 	return m.st, true
+}
+
+// PID returns the process id of the VM's running qemu (0 = none).
+func (d *Driver) PID(id string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if m := d.vms[id]; m != nil && m.run != nil && m.run.proc != nil && m.run.alive() {
+		return m.run.proc.Pid
+	}
+	return 0
 }
 
 func (d *Driver) List() []proto.VMStatus {

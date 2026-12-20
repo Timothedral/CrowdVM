@@ -103,6 +103,7 @@ type Node struct {
 	lastCap   proto.Capacity    // capacity last sent to the server
 	lastPause PauseState        // effective pause last sent to the server
 	load      bench.LoadSampler // host load for the heartbeat
+	io        ioStats           // disk wear (diskio.go)
 
 	// From the heartbeat response (guarded by mu): what this node earned,
 	// and a running evacuation.
@@ -293,6 +294,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.snapshotLoop(ctx)
 	go n.warmLoop(ctx)
 	go n.keepAwakeLoop(ctx)
+	go n.ioLoop(ctx)
 	if n.bench.RanAt.IsZero() || n.bench.Network.Via == "" {
 		// First run (or joined without a network measurement): benchmark once
 		// connected so the network test can run.

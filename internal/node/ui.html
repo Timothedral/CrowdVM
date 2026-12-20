@@ -169,12 +169,13 @@ ol.steps b { font-weight: 600; }
       <div class="msg" id="limitsmsg"></div>
       <div class="notice warn" id="restartnote" style="display:none; margin-top:12px"></div>
       <div id="meters" style="margin-top:14px"></div>
+      <div class="sub" id="diskio"></div>
     </section>
 
     <section class="wide">
       <h2>Running here</h2>
       <div class="scroll"><table>
-        <thead><tr><th>Sandbox</th><th>State</th><th>Size</th><th>Running for</th><th>Direct</th></tr></thead>
+        <thead><tr><th>Sandbox</th><th>State</th><th>Size</th><th>Running for</th><th>Written</th><th>Direct</th></tr></thead>
         <tbody id="vms"></tbody>
       </table></div>
     </section>
@@ -220,6 +221,9 @@ const num = (v, d = 0) => Number(v || 0).toLocaleString(undefined, {maximumFract
 const gib = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1) + " GiB";
 const bytes = (b) => b < 0 ? "?" : b >= 1<<30 ? (b / (1<<30)).toFixed(2) + " GiB" : (b / (1<<20)).toFixed(1) + " MiB";
 const set = (t) => t && !String(t).startsWith("0001");
+// Disk I/O in decimal units, as drives rate endurance (TBW), and the time it covers.
+const dec = (b) => b >= 1e12 ? (b / 1e12).toFixed(2) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const span = (s) => s < 3600 ? Math.max(1, Math.floor(s / 60)) + " min" : s < 48 * 3600 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days";
 function clock(t) {
   const d = new Date(t), now = new Date();
   const hm = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
@@ -476,6 +480,9 @@ function render(s) {
     meter("Disk (sandbox sizes, thin)", u.diskGiB, cap.diskGiB, (v) => num(v) + " GiB") +
     (s.disk ? meter("Disk (stored)", s.disk.usedBytes, s.disk.budgetGiB * 2 ** 30, bytes) : "") +
     meter("Sandboxes", u.vms, cap.maxSandboxes, (v) => num(v));
+  const io = s.diskIO;
+  $("diskio").textContent = io ? `Disk ${io.device}: ${dec(io.writtenBytes)} written, ${dec(io.readBytes)} read in the last ${span(io.seconds)}. ` +
+    "That is the whole disk, not only sandboxes; writes wear an SSD." : "";
 
   const b = s.benchmark || {}, cs = b.categories || {};
   $("bench").disabled = s.benchmarkRunning;
@@ -506,8 +513,9 @@ function render(s) {
       <td><span class="pill ${v.state === "running" ? "ok" : v.state === "error" ? "bad" : v.state === "stopped" ? "" : "warn"}">${esc(v.state)}</span>${v.error ? `<div class="err">${esc(v.error)}</div>` : ""}</td>
       <td class="num">${esc(v.size.name || "")} <span class="sub">${v.size.vcpu} vCPU · ${gib(v.size.memoryMiB)}</span></td>
       <td>${dur(v.startedAt)}</td>
+      <td>${v.diskIO ? dec(v.diskIO.writtenBytes) + ` <span class="sub">in ${span(v.diskIO.seconds)}</span>` : "—"}</td>
       <td class="mono">${esc(Object.entries(v.direct || {}).map(([k, a]) => k + " " + a).join(", ")) || "—"}</td></tr>`).join("")
-    : `<tr><td colspan="5" class="empty">Nothing runs here right now.</td></tr>`;
+    : `<tr><td colspan="6" class="empty">Nothing runs here right now.</td></tr>`;
   renderLeave(s);
 
   const xs = s.transfers || [];

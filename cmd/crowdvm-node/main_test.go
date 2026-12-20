@@ -99,3 +99,19 @@ func TestUpdateLineAutoUpdate(t *testing.T) {
 		t.Fatal(l)
 	}
 }
+
+func TestStatusDiskIO(t *testing.T) {
+	var out bytes.Buffer
+	s := node.Status{DiskIO: &node.DiskIO{Device: "nvme0n1", WrittenBytes: 4.08e12, ReadBytes: 1.2e9, Seconds: 24*3600 + 120},
+		VMs: []node.VMView{{VMStatus: proto.VMStatus{SandboxID: "bx_a", State: "running"}, DiskIO: &node.DiskIO{WrittenBytes: 350e6, Seconds: 600}},
+			{VMStatus: proto.VMStatus{SandboxID: "bx_b", State: "running"}}}}
+	printStatus(&out, s, true, "")
+	for _, want := range []string{"Disk I/O  4.08 TB written, 1.2 GB read in the last 24 h on nvme0n1", "350 MB in 10 min"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	if ioSpan(3*86400) != "3 days" || ioSpan(20) != "1 min" {
+		t.Error(ioSpan(3*86400), ioSpan(20))
+	}
+}

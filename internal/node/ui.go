@@ -98,6 +98,7 @@ type Status struct {
 	Images              []string                 `json:"images"`
 	SnapshotIntervalSec int                      `json:"snapshotIntervalSec"`
 	Disk                DiskState                `json:"disk"`
+	DiskIO              *DiskIO                  `json:"diskIO,omitempty"` // the data dir's disk; nil when unknown
 	// Local control (filled per request by the UI handler).
 	Authorized     bool              `json:"authorized"`
 	CanRestart     bool              `json:"canRestart"`
@@ -114,7 +115,8 @@ type HostInfo struct {
 
 type VMView struct {
 	proto.VMStatus
-	Size proto.Size `json:"size"`
+	Size   proto.Size `json:"size"`
+	DiskIO *DiskIO    `json:"diskIO,omitempty"` // its qemu process; nil when unknown
 }
 
 func (n *Node) Status() Status {
@@ -136,6 +138,10 @@ func (n *Node) Status() Status {
 	n.mu.Unlock()
 	sort.Slice(vms, func(i, j int) bool { return vms[i].SandboxID < vms[j].SandboxID })
 	sort.Strings(pending)
+	hostIO, vmIO := n.sampleIO()
+	for i := range vms {
+		vms[i].DiskIO = vmIO[vms[i].SandboxID]
+	}
 	total, _ := bench.MemInfo()
 	st := Status{
 		NodeID: c.NodeID, Name: info.Name, Version: Version, Server: c.Server, Driver: info.Driver,
@@ -145,7 +151,7 @@ func (n *Node) Status() Status {
 		Update: upd, ServerOutdated: serverOld,
 		Benchmark: info.Bench, BenchmarkRunning: n.benching.Load(),
 		Capacity: info.Capacity, Usage: n.Usage(), VMs: vms, Transfers: n.Transfers(), Images: info.Images,
-		SnapshotIntervalSec: int(max(n.snapshotInterval(), 0) / time.Second), Disk: n.Disk(),
+		SnapshotIntervalSec: int(max(n.snapshotInterval(), 0) / time.Second), Disk: n.Disk(), DiskIO: hostIO,
 		CanRestart: canRestart, RestartPending: pending,
 		Host: HostInfo{CPUs: runtime.NumCPU(), MemoryMiB: int(total >> 20)},
 	}

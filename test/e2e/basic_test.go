@@ -131,6 +131,24 @@ func testCreate(t *testing.T, c *cluster) {
 	} else if regexp.MustCompile(`(?m)^VmFlags:.* mg\b`).Match(smaps) {
 		t.Errorf("qemu guest RAM is KSM-mergeable")
 	}
+	// The node reports what the sandbox's qemu wrote (booting formats its
+	// data partition, so it wrote something).
+	var st struct {
+		DiskIO *struct{ Device string }
+		VMs    []struct {
+			SandboxID string
+			DiskIO    *struct{ WrittenBytes uint64 }
+		}
+	}
+	must(t, json.Unmarshal([]byte(c.nodeCmd(t, n2, 30*time.Second, "status", "--json")), &st))
+	written := false
+	for _, v := range st.VMs {
+		written = written || v.SandboxID == id && v.DiskIO != nil && v.DiskIO.WrittenBytes > 0
+	}
+	expect(t, written, "crowdvm-node status: no disk writes for %s: %+v", id, st.VMs)
+	if st.DiskIO != nil {
+		t.Logf("data dir disk: %s", st.DiskIO.Device)
+	}
 	// Env vars are also in login shells (ssh / desktop terminals).
 	expectContains(t, c.sh(t, id, `grep -h FOO /etc/profile.d/crowdvm-env.sh ~/.bashrc 2>/dev/null | head -1`), "FOO", "env in profile")
 

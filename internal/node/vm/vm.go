@@ -168,6 +168,13 @@ type ChangeTracker interface {
 	DiskChanged(sandboxID string) (bool, error)
 }
 
+// PIDer is optionally implemented by drivers that run each VM as a host
+// process: PID returns the running VM's process id (0 = none), whose I/O
+// counters the node reports per sandbox.
+type PIDer interface {
+	PID(sandboxID string) int
+}
+
 // Errors returned by drivers (wrapped; test with errors.Is).
 var (
 	ErrNotFound   = errors.New("vm not found")

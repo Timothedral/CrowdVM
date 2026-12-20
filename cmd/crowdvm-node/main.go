@@ -572,21 +572,52 @@ func printStatus(w io.Writer, s node.Status, running bool, ui string) {
 		fmt.Fprintf(w, "Disk      %.1f/%d GiB stored, %.1f GiB free on the host (%d GiB kept free), sandbox sizes may total %gx\n",
 			float64(d.UsedBytes)/(1<<30), d.BudgetGiB, float64(d.FreeBytes)/(1<<30), d.ReserveGiB, d.Overcommit)
 	}
+	if d := s.DiskIO; d != nil {
+		fmt.Fprintf(w, "Disk I/O  %s written, %s read in the last %s on %s (the whole disk, not only sandboxes)\n",
+			decBytes(d.WrittenBytes), decBytes(d.ReadBytes), ioSpan(d.Seconds), d.Device)
+	}
 	if len(s.VMs) > 0 {
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "\nSANDBOX\tSTATE\tSIZE\tDIRECT")
+		fmt.Fprintln(tw, "\nSANDBOX\tSTATE\tSIZE\tWRITTEN\tDIRECT")
 		for _, v := range s.VMs {
 			st := v.State
 			if v.Error != "" {
 				st += " (" + v.Error + ")"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s %dvCPU/%dMiB\t%v\n", v.SandboxID, st, v.Size.Name, v.Size.VCPU, v.Size.MemoryMiB, readableMap(v.Direct))
+			written := "-"
+			if d := v.DiskIO; d != nil {
+				written = decBytes(d.WrittenBytes) + " in " + ioSpan(d.Seconds)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s %dvCPU/%dMiB\t%s\t%v\n", v.SandboxID, st, v.Size.Name, v.Size.VCPU, v.Size.MemoryMiB, written, readableMap(v.Direct))
 		}
 		tw.Flush()
 	}
 	for _, t := range s.Transfers {
 		fmt.Fprintf(w, "Transfer  %s %s %s  %d/%d bytes\n", t.Direction, t.Kind, t.ID, t.Bytes, t.Total)
 	}
+}
+
+// decBytes prints a byte count in decimal units, as drive makers rate
+// endurance (TBW).
+func decBytes(b uint64) string {
+	switch {
+	case b >= 1e12:
+		return fmt.Sprintf("%.2f TB", float64(b)/1e12)
+	case b >= 1e9:
+		return fmt.Sprintf("%.1f GB", float64(b)/1e9)
+	}
+	return fmt.Sprintf("%.0f MB", float64(b)/1e6)
+}
+
+// ioSpan prints the time a DiskIO covers.
+func ioSpan(sec int64) string {
+	switch {
+	case sec < 3600:
+		return fmt.Sprintf("%d min", max(sec/60, 1))
+	case sec < 48*3600:
+		return fmt.Sprintf("%d h", (sec+1800)/3600)
+	}
+	return fmt.Sprintf("%d days", (sec+43200)/86400)
 }
 
 // updateLine says whether this build is current ("" when it is, or the

@@ -106,6 +106,18 @@ faster (QLC drives the most). Most Linux distributions run `fstrim.timer` weekly
 with `systemctl status fstrim.timer` and turn it on with
 `sudo systemctl enable --now fstrim.timer`. Windows and macOS trim by default.
 
+Writes wear SSDs out. A drive is rated for a total it can write (TBW; about 800 TB for
+a 4 TB QLC drive), and build sandboxes can write terabytes a day. `crowdvm-node status`
+and the local page show what the data directory's disk wrote and read in the last 24
+hours, and what each sandbox wrote. The disk figure counts everything on that disk, your
+own programs included. A sandbox's figure is what its QEMU process wrote. Divide the
+rating by the daily writes for a rough lifetime. If it comes out too short, lower
+`max-sandboxes`, set a schedule, or move the data directory to a drive made for heavy
+writes. The figures are Linux only. Until the node has run a day they cover a shorter
+time, or for the disk the time since boot. When the data directory spans several disks
+(RAID, LVM over several drives, multi-device btrfs, ZFS) or sits on no physical disk,
+the disk figure is left out.
+
 What a node stores: the base image, the disks of its running sandboxes, and a cache of
 the disks of sandboxes it stopped. Layers that periodic snapshots merged away are erased
 right after the merge, and a stopped sandbox's disk is erased one day after the stop
