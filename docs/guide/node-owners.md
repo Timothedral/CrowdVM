@@ -271,6 +271,25 @@ own (a systemd "sleep" inhibitor, listed by `systemd-inhibit --list`). Closing a
 laptop's lid still suspends it, and a node without sandboxes sleeps as usual. Turn it
 off with `crowdvm-node config set keep-awake false` and a restart.
 
+On a machine where `sleep.target` is masked the node holds no inhibitor: it cannot
+sleep anyway. On a headless server without a login session, logind refuses the
+inhibitor. The node logs that once and keeps asking quietly every 10 minutes. To
+allow it, add a polkit rule (replace `USER` with the account that runs the node); it
+takes effect within 10 minutes:
+
+```js
+// /etc/polkit-1/rules.d/50-crowdvm-node.rules
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.login1.inhibit-block-sleep" && subject.user == "USER") {
+        return polkit.Result.YES;
+    }
+});
+```
+
+The rule needs polkit 0.106 or newer (Ubuntu 22.04 and Debian 11 ship 0.105). On
+those, on a machine without polkit, or on a server that should never sleep, run
+`sudo systemctl mask sleep.target` instead.
+
 Sandboxes on a node that goes offline for more than 3 minutes are rebuilt on other
 nodes from their latest snapshot. A sandbox pinned to that node (`--node`, labels) is
 not: it waits for the node, and its owner gets a notice. `crowdvm resume <id> --node

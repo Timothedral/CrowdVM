@@ -87,6 +87,12 @@ free and refuses new VMs when less than 2 GiB of headroom is left. Free disk spa
 lower `disk`/`disk-reserve`. A node that is paused, outside its `schedule` or drained
 takes no new sandboxes either; `crowdvm-node status` says which.
 
+**"cannot keep the machine awake: logind refuses the sleep inhibitor".** The node
+runs without a login session, so logind does not let it block sleep. It logs this
+once and goes on hosting. Add the polkit rule from [Node owners](node-owners.md#day-to-day)
+(it takes effect within 10 minutes), or mask sleep on a server that should never
+sleep: `sudo systemctl mask sleep.target`.
+
 **A sandbox cannot reach a service on my LAN.** That is the default egress policy.
 The node owner can open single addresses with `crowdvm-node config set net.allow`
 ([Node owner guide](node-owners.md#network-policy)).
