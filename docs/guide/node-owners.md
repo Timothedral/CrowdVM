@@ -32,13 +32,34 @@ accurate). It measures:
 |---|---|---|---|---|
 | cpu | multi-thread work units/s | 8,000 | 20,000 | 60,000 |
 | memory | total GiB | 8 | 32 | 128 |
-| disk | sequential write MB/s | 300 | 1,000 | 3,000 |
+| disk | write MB/s (see below) | 300 | 1,000 | 3,000 |
 | network | min(down, up) Mbps to the server | 100 | 1,000 | 5,000 |
 | gpu | VRAM GiB | 4 | 8 | 20 |
 
 Below "medium" a dimension is "low". Disk is also "low" with less than 50 GiB free;
 network is "none" when it was not measured; gpu is "none" without a GPU. For scale: a
 Ryzen 7 5700X does about 43,000 CPU units/s, a 4-core laptop about 12,000.
+
+The disk's write MB/s is its sequential write speed, with two limits. Many drives
+write into a fast cache first (QLC and DRAM-less SSDs), so a short sequential test
+says little about a busy sandbox.
+
+- Flushes. The benchmark times random 64 KiB writes that each wait for the disk
+  (fdatasync), 8 at a time next to 8 random reads. That is what a sandbox waits for
+  when it saves a file. The p99 caps the write MB/s at 60,000 ÷ p99 in ms: 20 ms
+  rates like 3,000 MB/s, 60 ms like 1,000, 200 ms like 300. Healthy SSDs measure 5
+  to 15 ms, so their category does not change.
+- Use. On Linux the node watches the disk that holds its data directory (the
+  kernel's counters, no extra writes). When writes wait on the disk for a whole
+  minute (writes in flight 90 % of it, waiting 50 ms on average), what it wrote per
+  second caps its write MB/s. Short bursts, however deep, and minutes in which the
+  disk trims (`fstrim`) do not count. The lowest
+  such rate holds for a week after the disk last fell that low, also across
+  `crowdvm-node bench --quick`; a full `crowdvm-node bench` drops it. A drive that
+  drops to 50 MB/s once its cache is full is rated "low".
+
+`crowdvm-node bench` prints both (`flush p99`, `sustained`). A node updated from a
+build without the flush test runs the disk test again once when it starts.
 
 The overall **score** (0 to 1000) is a weighted mean: cpu 35 %, memory 20 %, disk 20 %,
 network 15 %, gpu 10 %. Each part is log-scaled between a floor and a ceiling. Without

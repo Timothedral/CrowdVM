@@ -22,6 +22,12 @@ func diskFree(dir string) (uint64, error) {
 	return st.Bavail * uint64(st.Bsize), nil
 }
 
+func diskDev(string) string { return "" }
+
+// datasync flushes f like QEMU does for a guest's flush: fsync, not the
+// F_FULLFSYNC of f.Sync on macOS.
+func datasync(f *os.File) error { return unix.Fsync(int(f.Fd())) }
+
 func openUncached(path string) (*os.File, error) { return os.Open(path) }
 
 func gpus(ctx context.Context) []proto.GPUInfo { return nvidiaSMI(ctx, "nvidia-smi") }

@@ -84,6 +84,7 @@ type Node struct {
 	snapEvery atomic.Int64 // ns; <0 disabled
 	drained   atomic.Bool  // the server drained this node
 	benching  atomic.Bool
+	benchSave sync.Mutex // orders writes of benchmark.json
 
 	guestHTTP *http.Transport
 
@@ -306,7 +307,10 @@ func (n *Node) Run(ctx context.Context) error {
 				_, _ = n.RunBenchmark(ctx, false)
 			}
 		}()
+	} else if n.bench.Disk.SyncWriteP99Ms == 0 {
+		go n.remeasureDisk(ctx)
 	}
+	go n.diskWatchLoop(ctx)
 	n.connectLoop(ctx)
 	return nil
 }
@@ -833,13 +837,77 @@ func (n *Node) RunBenchmark(ctx context.Context, quick bool) (proto.Benchmark, e
 	}
 	b := bench.Run(ctx, o)
 	n.mu.Lock()
+	// A quick run keeps what the disk sustained in use: it wrote into an
+	// empty cache again. A full run starts the disk's rating afresh, e.g.
+	// after the data dir moved to another disk.
+	if quick {
+		b.Disk.SustainedWriteMBps, b.Disk.SustainedAt = n.bench.Disk.SustainedWriteMBps, n.bench.Disk.SustainedAt
+		bench.Score(&b)
+	}
 	n.bench = b
 	n.infoDirty = true
 	n.mu.Unlock()
-	if err := SaveBenchmark(c.DataDir, b); err != nil {
+	n.saveBenchmark()
+	return b, nil
+}
+
+// remeasureDisk runs the disk test again for a benchmark stored by an older
+// build, which has no flush latency, so this node is rated like freshly
+// benchmarked ones.
+func (n *Node) remeasureDisk(ctx context.Context) {
+	if !n.benching.CompareAndSwap(false, true) {
+		return
+	}
+	defer n.benching.Store(false)
+	d, err := bench.Disk(ctx, n.config().DataDir, bench.DiskBytes)
+	if err != nil {
+		n.log.Warn("bench: disk", "err", err)
+		return
+	}
+	n.log.Info(fmt.Sprintf("bench: disk: write %.0f MB/s, flushed write p99 %.1f ms", d.WriteMBps, d.SyncWriteP99Ms))
+	n.mu.Lock()
+	d.SustainedWriteMBps, d.SustainedAt = n.bench.Disk.SustainedWriteMBps, n.bench.Disk.SustainedAt
+	n.bench.Disk = d
+	bench.Score(&n.bench)
+	n.infoDirty = true
+	n.mu.Unlock()
+	n.saveBenchmark()
+}
+
+// diskWatchLoop rates the data dir's disk by what it sustains: a disk that
+// stays saturated with writes for a minute is rated by the rate it wrote,
+// however fast the benchmark wrote into its cache (issue 24).
+func (n *Node) diskWatchLoop(ctx context.Context) {
+	for {
+		mbps, ok := bench.Watch(ctx, n.config().DataDir, time.Minute)
+		if ctx.Err() != nil {
+			return
+		}
+		n.mu.Lock()
+		changed := !n.bench.RanAt.IsZero() && bench.Sustain(&n.bench, mbps, ok, time.Now())
+		n.infoDirty = n.infoDirty || changed
+		disk := n.bench.Categories["disk"]
+		n.mu.Unlock()
+		if !changed {
+			continue
+		}
+		if ok {
+			n.log.Warn("disk saturated with writes: rated by what it sustained", "writeMBps", int(mbps), "disk", disk)
+		}
+		n.saveBenchmark()
+	}
+}
+
+// saveBenchmark writes the current benchmark to <dataDir>/benchmark.json.
+func (n *Node) saveBenchmark() {
+	n.benchSave.Lock()
+	defer n.benchSave.Unlock()
+	n.mu.Lock()
+	b := n.bench
+	n.mu.Unlock()
+	if err := SaveBenchmark(n.config().DataDir, b); err != nil {
 		n.log.Warn("save benchmark", "err", err)
 	}
-	return b, nil
 }
 
 func hostOf(server string) string {

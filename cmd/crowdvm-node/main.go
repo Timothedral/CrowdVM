@@ -476,7 +476,14 @@ func printBench(w io.Writer, b proto.Benchmark) {
 	cat := b.Categories
 	fmt.Fprintf(tw, "CPU\t%s, %d cores / %d threads\tsingle %.0f, multi %.0f units/s\t%s\n", b.CPU.Model, b.CPU.Cores, b.CPU.Threads, b.CPU.SingleScore, b.CPU.MultiScore, cat["cpu"])
 	fmt.Fprintf(tw, "Memory\t%.1f GiB total, %.1f GiB available\t%.1f GB/s copy\t%s\n", float64(b.Memory.TotalMiB)/1024, float64(b.Memory.AvailableMiB)/1024, b.Memory.BandwidthMBps/1000, cat["memory"])
-	fmt.Fprintf(tw, "Disk\t%.0f GiB free (%s)\twrite %.0f MB/s, read %.0f MB/s\t%s\n", b.Disk.FreeGiB, b.Disk.Path, b.Disk.WriteMBps, b.Disk.ReadMBps, cat["disk"])
+	disk := fmt.Sprintf("write %.0f MB/s, read %.0f MB/s", b.Disk.WriteMBps, b.Disk.ReadMBps)
+	if b.Disk.SyncWriteP99Ms > 0 {
+		disk += fmt.Sprintf(", flush p99 %.1f ms", b.Disk.SyncWriteP99Ms)
+	}
+	if b.Disk.SustainedWriteMBps > 0 {
+		disk += fmt.Sprintf(", sustained %.0f MB/s", b.Disk.SustainedWriteMBps)
+	}
+	fmt.Fprintf(tw, "Disk\t%.0f GiB free (%s)\t%s\t%s\n", b.Disk.FreeGiB, b.Disk.Path, disk, cat["disk"])
 	if b.Network.DownMbps > 0 {
 		fmt.Fprintf(tw, "Network\tvia %s, %.2f ms\tdown %.0f Mbps, up %.0f Mbps\t%s\n", b.Network.Via, b.Network.LatencyMs, b.Network.DownMbps, b.Network.UpMbps, cat["network"])
 	} else {

@@ -58,7 +58,7 @@ func Run(ctx context.Context, o Options) proto.Benchmark {
 	if err != nil {
 		logf("disk: %v", err)
 	}
-	logf("disk: %.1f GiB free, write %.0f MB/s, read %.0f MB/s", b.Disk.FreeGiB, b.Disk.WriteMBps, b.Disk.ReadMBps)
+	logf("disk: %.1f GiB free, write %.0f MB/s, read %.0f MB/s, flushed write p50 %.1f ms, p99 %.1f ms", b.Disk.FreeGiB, b.Disk.WriteMBps, b.Disk.ReadMBps, b.Disk.SyncWriteP50Ms, b.Disk.SyncWriteP99Ms)
 
 	if o.Client != nil && o.ServerURL != "" {
 		b.Network, err = Network(ctx, o.Client, o.ServerURL, o.Header, o.HostHint, d.net)
@@ -84,6 +84,9 @@ func Run(ctx context.Context, o Options) proto.Benchmark {
 	return b
 }
 
+// DiskBytes is what the full disk test writes sequentially.
+const DiskBytes = 512 << 20
+
 type phaseDurations struct {
 	cpu, mem, net time.Duration
 	diskBytes     int64
@@ -93,7 +96,7 @@ func durations(quick bool) phaseDurations {
 	if quick {
 		return phaseDurations{cpu: 300 * time.Millisecond, mem: 300 * time.Millisecond, net: 500 * time.Millisecond, diskBytes: 64 << 20}
 	}
-	return phaseDurations{cpu: 1500 * time.Millisecond, mem: 1000 * time.Millisecond, net: 2 * time.Second, diskBytes: 512 << 20}
+	return phaseDurations{cpu: 1500 * time.Millisecond, mem: 1000 * time.Millisecond, net: 2 * time.Second, diskBytes: DiskBytes}
 }
 
 // threads returns the logical CPU count.

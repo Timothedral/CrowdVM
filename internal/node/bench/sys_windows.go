@@ -91,12 +91,17 @@ func diskFree(dir string) (uint64, error) {
 	return free, nil
 }
 
+func diskDev(string) string { return "" }
+
+func datasync(f *os.File) error { return f.Sync() }
+
 func openUncached(path string) (*os.File, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
-	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil,
+	// FILE_SHARE_WRITE: the disk test still holds the file open for writing.
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_NO_BUFFERING|windows.FILE_FLAG_SEQUENTIAL_SCAN, 0)
 	if err != nil {
 		return os.Open(path)

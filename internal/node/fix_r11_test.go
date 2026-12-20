@@ -128,7 +128,7 @@ func startR11(t *testing.T) (*harness, *r11Driver) {
 	h.cfg = cfg
 	h.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	h.node = New(cfg, d, h.log)
-	h.node.bench = proto.Benchmark{RanAt: time.Now(), Tier: "gold", Score: 600, Network: proto.NetworkBench{Via: "lan"}}
+	h.node.bench = proto.Benchmark{RanAt: time.Now(), Tier: "gold", Score: 600, Network: proto.NetworkBench{Via: "lan"}, Disk: proto.DiskBench{SyncWriteP99Ms: 1}}
 	if err := Join(context.Background(), cfg, h.srv.srv.URL, "join-tok", h.node.Info()); err != nil {
 		t.Fatal(err)
 	}

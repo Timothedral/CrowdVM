@@ -9,12 +9,13 @@ import (
 // Category thresholds (lower bound of each tier; below "medium" is "low").
 // CPU uses the multi-thread score in work units/s (see cpu.go; a Ryzen 7 5700X
 // does ~3,400 single / ~43,000 multi, a 4-core laptop ~12,000 multi). GPU uses VRAM. Disk
-// uses sequential write. Network uses min(down, up).
+// uses DiskMBps: sequential write, capped by flush latency and by what the
+// disk sustained in use. Network uses min(down, up).
 //
 //	dimension  unit          medium   high     extreme
 //	cpu        units/s       8,000    20,000   60,000
 //	memory     total GiB     8        32       128
-//	disk       write MB/s    300      1,000    3,000      (and "low" if < 50 GiB free)
+//	disk       DiskMBps      300      1,000    3,000      (and "low" if < 50 GiB free)
 //	network    Mbps          100      1,000    5,000      ("none" when not measured)
 //	gpu        VRAM GiB      4        8        20         ("none" without a GPU, "low" below 4)
 //
@@ -42,6 +43,7 @@ var Thresholds = map[string][3]float64{
 func Score(b *proto.Benchmark) {
 	memGiB := float64(b.Memory.TotalMiB) / 1024
 	netMbps := math.Min(b.Network.DownMbps, b.Network.UpMbps)
+	diskMBps := DiskMBps(b.Disk)
 	var vramGiB float64
 	for _, g := range b.GPUs {
 		vramGiB = math.Max(vramGiB, float64(g.VRAMMiB)/1024)
@@ -50,7 +52,7 @@ func Score(b *proto.Benchmark) {
 	b.Categories = map[string]string{
 		"cpu":     category("cpu", b.CPU.MultiScore),
 		"memory":  category("memory", memGiB),
-		"disk":    category("disk", b.Disk.WriteMBps),
+		"disk":    category("disk", diskMBps),
 		"network": category("network", netMbps),
 		"gpu":     category("gpu", vramGiB),
 	}
@@ -71,7 +73,7 @@ func Score(b *proto.Benchmark) {
 	}
 	s := 0.35*sub(b.CPU.MultiScore, 1000, 120000) +
 		0.20*sub(memGiB, 2, 256) +
-		0.20*sub(b.Disk.WriteMBps, 50, 5000) +
+		0.20*sub(diskMBps, 50, 5000) +
 		0.15*sub(netMbps, 10, 10000) +
 		0.10*gpuSub
 	switch b.Virtualization.Accel {
@@ -92,6 +94,30 @@ func Score(b *proto.Benchmark) {
 	default:
 		b.Tier = "platinum"
 	}
+}
+
+// syncWriteMBps converts the p99 latency of a flushed write (ms) to the
+// write rate it rates like: 20 ms like 3,000 MB/s (extreme), 60 ms like
+// 1,000 (high), 200 ms like 300 (medium). A SATA SSD and a DRAM-less NVMe
+// measured 5 to 14 ms, also on a machine in use, so healthy SSDs keep
+// their rating; disks whose flushes stall for hundreds of ms are rated
+// down: a fast sequential write into a drive's cache says little about a
+// sandbox that waits that long.
+const syncWriteMBps = 60000
+
+// DiskMBps is the write rate the disk is rated by: the sequential write,
+// but no more than its flush latency and the rate it sustained while
+// saturated in use allow. Results without those (older nodes) rate as
+// before.
+func DiskMBps(d proto.DiskBench) float64 {
+	m := d.WriteMBps
+	if d.SyncWriteP99Ms > 0 {
+		m = min(m, syncWriteMBps/d.SyncWriteP99Ms)
+	}
+	if d.SustainedWriteMBps > 0 {
+		m = min(m, d.SustainedWriteMBps)
+	}
+	return m
 }
 
 func category(dim string, v float64) string {

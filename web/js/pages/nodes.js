@@ -235,7 +235,7 @@ function nodeCard(n, manage) {
         metric('CPU', b.cpu ? `${b.cpu.cores}c / ${b.cpu.threads}t` : '—', h('span.truncate', { title: b.cpu?.model, style: { display: 'block' } }, b.cpu?.model || '')),
         metric('CPU score', b.cpu ? `${num(b.cpu.singleScore / 1000, 1)}k` : '—', b.cpu ? `${num(b.cpu.multiScore / 1000, 0)}k multi` : ''),
         metric('Memory', b.memory ? mib(b.memory.totalMiB) : '—', b.memory?.bandwidthMBps ? `${num(b.memory.bandwidthMBps / 1000, 1)} GB/s` : ''),
-        metric('Disk', b.disk ? `${num(b.disk.readMBps)} / ${num(b.disk.writeMBps)}` : '—', 'MB/s read / write'),
+        metric('Disk', b.disk ? `${num(b.disk.readMBps)} / ${num(b.disk.writeMBps)}` : '—', b.disk?.sustainedWriteMBps ? `MB/s read / write · sustains ${num(b.disk.sustainedWriteMBps)}` : b.disk?.syncWriteP99Ms ? `MB/s read / write · flush ${num(b.disk.syncWriteP99Ms, 1)} ms` : 'MB/s read / write'),
         metric('Network', b.network ? `${num(b.network.downMbps)}↓ ${num(b.network.upMbps)}↑` : '—', b.network ? `Mbps · ${num(b.network.latencyMs, 1)} ms · ${b.network.via || ''}` : ''),
         metric('GPU', gpu ? h('span.truncate', { title: gpu.model, style: { display: 'block' } }, gpu.model) : h('span.faint', 'none'), gpu ? `${pt.length ? 'passed through' : mib(gpu.vramMiB)}${gpus.length > 1 ? ` · +${gpus.length - 1}` : ''}` : virt.nested ? 'nested virt' : '')),
       h('div.bars',

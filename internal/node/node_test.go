@@ -67,7 +67,7 @@ func start(t *testing.T, edit func(*Config)) *harness {
 	}
 	h.log = log
 	h.node = New(cfg, h.drv, log)
-	h.node.bench = proto.Benchmark{RanAt: time.Now(), Tier: "gold", Score: 600, Network: proto.NetworkBench{Via: "lan"}} // skip the real benchmark
+	h.node.bench = proto.Benchmark{RanAt: time.Now(), Tier: "gold", Score: 600, Network: proto.NetworkBench{Via: "lan"}, Disk: proto.DiskBench{SyncWriteP99Ms: 1}} // skip the real benchmark
 
 	if err := Join(context.Background(), cfg, h.srv.srv.URL, "join-tok", h.node.Info()); err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func (h *harness) restart(t *testing.T) {
 	t.Helper()
 	h.stop()
 	h.node = New(h.cfg, h.drv, h.log)
-	h.node.bench = proto.Benchmark{RanAt: time.Now(), Tier: "gold", Score: 600, Network: proto.NetworkBench{Via: "lan"}}
+	h.node.bench = proto.Benchmark{RanAt: time.Now(), Tier: "gold", Score: 600, Network: proto.NetworkBench{Via: "lan"}, Disk: proto.DiskBench{SyncWriteP99Ms: 1}}
 	h.run(t)
 }
 

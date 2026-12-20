@@ -54,6 +54,10 @@ func testNodes(t *testing.T, c *cluster) {
 	n1 := c.nodes[0]
 	info := c.cli(t, "nodes", "info", n1.id).ok(t).last()
 	expect(t, gets(info, "node.id") == n1.id || gets(info, "id") == n1.id, "nodes info: %v", info)
+	// The disk is also rated by how long its flushes take (issue 24).
+	if p99, _ := get(info, "node.benchmark.disk.syncWriteP99Ms").(float64); p99 <= 0 {
+		t.Errorf("node 1: no flushed write latency in the benchmark: %v", get(info, "node.benchmark.disk"))
+	}
 
 	// Labels (set by the harness for placement tests) are visible.
 	expect(t, gets(info, "node.labels.zone") == "a" || gets(info, "labels.zone") == "a", "node 1 labels: %v", info)

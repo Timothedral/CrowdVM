@@ -500,7 +500,7 @@ function render(s) {
     const rows = [
       ["CPU", `${esc(b.cpu.model)}<br><span class="sub">${b.cpu.cores} cores / ${b.cpu.threads} threads · single ${num(b.cpu.singleScore)} · multi ${num(b.cpu.multiScore)} units/s</span>`, cs.cpu],
       ["Memory", `${gib(b.memory.totalMiB)} <span class="sub">(${gib(b.memory.availableMiB)} free) · ${num(b.memory.bandwidthMBps / 1000, 1)} GB/s copy</span>`, cs.memory],
-      ["Disk", `${num(b.disk.freeGiB)} GiB free <span class="sub">· write ${num(b.disk.writeMBps)} MB/s · read ${num(b.disk.readMBps)} MB/s</span>`, cs.disk],
+      ["Disk", `${num(b.disk.freeGiB)} GiB free <span class="sub">· write ${num(b.disk.writeMBps)} MB/s · read ${num(b.disk.readMBps)} MB/s${b.disk.syncWriteP99Ms ? ` · flush p99 ${num(b.disk.syncWriteP99Ms, 1)} ms` : ""}${b.disk.sustainedWriteMBps ? ` · sustained ${num(b.disk.sustainedWriteMBps)} MB/s` : ""}</span>`, cs.disk],
       ["Network", n.downMbps ? `${num(n.downMbps)} ↓ / ${num(n.upMbps)} ↑ Mbps <span class="sub">· ${num(n.latencyMs, 2)} ms · ${esc(n.via)}</span>` : `<span class="sub">not measured</span>`, cs.network],
       ["GPU", gpus, cs.gpu],
       ["Virtualization", `${esc(v.accel)}${v.nested ? " · nested" : ""} <span class="sub">${v.qemu ? "· QEMU " + esc(v.qemu) : "· QEMU not found"}</span>`, ["kvm","whpx","hvf"].includes(v.accel) ? "high" : v.accel === "tcg" ? "low" : "none"],

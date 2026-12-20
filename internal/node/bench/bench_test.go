@@ -40,7 +40,7 @@ func TestRunQuick(t *testing.T) {
 	if b.CPU.SingleScore <= 0 || b.CPU.MultiScore < b.CPU.SingleScore || b.Memory.TotalMiB <= 0 {
 		t.Fatalf("bad cpu/mem: %+v %+v", b.CPU, b.Memory)
 	}
-	if b.Disk.WriteMBps <= 0 || b.Disk.ReadMBps <= 0 {
+	if b.Disk.WriteMBps <= 0 || b.Disk.ReadMBps <= 0 || b.Disk.SyncWriteP50Ms <= 0 || b.Disk.SyncWriteP99Ms < b.Disk.SyncWriteP50Ms {
 		t.Fatalf("bad disk: %+v", b.Disk)
 	}
 	if b.Network.Via != "loopback" || b.Network.DownMbps <= 0 || b.Network.UpMbps <= 0 {

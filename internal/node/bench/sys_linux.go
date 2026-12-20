@@ -5,6 +5,7 @@ package bench
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,6 +81,38 @@ func diskFree(dir string) (uint64, error) {
 	}
 	return st.Bavail * uint64(st.Bsize), nil
 }
+
+// diskDev returns the sysfs dir of the disk that holds dir, "" on
+// filesystems without a block device (zfs, tmpfs).
+func diskDev(dir string) string {
+	var st unix.Stat_t
+	if unix.Stat(dir, &st) != nil {
+		return ""
+	}
+	sys := func(dev uint64) string {
+		return fmt.Sprintf("/sys/dev/block/%d:%d", unix.Major(dev), unix.Minor(dev))
+	}
+	dev, err := filepath.EvalSymlinks(sys(uint64(st.Dev)))
+	if err != nil {
+		// btrfs gives each subvolume a device number of its own: take the
+		// device the filesystem is mounted from.
+		mi, _ := os.ReadFile("/proc/self/mountinfo")
+		abs, _ := filepath.Abs(dir)
+		if real, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = real
+		}
+		if unix.Stat(mountSource(string(mi), abs), &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFBLK {
+			return ""
+		}
+		if dev, err = filepath.EvalSymlinks(sys(uint64(st.Rdev))); err != nil {
+			return ""
+		}
+	}
+	return wholeDisk(dev)
+}
+
+// datasync flushes f's data like QEMU does for a guest's flush.
+func datasync(f *os.File) error { return unix.Fdatasync(int(f.Fd())) }
 
 func openUncached(path string) (*os.File, error) {
 	f, err := os.Open(path)

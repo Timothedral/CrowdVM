@@ -62,13 +62,13 @@ func TestBenchLocalQuick(t *testing.T) {
 
 func TestPrintBench(t *testing.T) {
 	b := proto.Benchmark{CPU: proto.CPUBench{Model: "X", Cores: 4, Threads: 8, SingleScore: 3000, MultiScore: 20000},
-		Memory: proto.MemoryBench{TotalMiB: 16384}, Disk: proto.DiskBench{FreeGiB: 100, WriteMBps: 1500},
+		Memory: proto.MemoryBench{TotalMiB: 16384}, Disk: proto.DiskBench{FreeGiB: 100, WriteMBps: 1500, SyncWriteP99Ms: 6.5, SustainedWriteMBps: 40},
 		GPUs: []proto.GPUInfo{{Vendor: "nvidia", Model: "RTX", VRAMMiB: 8192}}, Virtualization: proto.VirtInfo{Accel: "kvm"}}
 	bench.Score(&b)
 	var buf bytes.Buffer
 	printBench(&buf, b)
 	out := buf.String()
-	for _, want := range []string{"RTX", "not measured", "tier", "kvm"} {
+	for _, want := range []string{"RTX", "not measured", "tier", "kvm", "flush p99 6.5 ms, sustained 40 MB/s"} {
 		if !strings.Contains(strings.ToLower(out), strings.ToLower(want)) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

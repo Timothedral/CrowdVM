@@ -351,6 +351,17 @@ type DiskBench struct {
 	FreeGiB   float64 `json:"freeGiB"`
 	WriteMBps float64 `json:"writeMBps"`
 	ReadMBps  float64 `json:"readMBps"`
+	// SyncWriteP50Ms, SyncWriteP99Ms: latency of a random 64 KiB write
+	// plus flush (fdatasync), 8 at a time next to 8 random reads; 0 = not
+	// measured (older nodes).
+	SyncWriteP50Ms float64 `json:"syncWriteP50Ms,omitempty"`
+	SyncWriteP99Ms float64 `json:"syncWriteP99Ms,omitempty"`
+	// SustainedWriteMBps: the lowest write rate of a minute in which writes
+	// waited on this disk all the time (Linux), at SustainedAt; kept for a
+	// week after it was last reached or until a full benchmark. 0 = never
+	// seen.
+	SustainedWriteMBps float64   `json:"sustainedWriteMBps,omitempty"`
+	SustainedAt        time.Time `json:"sustainedAt,omitzero"`
 }
 
 type NetworkBench struct {
