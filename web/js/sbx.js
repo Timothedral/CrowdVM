@@ -9,7 +9,6 @@ export function normalizeNode(n) {
   const b = { ...(n.benchmark || i.benchmark || {}) };
   b.tier ??= n.tier; b.score ??= n.score; b.categories ??= n.categories;
   if (!b.virtualization) b.virtualization = { accel: n.accel, nested: n.nested };
-  if (!b.gpus && typeof n.gpus === 'number') b.gpus = Array.from({ length: n.gpus }, () => ({ model: 'GPU' }));
   return {
     ...n,
     owner: n.owner || n.ownerLogin || null,

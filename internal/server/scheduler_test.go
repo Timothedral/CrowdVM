@@ -15,7 +15,7 @@ func TestSchedulerPlacement(t *testing.T) {
 		t.Fatalf("no nodes: %s", r)
 	}
 	gpuBench := &proto.Benchmark{Tier: "gold", Score: 800, Categories: map[string]string{"cpu": "high", "gpu": "high"},
-		GPUs: []proto.GPUInfo{{Vendor: "nvidia", Model: "RTX"}}}
+		GPUs: []proto.GPUInfo{{Vendor: "nvidia", Model: "RTX"}, {Vendor: "other", Model: "ASPEED Graphics Family", Driver: "ast"}}}
 	small := env.StartNode(servertest.NodeOptions{Name: "small", Capacity: proto.Capacity{VCPU: 4, MemoryMiB: 8192, DiskGiB: 200, MaxSandboxes: 4}, Labels: map[string]string{"zone": "a"}})
 	gpu := env.StartNode(servertest.NodeOptions{Name: "gpu", Capacity: proto.Capacity{VCPU: 32, MemoryMiB: 131072, DiskGiB: 2000}, Bench: gpuBench, Labels: map[string]string{"zone": "b"},
 		PassthroughGPUs: []proto.PassthroughGPU{{Address: "0000:01:00.0", Vendor: "nvidia", Model: "RTX"}}})
@@ -67,6 +67,14 @@ func TestSchedulerPlacement(t *testing.T) {
 	r := env.Do(key, "GET", "/api/v1/nodes", nil)
 	if r.Status != 200 || r.Str("summary.online") != "2" || len(r.Get("nodes").([]any)) != 2 {
 		t.Fatalf("nodes: %s", r)
+	}
+	// gpus counts the GPUs a sandbox can get (passed through), not every
+	// detected display device such as the board's BMC VGA (issue #25).
+	for _, n := range r.Get("nodes").([]any) {
+		n := n.(map[string]any)
+		if want := map[string]float64{small.ID: 0, gpu.ID: 1}[n["id"].(string)]; n["gpus"] != want {
+			t.Fatalf("node %s gpus = %v, want %v", n["name"], n["gpus"], want)
+		}
 	}
 	if r := env.Do(key, "GET", "/api/v1/nodes/"+small.ID, nil); r.Str("node.reserved.vcpu") != "4" || r.Str("node.free.vcpu") != "0" {
 		t.Fatalf("node detail: %s", r)

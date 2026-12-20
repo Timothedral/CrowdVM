@@ -36,7 +36,7 @@ export default async function (ctx) {
     const on = nodes.filter((n) => n.online);
     const cap = (k) => on.reduce((s, n) => s + (n.info?.capacity?.[k] || 0), 0);
     const use = (k) => on.reduce((s, n) => s + (n.usage?.[k] || 0), 0);
-    const gpus = on.reduce((s, n) => s + (n.info?.benchmark?.gpus?.length || 0), 0);
+    const gpus = on.reduce((s, n) => s + (n.gpus || 0), 0);
     patch(stats, nodes, () => h('div.grid.cols-4',
       h('div.card.stat', h('span.k', icon('server', 'sm'), 'Nodes online'), h('span.v', on.length, h('small', ` / ${nodes.length}`)), h('span.d', gpus ? plural(gpus, 'GPU') + ' in the pool' : 'No GPUs in the pool')),
       h('div.card.stat', h('span.k', icon('cpu', 'sm'), 'vCPU in use'), h('span.v', use('vcpu'), h('small', ` / ${cap('vcpu')}`)), h('div.bar', h('span', { style: { width: `${pct(use('vcpu'), cap('vcpu'))}%` } }))),
@@ -217,7 +217,8 @@ function nodeCard(n, manage) {
   const info = n.info || {}, b = info.benchmark || {}, cap = info.capacity || {}, use = n.usage || {};
   const cats = b.categories || {};
   const owner = typeof n.owner === 'string' ? n.owner : n.owner?.displayName || n.owner?.login || n.owner?.name || n.ownerLogin;
-  const gpu = (b.gpus || [])[0];
+  // A node that passes GPUs through lends only those; the benchmark also lists devices like a BMC's VGA.
+  const pt = info.gpus || [], gpus = pt.length ? pt : b.gpus || [], gpu = gpus[0];
   const virt = b.virtualization || {};
   const metric = (k, v, sub) => h('div', h('div.k', k), h('div.v', v), sub ? h('div.k', sub) : null);
   return h('article.card.node', { class: n.online ? '' : 'offline', 'aria-label': `${n.name}, ${n.online ? 'online' : 'offline'}` },
@@ -236,7 +237,7 @@ function nodeCard(n, manage) {
         metric('Memory', b.memory ? mib(b.memory.totalMiB) : '—', b.memory?.bandwidthMBps ? `${num(b.memory.bandwidthMBps / 1000, 1)} GB/s` : ''),
         metric('Disk', b.disk ? `${num(b.disk.readMBps)} / ${num(b.disk.writeMBps)}` : '—', 'MB/s read / write'),
         metric('Network', b.network ? `${num(b.network.downMbps)}↓ ${num(b.network.upMbps)}↑` : '—', b.network ? `Mbps · ${num(b.network.latencyMs, 1)} ms · ${b.network.via || ''}` : ''),
-        metric('GPU', gpu ? h('span.truncate', { title: gpu.model, style: { display: 'block' } }, gpu.model) : h('span.faint', 'none'), gpu ? `${mib(gpu.vramMiB)}${(b.gpus || []).length > 1 ? ` · +${b.gpus.length - 1}` : ''}` : virt.nested ? 'nested virt' : '')),
+        metric('GPU', gpu ? h('span.truncate', { title: gpu.model, style: { display: 'block' } }, gpu.model) : h('span.faint', 'none'), gpu ? `${pt.length ? 'passed through' : mib(gpu.vramMiB)}${gpus.length > 1 ? ` · +${gpus.length - 1}` : ''}` : virt.nested ? 'nested virt' : '')),
       h('div.bars',
         meter('vCPU', use.vcpu, cap.vcpu),
         meter('Memory', use.memoryMiB, cap.memoryMiB, mib),

@@ -126,6 +126,7 @@ needs your `net.allow`.
 ## GPUs
 
 The benchmark lists your GPUs, but a sandbox only gets one you pass through to it.
+Once you pass GPUs through, the server and the dashboard count and show only those.
 `crowdvm new --gpu` lands only on nodes with a free passed-through GPU, one sandbox per
 GPU. Passthrough uses VFIO, so the GPU belongs to the sandbox while it runs: your desktop
 can't use it, so lend a second GPU, not the one your screen runs on. Linux only.
