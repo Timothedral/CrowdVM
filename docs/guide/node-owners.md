@@ -83,6 +83,16 @@ real load: while your own programs keep the CPU busy or use the memory, new sand
 go to other nodes first, and none start here while memory is short. Running sandboxes
 are not moved.
 
+Sandbox RAM is kept out of KSM, the Linux kernel's merging of equal memory pages
+(often turned on by a `qemu-kvm` or `ksm` service). Scanning it costs CPU and kernel
+memory, and pages merged across sandboxes let one sandbox learn about another's memory
+through timing. `crowdvm-node config set mem-merge true` turns merging back on, which
+can save memory when many sandboxes run the same image. Only turn it on if you trust
+everyone whose sandboxes run on the node. The setting applies after a restart, to
+sandboxes that start after it. For the same reason, a sandbox that was already running
+when the node was updated stays mergeable until it is stopped and resumed. Sandboxes
+with a passed-through GPU are never merged: VFIO pins their RAM.
+
 Disks are thin: a sandbox only uses the space it wrote. The node therefore accepts
 sandbox disk sizes that add up to `disk × disk-overcommit` (default 4). It still
 refuses new VMs, and stops downloading snapshots, before it eats into `disk-reserve`

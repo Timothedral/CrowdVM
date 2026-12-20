@@ -95,6 +95,12 @@ func TestPCIList(t *testing.T) {
 	if err := c.Set("gpu.passthrough", "0b:00.0"); err != nil || c.GPU.Passthrough[0] != "0000:0b:00.0" {
 		t.Fatalf("set: %v %+v", err, c.GPU)
 	}
+	if v, _ := c.Get("mem-merge"); v != "false" {
+		t.Fatalf("mem-merge default %q", v)
+	}
+	if err := c.Set("mem-merge", "true"); err != nil || !c.MemMerge {
+		t.Fatalf("mem-merge: %v", err)
+	}
 	if v, _ := c.Get("gpu.virgl"); v != "off" {
 		t.Fatalf("virgl default %q", v)
 	}

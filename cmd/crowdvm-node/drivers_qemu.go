@@ -30,6 +30,7 @@ func init() {
 			GuestBinary: cfg.GuestBinaryPath(),
 			CLIBinary:   cfg.CLIBinaryPath(),
 			NoNested:    cfg.NoNested,
+			MemMerge:    cfg.MemMerge,
 			Net:         cfg.Net.Mode,
 			NetPolicy:   netstack.Policy{AllowLAN: cfg.Net.AllowLAN, Allow: allow, Deny: deny},
 			ServerAddr:  cfg.ServerAddr(),

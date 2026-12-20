@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -121,6 +122,15 @@ func testCreate(t *testing.T, c *cluster) {
 		t.Errorf("MemTotal %s MiB, want ~4096", lines[2])
 	}
 	expect(t, lines[3] == "hello from the host", "file: %q", lines[3])
+	// Guest RAM stays out of KSM by default (mem-merge=off): no QEMU mapping
+	// is marked mergeable ("mg" in VmFlags).
+	if pid := qemuPID(id); pid == 0 {
+		t.Errorf("no qemu process for %s", id)
+	} else if smaps, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps", pid)); err != nil {
+		t.Errorf("qemu smaps: %v", err)
+	} else if regexp.MustCompile(`(?m)^VmFlags:.* mg\b`).Match(smaps) {
+		t.Errorf("qemu guest RAM is KSM-mergeable")
+	}
 	// Env vars are also in login shells (ssh / desktop terminals).
 	expectContains(t, c.sh(t, id, `grep -h FOO /etc/profile.d/crowdvm-env.sh ~/.bashrc 2>/dev/null | head -1`), "FOO", "env in profile")
 

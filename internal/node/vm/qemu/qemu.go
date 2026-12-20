@@ -70,6 +70,10 @@ type Options struct {
 	// virtualization. Default: exposed (KVM passes them only when the host
 	// has nested virtualization enabled).
 	NoNested bool
+	// MemMerge lets KSM merge guest RAM (Linux). Default off: ksmd's scan costs
+	// CPU and kernel memory, and merging across sandboxes is a side channel.
+	// Never with VFIO: pinned RAM cannot be merged.
+	MemMerge bool
 
 	// Net selects guest networking. NetNetstack (default): each VM gets a
 	// node-side userspace network that enforces NetPolicy. NetSlirp: QEMU user
@@ -1311,12 +1315,17 @@ func sandboxPolicy(p *proto.NetPolicy) (*netstack.Sandbox, error) {
 // dump-guest-core=off keeps guest RAM out of a QEMU core file, and Windows QEMU
 // refuses to start with it ("Dumping guest memory cannot be disabled on this
 // host"); free-page reporting gives freed guest RAM back, and without madvise
-// QEMU only logs an error for every report.
-func hostArgs(goos string) (machine string, balloon bool) {
+// QEMU only logs an error for every report. mem-merge=off (unless merge) keeps
+// guest RAM out of KSM, which only Linux has.
+func hostArgs(goos string, merge bool) (machine string, balloon bool) {
 	if goos != "linux" {
 		return "q35,smm=off,vmport=off", false
 	}
-	return "q35,smm=off,vmport=off,dump-guest-core=off", true
+	machine = "q35,smm=off,vmport=off,dump-guest-core=off"
+	if !merge {
+		machine += ",mem-merge=off"
+	}
+	return machine, true
 }
 
 func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArgs []string) ([]string, error) {
@@ -1329,7 +1338,7 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 	if d.virgl != "" {
 		display = "egl-headless,rendernode=" + esc(d.virgl)
 	}
-	machine, balloon := hostArgs(runtime.GOOS)
+	machine, balloon := hostArgs(runtime.GOOS, d.opt.MemMerge && len(rec.Spec.GPUDevices) == 0)
 	a := []string{
 		"-name", esc("crowdvm-" + rec.Spec.SandboxID),
 		"-nodefaults", "-no-user-config", "-display", display,

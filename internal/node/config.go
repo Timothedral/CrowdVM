@@ -52,6 +52,9 @@ type Config struct {
 	// NoNested hides virtualization extensions from sandboxes that did not
 	// ask for nested virtualization (default: exposed when the host can).
 	NoNested bool `json:"noNested,omitempty"`
+	// MemMerge lets KSM merge the RAM of sandboxes without a passed-through
+	// GPU (default off).
+	MemMerge bool `json:"memMerge,omitempty"`
 	// NoLazyChain: pull a sandbox's whole snapshot chain before it boots
 	// (default: boot at once and read missing layers from the server on
 	// demand while they download, when the driver can; LIFE-013).
@@ -287,7 +290,7 @@ func (c Config) SnapshotEvery() (d time.Duration, ok bool) {
 
 // ConfigKeys lists the keys accepted by Get/Set (CLI `config get/set`).
 var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-overcommit", "disk-reserve",
-	"max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
+	"max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
 	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl"}
 
 // Get returns a config value by CLI key.
@@ -322,6 +325,8 @@ func (c Config) Get(key string) (string, error) {
 		return "off", nil
 	case "nested":
 		return strconv.FormatBool(!c.NoNested), nil
+	case "mem-merge":
+		return strconv.FormatBool(c.MemMerge), nil
 	case "lazy-chain":
 		return strconv.FormatBool(!c.NoLazyChain), nil
 	case "warm-pool":
@@ -470,6 +475,8 @@ func (c *Config) Set(key, val string) error {
 		var on bool
 		on, err = strconv.ParseBool(val)
 		c.NoNested = !on
+	case "mem-merge":
+		c.MemMerge, err = strconv.ParseBool(val)
 	case "lazy-chain":
 		var on bool
 		on, err = strconv.ParseBool(val)

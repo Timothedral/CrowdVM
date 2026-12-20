@@ -561,20 +561,34 @@ func TestDeployAfterMerge(t *testing.T) {
 	qio(t, p, "read -P 0x22 1M 64k")
 }
 
-// madvise-only args (dump-guest-core=off, free-page reporting) stay on Linux:
-// Windows QEMU refuses to start with dump-guest-core=off.
+// madvise-only args (dump-guest-core=off, mem-merge=off, free-page reporting)
+// stay on Linux: Windows QEMU refuses to start with dump-guest-core=off.
 func TestHostArgs(t *testing.T) {
 	for goos, want := range map[string]bool{"linux": true, "windows": false, "darwin": false} {
-		m, b := hostArgs(goos)
-		if strings.Contains(m, "dump-guest-core=off") != want || b != want {
+		m, b := hostArgs(goos, false)
+		if strings.Contains(m, "dump-guest-core=off") != want || strings.Contains(m, "mem-merge=off") != want || b != want {
 			t.Errorf("%s: %q balloon=%v", goos, m, b)
 		}
+	}
+	if m, _ := hostArgs("linux", true); strings.Contains(m, "mem-merge") {
+		t.Errorf("merge on: %q", m)
 	}
 	d := &Driver{store: &store{dir: "/data"}}
 	rec := vmRecord{Spec: proto.VMSpec{SandboxID: "sb"}, Disk: "disks/a.qcow2"}
 	a := strings.Join(mustArgs(t, d, rec, "/data/vms/sb", 4242, "", "q"), " ")
-	m, b := hostArgs(runtime.GOOS)
+	m, b := hostArgs(runtime.GOOS, false)
 	if !strings.Contains(a, "-machine "+m+" ") || strings.Contains(a, "virtio-balloon-pci") != b {
 		t.Fatalf("args ignore hostArgs(%s): %s", runtime.GOOS, a)
+	}
+	// mem-merge: the owner's setting, but never with VFIO (issue #28).
+	d.opt.MemMerge = true
+	m, _ = hostArgs(runtime.GOOS, true)
+	if a := strings.Join(mustArgs(t, d, rec, "/data/vms/sb", 4242, "", "q"), " "); !strings.Contains(a, "-machine "+m+" ") {
+		t.Fatalf("mem-merge on ignored: %s", a)
+	}
+	rec.Spec.GPUDevices = []string{"0000:0b:00.0"}
+	m, _ = hostArgs(runtime.GOOS, false)
+	if a := strings.Join(mustArgs(t, d, rec, "/data/vms/sb", 4242, "", "q"), " "); !strings.Contains(a, "-machine "+m+" ") {
+		t.Fatalf("VFIO sandbox may merge: %s", a)
 	}
 }
