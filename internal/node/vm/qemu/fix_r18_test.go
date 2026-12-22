@@ -63,7 +63,7 @@ func TestR18CompactSparseSnapshot(t *testing.T) {
 		rel := "disks/" + id + ".qcow2"
 		run("qemu-img", "create", "-q", "-f", "qcow2", "-b", base, "-F", "qcow2", s.abs(rel), "1G")
 		run("qemu-io", append([]string{"--discard=unmap"}, append(io, s.abs(rel))...)...)
-		if err := s.addSnapshot(proto.SnapshotRef{ID: id, ImageID: "img"}, rel, 1<<30, 0); err != nil {
+		if err := s.addSnapshot(proto.SnapshotRef{ID: id, ImageID: "img"}, rel, 1<<30, 0, false); err != nil {
 			t.Fatal(err)
 		}
 		return s.abs(rel)

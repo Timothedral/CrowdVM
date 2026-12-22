@@ -114,6 +114,7 @@ ol.steps b { font-weight: 600; }
   <div class="notice" id="ronote" style="display:none">This page is read-only. To control the node, run <code>crowdvm-node open</code> on this machine.</div>
   <div class="notice warn" id="evacnote" style="display:none"></div>
   <div class="notice" id="updnote" style="display:none"></div>
+  <div class="notice warn" id="uploadnote" style="display:none"></div>
   <header>
     <div>
       <h1 id="name">CrowdVM Node</h1>
@@ -169,6 +170,7 @@ ol.steps b { font-weight: 600; }
       <div class="msg" id="limitsmsg"></div>
       <div class="notice warn" id="restartnote" style="display:none; margin-top:12px"></div>
       <div id="meters" style="margin-top:14px"></div>
+      <div class="err" id="diskfull"></div>
       <div class="sub" id="diskio"></div>
     </section>
 
@@ -457,6 +459,12 @@ function render(s) {
     ? `This node misses a required update. Unless it is updated, sandboxes still here at <b>${esc(clock(s.evacuation.deadline))}</b> are stopped, with their disks saved, and resumed on other nodes.`
     : `This machine is being reclaimed. Sandboxes still here at <b>${esc(clock(s.evacuation.deadline))}</b> are stopped, with their disks saved, and resumed on other nodes.`;
 
+  const ut = s.uploadTrouble;
+  $("uploadnote").style.display = ut ? "" : "none";
+  if (ut) $("uploadnote").innerHTML = `Failing snapshot uploads: ${num(ut.layers)}, since <b>${esc(clock(ut.since))}</b>` +
+    (set(ut.retryAt) && new Date(ut.retryAt) > new Date() ? `. The next try is at <b>${esc(clock(ut.retryAt))}</b>` : "") +
+    `.<div class="sub">${esc(ut.error)}</div>`;
+
   if (!$("update") || !$("update").disabled) renderUpdate(s); // not while an update runs
   renderAvailability(s);
   $("earned").textContent = num(s.earnedCredits, 2);
@@ -480,6 +488,7 @@ function render(s) {
     meter("Disk (sandbox sizes, thin)", u.diskGiB, cap.diskGiB, (v) => num(v) + " GiB") +
     (s.disk ? meter("Disk (stored)", s.disk.usedBytes, s.disk.budgetGiB * 2 ** 30, bytes) : "") +
     meter("Sandboxes", u.vms, cap.maxSandboxes, (v) => num(v));
+  $("diskfull").textContent = s.disk && s.disk.full ? "No new sandboxes fit: " + s.disk.full + "." : "";
   const io = s.diskIO;
   $("diskio").textContent = io ? `Disk ${io.device}: ${dec(io.writtenBytes)} written, ${dec(io.readBytes)} read in the last ${span(io.seconds)}. ` +
     "That is the whole disk, not only sandboxes; writes wear an SSD." : "";

@@ -127,12 +127,7 @@ func (n *Node) Handler() http.Handler {
 	})
 	m.HandleFunc("DELETE /v1/snapshots/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		n.mu.Lock()
-		if c := n.uploads["snapshot/"+id]; c != nil {
-			c.cancel()
-			c.abandoned = true
-		}
-		n.mu.Unlock()
+		n.cancelUpload(id)
 		err := n.drv.Store().DeleteSnapshot(id)
 		reply(w, map[string]bool{"ok": true}, err)
 	})

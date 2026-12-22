@@ -591,6 +591,16 @@ func printStatus(w io.Writer, s node.Status, running bool, ui string) {
 	if d := s.Disk; d.BudgetGiB > 0 {
 		fmt.Fprintf(w, "Disk      %.1f/%d GiB stored, %.1f GiB free on the host (%d GiB kept free), sandbox sizes may total %gx\n",
 			float64(d.UsedBytes)/(1<<30), d.BudgetGiB, float64(d.FreeBytes)/(1<<30), d.ReserveGiB, d.Overcommit)
+		if d.Full != "" {
+			fmt.Fprintf(w, "          FULL, no new sandboxes: %s\n", d.Full)
+		}
+	}
+	if t := s.UploadTrouble; t != nil {
+		l := fmt.Sprintf("%d FAILING since %s", t.Layers, t.Since.Local().Format("15:04"))
+		if time.Now().Before(t.RetryAt) {
+			l += ", next try " + t.RetryAt.Local().Format("15:04")
+		}
+		fmt.Fprintf(w, "Uploads   %s: %s\n", l, t.Error)
 	}
 	if d := s.DiskIO; d != nil {
 		fmt.Fprintf(w, "Disk I/O  %s written, %s read in the last %s on %s (the whole disk, not only sandboxes)\n",

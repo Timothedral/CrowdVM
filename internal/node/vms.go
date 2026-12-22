@@ -163,7 +163,7 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	var why string
 	switch {
 	case disk.HeadroomBytes < minDiskHeadroom:
-		why = fmt.Sprintf("not enough free disk (%.1f GiB usable, %d GiB kept free)", float64(disk.HeadroomBytes)/(1<<30), disk.ReserveGiB)
+		why = "not enough free disk: " + disk.Full
 	case c.EffectivePause(time.Now()).Paused:
 		why = "node is paused by its owner (or outside its schedule)"
 	case u.VMs+1 > cp.MaxSandboxes:
@@ -559,6 +559,7 @@ func (n *Node) StopVM(ctx context.Context, id string, req proto.StopRequest) (pr
 		n.setState(r, func(s *proto.VMStatus) { s.State, s.Error = proto.VMError, "stop: "+err.Error() })
 		return ref, err
 	}
+	n.cancelMergedUploads(ref)
 	n.mu.Lock()
 	r.stopRef = ref
 	n.mu.Unlock()
@@ -640,11 +641,13 @@ func (n *Node) SnapshotVM(ctx context.Context, id, snapID string) (proto.Snapsho
 	periodic := snapID == "" // the server records the others itself
 	if periodic {
 		snapID = api.NewID(api.PrefixSnapshot, 20)
+		ctx = vm.AsPeriodic(ctx)
 	}
 	ref, err := n.drv.Snapshot(ctx, id, snapID) // the driver syncs/freezes the guest
 	if err != nil {
 		return ref, err
 	}
+	n.cancelMergedUploads(ref)
 	n.mu.Lock()
 	r.lastSnap = time.Now()
 	n.mu.Unlock()

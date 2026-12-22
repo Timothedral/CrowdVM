@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crowdvm/crowdvm/internal/node"
 	"github.com/crowdvm/crowdvm/internal/node/bench"
@@ -113,5 +114,20 @@ func TestStatusDiskIO(t *testing.T) {
 	}
 	if ioSpan(3*86400) != "3 days" || ioSpan(20) != "1 min" {
 		t.Error(ioSpan(3*86400), ioSpan(20))
+	}
+}
+
+// #20: status says why no new sandbox fits and why uploads fail.
+func TestStatusSaysDiskFullAndUploadTrouble(t *testing.T) {
+	var out bytes.Buffer
+	s := node.Status{
+		Disk:          node.DiskState{BudgetGiB: 1000, Full: "the node stores 1071.2 GiB of its 1000 GiB budget (setting disk)"},
+		UploadTrouble: &node.UploadTrouble{Layers: 3, Since: time.Now(), Error: "server blob store is full", RetryAt: time.Now().Add(time.Minute)},
+	}
+	printStatus(&out, s, true, "")
+	for _, want := range []string{"FULL, no new sandboxes: the node stores 1071.2 GiB", "Uploads   3 FAILING since", ", next try", "server blob store is full"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
 	}
 }

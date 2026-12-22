@@ -80,7 +80,7 @@ func TestGCFailedRemovalKeepsSnapshotForRetry(t *testing.T) {
 	blockedDisk(t, s, rel)
 	var logs []string
 	s.logf = func(f string, args ...any) { logs = append(logs, fmt.Sprintf(f, args...)) }
-	if err := s.addSnapshot(proto.SnapshotRef{ID: "snap_locked"}, rel, 1, 0); err != nil {
+	if err := s.addSnapshot(proto.SnapshotRef{ID: "snap_locked"}, rel, 1, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteSnapshot("snap_locked"); err != nil {

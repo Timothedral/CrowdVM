@@ -228,7 +228,13 @@ per-command cgroups under the delegated transient unit
   stays ≈15 after a day of minutes and a byte is re-uploaded ≤5×. The server
   deletes superseded periodic snapshots nothing else needs as soon as the node
   reports the merged layer (not after its upload: failed uploads must not pin
-  them), and GC erases them from the node. Nodes keep a stopped sandbox's
+  them), and GC erases them from the node. The qemu driver also erases them
+  itself right after the merge, so a server that cannot (full disk, older build)
+  does not leave them there: only periodic layers of the same sandbox that
+  nothing local builds on, never stop, save or fork layers the server may still
+  need uploaded. After a 507 (no room for this layer) the node ignores
+  the server's upload requests for that layer and those above it for 5 min;
+  other layers may still fit and go up. Nodes keep a stopped sandbox's
   layers for `--node-cache` (24 h) once the server stores and verified them. Hard cap
   32 layers (then flattened onto the image).
 * **Lazy chain fetch (LIFE-013).** On nodes with `NodeInfo.LazyChain` (qemu

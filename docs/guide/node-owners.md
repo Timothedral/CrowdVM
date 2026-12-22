@@ -141,9 +141,16 @@ the disk figure is left out.
 
 What a node stores: the base image, the disks of its running sandboxes, and a cache of
 the disks of sandboxes it stopped. Layers that periodic snapshots merged away are erased
-right after the merge, and a stopped sandbox's disk is erased one day after the stop
-once the server holds a copy (server flag `--node-cache`); resuming it later downloads
-it again.
+right after the merge, even while uploads to the server fail. A stopped sandbox's disk
+is erased one day after the stop once the server holds a copy (server flag
+`--node-cache`); resuming it later downloads it again.
+
+`crowdvm-node status` and the node page say when the node takes no new sandboxes
+because its disk is full, and whether the `disk` budget or the free space on your
+drive is the limit.
+They also show when snapshot uploads fail, with the server's error. When the server has
+no room for a snapshot, the node tries that one again every 5 minutes. Smaller ones
+that still fit are uploaded meanwhile.
 
 ## Network policy
 

@@ -77,6 +77,8 @@ type Node struct {
 	// (id -> sandbox), reported in GET /v1/snapshots so the server can
 	// track and cancel uploads of deleted data.
 	uploading map[string]string
+	// uploadErr: the layers whose last upload attempt failed, and why.
+	uploadErr map[string]UploadTrouble
 
 	events   []proto.Event
 	eventsCh chan struct{}
@@ -149,6 +151,7 @@ func New(cfg *Config, drv vm.Driver, log *slog.Logger) *Node {
 		fetches:   map[string]*fetchCall{},
 		uploads:   map[string]*fetchCall{},
 		uploading: map[string]string{},
+		uploadErr: map[string]UploadTrouble{},
 		eventsCh:  make(chan struct{}, 1),
 		guestHTTP: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 16, IdleConnTimeout: 60 * time.Second, DisableCompression: true},
 	}

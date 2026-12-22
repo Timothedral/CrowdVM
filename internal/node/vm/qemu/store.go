@@ -63,6 +63,9 @@ type snapMeta struct {
 	// Level for tiered chain compaction (see mergePlan); layers pulled from
 	// the server have an unknown level and are never merged by the policy.
 	Level int `json:"level,omitempty"`
+	// Periodic: a live layer the node took on its own (vm.AsPeriodic), not
+	// one the server asked for (stop, save, fork). Unset on older records.
+	Periodic bool `json:"periodic,omitempty"`
 }
 
 // levelUnknown marks layers whose compaction level is not known.
@@ -261,7 +264,7 @@ func (s *store) ImportSnapshot(ref proto.SnapshotRef, path string) error {
 	if ref.ImageID == "" {
 		ref.ImageID = parent.imageID
 	}
-	return s.addSnapshot(ref, rel, info.VirtualSize, levelUnknown)
+	return s.addSnapshot(ref, rel, info.VirtualSize, levelUnknown, false)
 }
 
 func (s *store) SnapshotPath(id string) (string, error) {
@@ -437,8 +440,8 @@ func (s *store) dataBytes(path string) int64 {
 	return n
 }
 
-func (s *store) addSnapshot(ref proto.SnapshotRef, rel string, vsize int64, level int) error {
-	m := &snapMeta{Ref: ref, File: rel, VirtualSize: vsize, Level: level}
+func (s *store) addSnapshot(ref proto.SnapshotRef, rel string, vsize int64, level int, periodic bool) error {
+	m := &snapMeta{Ref: ref, File: rel, VirtualSize: vsize, Level: level, Periodic: periodic}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.saveSnap(m); err != nil {
@@ -452,19 +455,11 @@ func (s *store) saveSnap(m *snapMeta) error {
 	return writeJSON(filepath.Join(s.dir, "snapshots", m.Ref.ID+".json"), m)
 }
 
-// gc removes deleted snapshots nothing builds on. With orphans set it also
-// removes unreferenced disk files older than an hour, leaving time for
-// operations in flight to record newly created files.
-func (s *store) gcOrphans(orphans bool) {
-	var parents, disks []string
-	if s.inUse != nil {
-		parents, disks = s.inUse()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// kept returns the snapshots a live snapshot (not deleted, not in drop) or
+// a VM (parents) builds on, with their whole chains (s.mu held).
+func (s *store) kept(parents []string, drop map[string]bool) map[string]bool {
 	keep := map[string]bool{}
-	var mark func(id string)
-	mark = func(id string) {
+	mark := func(id string) {
 		for id != "" && !keep[id] {
 			keep[id] = true
 			m := s.snaps[id]
@@ -475,13 +470,69 @@ func (s *store) gcOrphans(orphans bool) {
 		}
 	}
 	for id, m := range s.snaps {
-		if !m.Deleted {
+		if !m.Deleted && !drop[id] {
 			mark(id)
 		}
 	}
 	for _, id := range parents {
 		mark(id)
 	}
+	return keep
+}
+
+// retireMerged erases the periodic layers of ref's sandbox that ref merged
+// away (ref.Supersedes) once nothing local builds on them any more. ref
+// holds their data, so neither the node nor the server needs them. The
+// server retires the same layers when the node reports ref, but one that
+// cannot (its disk full, an older build) left them on the node for good
+// (field report: 714 of 1071 GiB stored). Layers the server asked for
+// (stop, save, fork) stay until it deletes them: it may still need their
+// upload.
+func (s *store) retireMerged(ref proto.SnapshotRef) {
+	var parents []string
+	if s.inUse != nil {
+		parents, _ = s.inUse()
+	}
+	s.mu.Lock()
+	drop := map[string]bool{}
+	for _, id := range ref.Supersedes {
+		if m := s.snaps[id]; m != nil && m.Periodic && !m.Deleted && id != ref.ID && m.Ref.SandboxID == ref.SandboxID {
+			drop[id] = true
+		}
+	}
+	var out []string
+	if len(drop) > 0 {
+		keep := s.kept(parents, drop)
+		for id := range drop {
+			if m := s.snaps[id]; !keep[id] {
+				m.Deleted = true
+				if err := s.saveSnap(m); err != nil {
+					m.Deleted = false
+					continue
+				}
+				out = append(out, id)
+			}
+		}
+	}
+	s.mu.Unlock()
+	if len(out) > 0 {
+		slices.Sort(out)
+		s.logf("qemu: %s: erasing %d merged-away layers (%s)", ref.SandboxID, len(out), strings.Join(out, ", "))
+		s.gc()
+	}
+}
+
+// gc removes deleted snapshots nothing builds on. With orphans set it also
+// removes unreferenced disk files older than an hour, leaving time for
+// operations in flight to record newly created files.
+func (s *store) gcOrphans(orphans bool) {
+	var parents, disks []string
+	if s.inUse != nil {
+		parents, disks = s.inUse()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keep := s.kept(parents, nil)
 	for id, m := range s.snaps {
 		if m.Deleted && !keep[id] {
 			if err := removeFile(s.abs(m.File)); err != nil && !os.IsNotExist(err) {
@@ -612,8 +663,21 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	// Synced before the rename: a record must survive a power cut once
+	// what it replaces is erased (e.g. a merged layer's, see retireMerged).
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

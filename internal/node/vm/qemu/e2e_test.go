@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/crowdvm/crowdvm/internal/node/vm"
 	"github.com/crowdvm/crowdvm/internal/node/vm/qemu/iso"
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
@@ -463,16 +464,22 @@ func TestE2E(t *testing.T) {
 	}
 
 	// Live snapshots past MaxChain=3: s4 is flattened by block-stream.
+	// s3 is periodic: merged away, it is erased at once (#20); s1 and s2
+	// wait for the server's DELETE.
 	e.sh("a", "echo after > after.txt && sync")
-	if s3, err := e.d.Snapshot(ctx, "a", "s3"); err != nil || s3.ParentID != "s2" {
+	if s3, err := e.d.Snapshot(vm.AsPeriodic(ctx), "a", "s3"); err != nil || s3.ParentID != "s2" {
 		t.Fatalf("s3: %+v %v", s3, err)
 	}
+	s3File, _ := e.d.Store().SnapshotPath("s3")
 	var s4 proto.SnapshotRef
 	e.timed("live snapshot with merge", func() { s4, err = e.d.Snapshot(ctx, "a", "s4") })
 	if err != nil || s4.ParentID != "" || strings.Join(s4.Supersedes, ",") != "s3,s2,s1" {
 		t.Fatalf("s4 must absorb s3..s1: %+v %v", s4, err)
 	}
 	e.logSize(s4)
+	if _, err := os.Stat(s3File); e.d.Store().HasSnapshot("s3") || !os.IsNotExist(err) || !e.d.Store().HasSnapshot("s2") {
+		t.Fatalf("after the merge: s3 kept %v (file: %v), s2 kept %v", e.d.Store().HasSnapshot("s3"), err, e.d.Store().HasSnapshot("s2"))
+	}
 	e.want("a", "cat one.txt after.txt", "one\nafter")
 
 	// A hung guest (vCPUs paused) stops answering health probes; recover

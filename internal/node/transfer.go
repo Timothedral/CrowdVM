@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -245,15 +246,19 @@ func (n *Node) uploadAsync(sandboxID string, ref proto.SnapshotRef, periodic boo
 		defer n.uploadEnded(ref.ID)
 		ctx := n.ctx
 		if !reported {
-			if _, err := n.waitConnected(ctx); err == nil {
-				_ = n.reportSnapshot(ctx, ref)
+			// Not once erased meanwhile (merged away): the server would
+			// keep a row for a layer nobody has.
+			if _, err := n.waitConnected(ctx); err == nil && n.drv.Store().HasSnapshot(ref.ID) {
+				reported = n.reportSnapshot(ctx, ref) == nil
 			}
+		}
+		if periodic && reported && n.uploadHeld(ref.ID) {
+			return // no room for a layer below it; the server asks for both later
 		}
 		var err error
 		for attempt := range 5 {
-			// Superseded layers stay: the server deletes the ones nothing
-			// needs (DELETE /v1/snapshots/{id}) and keeps saved snapshots,
-			// so its snapshot locations stay true for this node.
+			// A merged-away layer stops here once erased (cancelMergedUploads,
+			// or the server's DELETE /v1/snapshots/{id}).
 			if err = n.UploadSnapshot(ctx, sandboxID, ref.ID); err == nil {
 				return
 			}
@@ -298,6 +303,9 @@ func (n *Node) RequestUpload(id string) bool {
 	if !ok {
 		return false
 	}
+	if n.uploadHeld(id) {
+		return true // the server just had no room for it; it asks again
+	}
 	n.mu.Lock()
 	_, up := n.uploading[id]
 	if !up {
@@ -309,6 +317,98 @@ func (n *Node) RequestUpload(id string) bool {
 		n.uploadAsync(ref.SandboxID, ref, false)
 	}
 	return true
+}
+
+// UploadTrouble says why snapshot uploads fail (node status and UI): the
+// layer that has been failing longest, and how many fail.
+type UploadTrouble struct {
+	Layers int       `json:"layers"`
+	Since  time.Time `json:"since"` // the layer's first failure
+	Error  string    `json:"error"` // its latest one
+	// RetryAt: the server had no room for the layer. Until then the node
+	// ignores the server's requests to upload it.
+	RetryAt time.Time `json:"retryAt,omitzero"`
+}
+
+// noRoomPause: how long a layer waits after the server had no room for it,
+// instead of being hashed and offered each time the server asks (every 30 s).
+const noRoomPause = 5 * time.Minute
+
+// uploadFailed records why layer id did not upload.
+func (n *Node) uploadFailed(id string, err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	f, ok := n.uploadErr[id]
+	if !ok {
+		f = UploadTrouble{Since: time.Now()}
+	}
+	f.Error, f.RetryAt = err.Error(), time.Time{}
+	if isStatus(err, http.StatusInsufficientStorage) {
+		f.RetryAt = time.Now().Add(noRoomPause)
+	}
+	n.uploadErr[id] = f
+}
+
+// uploadHeld reports whether layer id, or one it builds on, waits because
+// the server had no room for it. Only that chain waits: "no room" depends on
+// the size of the layer, so the others may still fit.
+func (n *Node) uploadHeld(id string) bool {
+	for id != "" {
+		n.mu.Lock()
+		held := time.Now().Before(n.uploadErr[id].RetryAt)
+		n.mu.Unlock()
+		if held {
+			return true
+		}
+		ref, _ := n.drv.Store().SnapshotRef(id)
+		id = ref.ParentID
+	}
+	return false
+}
+
+// uploadTrouble sums up the failing layers still on this node (nil: none).
+func (n *Node) uploadTrouble() *UploadTrouble {
+	n.mu.Lock()
+	fails := maps.Clone(n.uploadErr)
+	n.mu.Unlock()
+	var out *UploadTrouble
+	layers := 0
+	for id, f := range fails {
+		if !n.drv.Store().HasSnapshot(id) { // erased meanwhile
+			n.mu.Lock()
+			delete(n.uploadErr, id)
+			n.mu.Unlock()
+			continue
+		}
+		layers++
+		if out == nil || f.Since.Before(out.Since) {
+			out = &f
+		}
+	}
+	if out != nil {
+		out.Layers = layers
+	}
+	return out
+}
+
+// cancelUpload stops the upload of snapshot id in flight, if any.
+func (n *Node) cancelUpload(id string) {
+	n.mu.Lock()
+	if c := n.uploads["snapshot/"+id]; c != nil {
+		c.cancel()
+		c.abandoned = true
+	}
+	n.mu.Unlock()
+}
+
+// cancelMergedUploads stops the uploads of the layers ref merged away that
+// the driver erased (see vm.AsPeriodic): nothing needs them any more.
+func (n *Node) cancelMergedUploads(ref proto.SnapshotRef) {
+	for _, id := range ref.Supersedes {
+		if !n.drv.Store().HasSnapshot(id) {
+			n.cancelUpload(id)
+		}
+	}
 }
 
 // uploadEnded drops id from the uploads in flight (before the event that
@@ -405,7 +505,7 @@ func nodeSnapshot(ref proto.SnapshotRef) proto.NodeSnapshot {
 // UploadSnapshot uploads snapshot id (after any ancestors the server lacks)
 // and emits snapshot.uploaded for each uploaded layer.
 func (n *Node) UploadSnapshot(ctx context.Context, sandboxID, id string) error {
-	return n.once(ctx, n.uploads, "snapshot/"+id, func(ctx context.Context) error {
+	return n.once(ctx, n.uploads, "snapshot/"+id, func(ctx context.Context) (err error) {
 		ref, ok := n.drv.Store().SnapshotRef(id)
 		if !ok {
 			return fmt.Errorf("snapshot %s: %w", id, errSnapshotMissing)
@@ -427,6 +527,11 @@ func (n *Node) UploadSnapshot(ctx context.Context, sandboxID, id string) error {
 				}
 			}
 		}
+		defer func() {
+			if err != nil && ctx.Err() == nil {
+				n.uploadFailed(id, err)
+			}
+		}()
 		path, err := n.drv.Store().SnapshotPath(id)
 		if err != nil {
 			return err
@@ -454,6 +559,9 @@ func (n *Node) UploadSnapshot(ctx context.Context, sandboxID, id string) error {
 			return err
 		}
 		n.uploadEnded(id)
+		n.mu.Lock()
+		delete(n.uploadErr, id)
+		n.mu.Unlock()
 		n.emit(sandboxID, proto.EvSnapshotUploaded, ref)
 		return nil
 	})

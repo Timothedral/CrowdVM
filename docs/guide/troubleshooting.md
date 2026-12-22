@@ -88,9 +88,18 @@ first boot. If the server has none either, build it on one node and push it
 [Getting started](getting-started.md#3-add-a-node-on-linux).
 
 **The node refuses sandboxes although it looks idle.** It keeps `disk-reserve` (10G)
-free and refuses new VMs when less than 2 GiB of headroom is left. Free disk space or
-lower `disk`/`disk-reserve`. A node that is paused, outside its `schedule` or drained
-takes no new sandboxes either; `crowdvm-node status` says which.
+free and refuses new VMs when less than 2 GiB of headroom is left, or when what it
+stores reaches its `disk` budget. `crowdvm-node status` then prints
+`FULL, no new sandboxes:` with the reason. Free disk space or raise `disk`/lower
+`disk-reserve`. A node that is paused, outside its `schedule` or drained takes no new
+sandboxes either; `crowdvm-node status` says which.
+
+**`Uploads ... FAILING` in `crowdvm-node status`.** The node cannot store some
+snapshots on the server. The line shows how many, and the server's error for the one
+that has failed longest. `server blob store is full` means the server has no room for
+that snapshot, and its operator has to free space. The node keeps the snapshot and tries
+it again every 5 minutes. Until it goes through, the server has no copy of the newest
+disk of that sandbox. Snapshots that still fit are uploaded meanwhile.
 
 **"cannot keep the machine awake: logind refuses the sleep inhibitor".** The node
 runs without a login session, so logind does not let it block sleep. It logs this

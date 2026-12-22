@@ -161,6 +161,21 @@ func NoQuiesce(ctx context.Context) bool {
 	return v
 }
 
+type periodicKey struct{}
+
+// AsPeriodic marks ctx: the live Snapshot is a periodic one the node took
+// on its own. The server keeps no other use for such a layer once a later
+// one merged it, so the driver may erase it then.
+func AsPeriodic(ctx context.Context) context.Context {
+	return context.WithValue(ctx, periodicKey{}, true)
+}
+
+// Periodic reports whether ctx came from AsPeriodic.
+func Periodic(ctx context.Context) bool {
+	v, _ := ctx.Value(periodicKey{}).(bool)
+	return v
+}
+
 // ChangeTracker is optionally implemented by drivers that know whether a
 // VM's disk was written since its last snapshot (true when unknown);
 // periodic snapshots skip VMs whose disk did not change.

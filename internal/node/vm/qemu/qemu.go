@@ -467,7 +467,7 @@ func (d *Driver) freeze(m *machine, snapID string) (proto.SnapshotRef, error) {
 		d.mu.Unlock()
 		d.saveRec(m)
 	}
-	ref, err := d.addLayer(m.id, snapID, rec.Disk, step.parent, rec.ImageID, step.level, step.supersedes)
+	ref, err := d.addLayer(m.id, snapID, rec.Disk, step.parent, rec.ImageID, step.level, step.supersedes, false)
 	if err != nil {
 		return ref, err
 	}
@@ -477,7 +477,10 @@ func (d *Driver) freeze(m *machine, snapID string) (proto.SnapshotRef, error) {
 	return ref, nil
 }
 
-func (d *Driver) addLayer(sandboxID, snapID, rel, parent, imageID string, level int, supersedes []string) (proto.SnapshotRef, error) {
+// addLayer records the frozen overlay rel as snapshot snapID, then erases
+// the periodic layers it merged away (qemu flushed its data before: the
+// stream or rebase finished and the overlay was switched or closed).
+func (d *Driver) addLayer(sandboxID, snapID, rel, parent, imageID string, level int, supersedes []string, periodic bool) (proto.SnapshotRef, error) {
 	p := d.store.abs(rel)
 	info, err := d.store.info(p)
 	if err != nil {
@@ -485,7 +488,11 @@ func (d *Driver) addLayer(sandboxID, snapID, rel, parent, imageID string, level 
 	}
 	os.Chmod(p, 0o444)
 	ref := proto.SnapshotRef{ID: snapID, ParentID: parent, ImageID: imageID, SizeBytes: fileSize(p), CreatedAt: time.Now().UTC(), Supersedes: supersedes, SandboxID: sandboxID}
-	return ref, d.store.addSnapshot(ref, rel, info.VirtualSize, level)
+	if err := d.store.addSnapshot(ref, rel, info.VirtualSize, level, periodic); err != nil {
+		return ref, err
+	}
+	d.store.retireMerged(ref)
+	return ref, nil
 }
 
 // mergePlan is the tiered chain compaction policy. levels are the levels
@@ -633,7 +640,7 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 		d.discardOverlay(newRel, rec.Parent, rec.ImageID)
 		return proto.SnapshotRef{}, err
 	}
-	ref, err := d.addLayer(m.id, snapID, rec.Disk, step.parent, rec.ImageID, step.level, step.supersedes)
+	ref, err := d.addLayer(m.id, snapID, rec.Disk, step.parent, rec.ImageID, step.level, step.supersedes, vm.Periodic(ctx))
 	d.mu.Lock()
 	if m.rec.Lazy != nil { // relaunch while lazy: the frozen layer sits above the lazy graph
 		m.rec.LazyTop = append([]lazyLayer{{ID: snapID, File: rec.Disk}}, m.rec.LazyTop...)
@@ -1873,6 +1880,11 @@ func (d *Driver) inUse() (parents, disks []string) {
 	for _, m := range d.vms {
 		if m.rec.Parent != "" {
 			parents = append(parents, m.rec.Parent)
+		}
+		// A chain read from URLs has layers without a local record, where
+		// the walk down from Parent ends: name each one.
+		for _, l := range m.rec.Lazy {
+			parents = append(parents, l.ID)
 		}
 		if m.rec.Disk != "" {
 			disks = append(disks, m.rec.Disk)

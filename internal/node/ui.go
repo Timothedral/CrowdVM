@@ -95,6 +95,7 @@ type Status struct {
 	Usage               proto.Usage              `json:"usage"`
 	VMs                 []VMView                 `json:"vms"`
 	Transfers           []proto.TransferProgress `json:"transfers"`
+	UploadTrouble       *UploadTrouble           `json:"uploadTrouble,omitempty"` // snapshot uploads fail
 	Images              []string                 `json:"images"`
 	SnapshotIntervalSec int                      `json:"snapshotIntervalSec"`
 	Disk                DiskState                `json:"disk"`
@@ -150,7 +151,7 @@ func (n *Node) Status() Status {
 		Drained: n.drained.Load(), Evacuation: evac, EarnedCredits: earned, Earned24h: earned24h,
 		Update: upd, ServerOutdated: serverOld,
 		Benchmark: info.Bench, BenchmarkRunning: n.benching.Load(),
-		Capacity: info.Capacity, Usage: n.Usage(), VMs: vms, Transfers: n.Transfers(), Images: info.Images,
+		Capacity: info.Capacity, Usage: n.Usage(), VMs: vms, Transfers: n.Transfers(), UploadTrouble: n.uploadTrouble(), Images: info.Images,
 		SnapshotIntervalSec: int(max(n.snapshotInterval(), 0) / time.Second), Disk: n.Disk(), DiskIO: hostIO,
 		CanRestart: canRestart, RestartPending: pending,
 		Host: HostInfo{CPUs: runtime.NumCPU(), MemoryMiB: int(total >> 20)},

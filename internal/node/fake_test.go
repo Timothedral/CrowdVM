@@ -427,10 +427,11 @@ type fakeServer struct {
 	snaps    map[string]proto.SnapshotRef
 	hbResp   proto.HeartbeatResponse
 	connects int
-	holdFull chan struct{} // when set, full blob downloads wait for it
-	holdPut  chan struct{} // when set, blob uploads wait for it
-	failPut  bool          // blob uploads fail (503)
-	fullPut  bool          // blob uploads fail (507)
+	holdFull chan struct{}   // when set, full blob downloads wait for it
+	holdPut  chan struct{}   // when set, blob uploads wait for it
+	failPut  bool            // blob uploads fail (503)
+	fullPut  bool            // blob uploads fail (507)
+	noRoom   map[string]bool // uploads of these blobs fail (507)
 	gone     map[string]bool
 	puts     int
 	reported map[string]proto.SnapshotRef // POST /node/v1/snapshots
@@ -480,7 +481,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	})
 	nodeAPI.HandleFunc("PUT /node/v1/blobs/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		hold, fail, full := s.holdPut, s.failPut, s.fullPut
+		hold, fail, full := s.holdPut, s.failPut, s.fullPut || s.noRoom[r.PathValue("id")]
 		s.puts++
 		s.mu.Unlock()
 		if full {

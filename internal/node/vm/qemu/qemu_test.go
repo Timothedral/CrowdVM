@@ -93,11 +93,11 @@ func TestStoreFlattenImportGC(t *testing.T) {
 		return rel
 	}
 	s1 := layerOn("s1", imgPath, "qcow2", "0x22", "1M")
-	if _, err := d.addLayer("bx_t", "s1", s1, "", "img1", 0, nil); err != nil {
+	if _, err := d.addLayer("bx_t", "s1", s1, "", "img1", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	s2 := layerOn("s2", d.store.abs(s1), "qcow2", "0x33", "2M")
-	if _, err := d.addLayer("bx_t", "s2", s2, "s1", "img1", 0, nil); err != nil {
+	if _, err := d.addLayer("bx_t", "s2", s2, "s1", "img1", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	// A VM whose qemu died with the node: overlay on s2, QMP gone.
@@ -419,7 +419,7 @@ func TestPlanMergeHiddenBase(t *testing.T) {
 		rel := "disks/" + id + ".qcow2"
 		qimg(t, "create", "-q", "-f", "qcow2", "-b", back, "-F", "qcow2", d.store.abs(rel), "64M")
 		qio(t, d.store.abs(rel), fmt.Sprintf("write -P 0x%d1 %dM 64k", i+1, i))
-		if _, err := d.addLayer("bx_t", id, rel, parent, "img", lvl, nil); err != nil {
+		if _, err := d.addLayer("bx_t", id, rel, parent, "img", lvl, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		back, parent = d.store.abs(rel), id
@@ -510,11 +510,11 @@ func TestDeployAfterMerge(t *testing.T) {
 	// The saver's frozen overlay became the saved layer; its next layer builds on it.
 	saved := "disks/saver-1.qcow2"
 	layerOn(saved, imgPath, "0x22")
-	if _, err := d.addLayer("bx_t", "saved", saved, "", "img", 0, nil); err != nil {
+	if _, err := d.addLayer("bx_t", "saved", saved, "", "img", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	layerOn("disks/saver-2.qcow2", st.abs(saved), "0x33")
-	if _, err := d.addLayer("bx_t", "saver2", "disks/saver-2.qcow2", "saved", "img", 0, nil); err != nil {
+	if _, err := d.addLayer("bx_t", "saver2", "disks/saver-2.qcow2", "saved", "img", 0, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	dl := filepath.Join(src, "download.qcow2") // what the server would send

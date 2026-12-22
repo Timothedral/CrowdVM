@@ -1,6 +1,7 @@
 package node
 
 import (
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"time"
@@ -38,6 +39,9 @@ type DiskState struct {
 	ReserveGiB    int     `json:"reserveGiB"`
 	Overcommit    float64 `json:"overcommit"`
 	HeadroomBytes int64   `json:"headroomBytes"` // real space left for VM growth
+	// Full: why no new sandbox fits ("" while one does). The advertised
+	// disk capacity then shrinks to what running sandboxes already have.
+	Full string `json:"full,omitempty"`
 }
 
 // Disk returns the current disk accounting. A value older than
@@ -70,7 +74,15 @@ func (n *Node) measureDisk() DiskState {
 		budget = (ds.FreeBytes + used) / 10 * 9
 	}
 	ds.BudgetGiB = int(budget >> 30)
-	ds.HeadroomBytes = max(0, min(budget-used, ds.FreeBytes-int64(ds.ReserveGiB)<<30))
+	room := ds.FreeBytes - int64(ds.ReserveGiB)<<30
+	ds.HeadroomBytes = max(0, min(budget-used, room))
+	switch {
+	case ds.HeadroomBytes >= minDiskHeadroom:
+	case budget-used <= room:
+		ds.Full = fmt.Sprintf("the node stores %.1f GiB of its %d GiB budget (setting disk)", float64(used)/(1<<30), ds.BudgetGiB)
+	default:
+		ds.Full = fmt.Sprintf("the host has %.1f GiB free and keeps %d GiB free (setting disk-reserve)", float64(ds.FreeBytes)/(1<<30), ds.ReserveGiB)
+	}
 	return ds
 }
 
