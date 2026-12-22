@@ -83,6 +83,7 @@ func (d *Driver) guardDisk(m *machine, r *run) {
 		switch st.Status {
 		case "paused", "io-error": // by us, or by qemu at a failed write
 			wrote = -1
+			r.held.Store(true)
 			r.pausedAt.Store(time.Now().UnixMilli())
 			if free >= d.goOnFree() {
 				if err := r.q.cmd(ctx, "cont", nil, nil); err != nil {
@@ -110,6 +111,7 @@ func (d *Driver) guardDisk(m *machine, r *run) {
 			if ok && wrote < 0 {
 				wrote = now
 			} else if ok && now-wrote > share {
+				r.held.Store(true)
 				if err := r.q.cmd(ctx, "stop", nil, nil); err != nil {
 					d.opt.Logf("qemu: %s: stop: %v", m.id, err)
 					break
@@ -139,8 +141,9 @@ func (d *Driver) setPaused(m *machine, r *run, why string, free uint64) {
 }
 
 // Unpause (vm.DiskPauser) lets a VM paused for a full drive write once more, so
-// that its guest can save what it holds in memory before a stop. on = false
-// ends that. It reports whether the VM was paused.
+// that its guest can save what it holds in memory before a stop, and reports
+// whether it was paused. on = false ends that and reports whether it was paused
+// at any time in between.
 func (d *Driver) Unpause(ctx context.Context, id string, on bool) bool {
 	d.mu.Lock()
 	m := d.vms[id]
@@ -154,7 +157,11 @@ func (d *Driver) Unpause(ctx context.Context, id string, on bool) bool {
 		return false
 	}
 	r.saving.Store(on)
-	if on && paused {
+	if !on {
+		return r.held.Load()
+	}
+	r.held.Store(false)
+	if paused {
 		if err := r.q.cmd(ctx, "cont", nil, nil); err != nil {
 			d.opt.Logf("qemu: %s: cont before its stop: %v", id, err)
 		}

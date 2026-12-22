@@ -186,7 +186,8 @@ type ChangeTracker interface {
 // DiskPauser is optionally implemented by drivers that pause VMs while the
 // node's drive is nearly full (VMStatus.Paused). Unpause lets such a VM write
 // again until it is called with on = false, so that its guest can flush before
-// a stop; it reports whether the VM was paused.
+// a stop. It reports whether the VM was paused; with on = false, whether it was
+// at any time since the call with on = true.
 type DiskPauser interface {
 	Unpause(ctx context.Context, sandboxID string, on bool) bool
 	// SetKeepFree: fn returns the free space (bytes) the owner wants kept.

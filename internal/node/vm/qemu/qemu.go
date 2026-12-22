@@ -207,6 +207,7 @@ type run struct {
 	mergeAfter time.Time         // no live merge before this (machine.op held)
 	pausedAt   atomic.Int64      // when guardDisk last found it paused (unix ms)
 	saving     atomic.Bool       // its stop is flushing the guest (Unpause)
+	held       atomic.Bool       // paused at any time since that began
 }
 
 func (r *run) closeNet() {

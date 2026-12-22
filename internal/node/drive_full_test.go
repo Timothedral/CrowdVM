@@ -78,7 +78,8 @@ func TestStopOfAPausedSandboxLosesNothing(t *testing.T) {
 }
 
 // The drive gets full while the guest of a running sandbox saves what it holds
-// for a stop: the machine must not be halted with the rest unwritten.
+// for a stop: the machine must not be halted with the rest unwritten, also not
+// when it went on again before the guest ran out of time.
 func TestStopPausedOnTheWayLosesNothing(t *testing.T) {
 	h := start(t, nil)
 	h.srv.putImage("img1", []byte("base"))
@@ -86,7 +87,7 @@ func TestStopPausedOnTheWayLosesNothing(t *testing.T) {
 		t.Fatalf("create: %d %s", resp.StatusCode, body)
 	}
 	h.waitState(t, "bx_1", proto.VMRunning)
-	h.guest.onStop = func() { h.drv.paused.Store(true); h.guest.noStop.Store(true) }
+	h.guest.onStop = func() { h.drv.held.Store(true); h.guest.noStop.Store(true) }
 	resp, b := call(t, h.sess, "POST", "/v1/vms/bx_1/stop", proto.StopRequest{SnapshotID: "snap_1"})
 	if resp.StatusCode < 400 || !strings.Contains(string(b), "drive is nearly full") {
 		t.Fatalf("stop: %d %s", resp.StatusCode, b)

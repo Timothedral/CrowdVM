@@ -202,13 +202,23 @@ func TestUnpauseForAStop(t *testing.T) {
 		t.Fatal("not known as paused")
 	}
 	g.wait("a", "")
+	g.Unpause(context.Background(), "a", true) // a stop of the VM that runs again
 	f.set(func() { f.wrote += 300 << 20 })
 	time.Sleep(200 * time.Millisecond)
 	g.wait("a", "")
+	if g.Unpause(context.Background(), "a", false) {
+		t.Fatal("was not paused in between")
+	}
+	g.Unpause(context.Background(), "a", true)
 	g.free(200)
 	time.Sleep(50 * time.Millisecond)
 	f.set(func() { f.wrote += 1 << 20 })
 	g.wait("a", proto.PausedDiskFull)
+	g.free(1000) // it goes on by itself, but its stop had less time
+	g.wait("a", "")
+	if !g.Unpause(context.Background(), "a", false) {
+		t.Fatal("the pause in between is not known")
+	}
 }
 
 // A node that restarts while a VM is paused must not kill it: its guest cannot

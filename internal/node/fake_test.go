@@ -171,6 +171,7 @@ type fakeDriver struct {
 	starts    []proto.VMSpec
 
 	paused, once atomic.Bool // a full drive paused its VMs; Unpause was called
+	held         atomic.Bool // paused since then
 }
 
 func newFakeDriver(t *testing.T, g *fakeGuest) *fakeDriver {
@@ -181,9 +182,10 @@ func (d *fakeDriver) Name() string { return "fake" }
 
 // Unpause, SetKeepFree: vm.DiskPauser. paused: a full drive paused its VMs.
 func (d *fakeDriver) Unpause(_ context.Context, _ string, on bool) bool {
-	if on {
-		d.once.Store(true)
+	if !on {
+		return d.held.Swap(false) || d.paused.Load()
 	}
+	d.once.Store(true)
 	return d.paused.Load()
 }
 func (d *fakeDriver) SetKeepFree(func() int64) {}
