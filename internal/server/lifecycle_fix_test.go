@@ -160,9 +160,10 @@ func TestSnapshotsOffNeverSaved(t *testing.T) {
 	if r := env.Do(key, "GET", "/api/v1/sandboxes/"+id+"/snapshots", nil); len(r.Get("snapshots").([]any)) != 0 {
 		t.Fatalf("recorded: %s", r)
 	}
-	if _, err := env.S.Blobs.Stat("snapshot", snap); err == nil {
-		t.Fatal("blob kept")
-	}
+	env.Eventually("server drops its blob", func() bool { // right after the node's copy
+		_, err := env.S.Blobs.Stat("snapshot", snap)
+		return err != nil
+	})
 	if hb := node.LastHeartbeatResponse(); hb.SnapshotIntervalSec != 60 {
 		t.Fatalf("default snapshot interval %d", hb.SnapshotIntervalSec)
 	}
