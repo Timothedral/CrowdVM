@@ -412,9 +412,6 @@ func (d *Driver) Stop(ctx context.Context, id, snapID string, force bool) (proto
 		if err := checkID(snapID); err != nil {
 			return proto.SnapshotRef{}, err
 		}
-		if d.store.HasSnapshot(snapID) {
-			return proto.SnapshotRef{}, fmt.Errorf("snapshot %s already exists", snapID)
-		}
 	}
 	m, err := d.lock(id)
 	if err != nil {
@@ -423,8 +420,21 @@ func (d *Driver) Stop(ctx context.Context, id, snapID string, force bool) (proto
 	defer m.op.Unlock()
 	start := time.Now()
 	d.mu.Lock()
-	r, ready := m.run, m.st.GuestReady
+	r, ready, disk := m.run, m.st.GuestReady, m.rec.Disk
 	d.mu.Unlock()
+	if ref, ok := d.store.SnapshotRef(d.store.snapshotOn(disk)); ok && disk != "" && snapID != "" && (r == nil || !r.alive()) {
+		// The node died after an earlier attempt (of this stop or another one)
+		// had recorded the disk as a layer and before the machine was removed:
+		// only that is left to do. Never record the file twice.
+		d.store.retireMerged(ref)
+		d.remove(m)
+		d.setState(m, proto.VMStopped, "")
+		d.store.gc()
+		return ref, nil
+	}
+	if d.store.HasSnapshot(snapID) {
+		return proto.SnapshotRef{}, fmt.Errorf("snapshot %s already exists", snapID)
+	}
 	d.setState(m, proto.VMStopping, "")
 	if r != nil && r.alive() {
 		r.intended.Store(true)
@@ -1007,7 +1017,7 @@ func (d *Driver) remove(m *machine) {
 	if pid > 0 {
 		d.forgetFDs(pid) // bugs-r15-sonnet 3
 	}
-	if disk != "" {
+	if disk != "" && d.store.snapshotOn(disk) == "" { // else it is a layer (Stop, cut off)
 		d.discardOverlay(disk, rec.Parent, rec.ImageID)
 	}
 	if qnet == "unix" {
