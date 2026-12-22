@@ -40,10 +40,13 @@ type pendingBoot struct {
 	Reason    string         `json:"reason,omitempty"`
 	NotBefore int64          `json:"notBefore,omitempty"` // a node refused it: wait for fresh capacity data
 	Refused   string         `json:"refused,omitempty"`   // schedReq.Refused, for one try
+	Run       int64          `json:"run,omitempty"`       // extra.boot: startedAt of the server that boots it
 }
 
-func pendingBootOf(sb *Sandbox) *pendingBoot {
-	v, ok := sb.Extra["pendingBoot"]
+func pendingBootOf(sb *Sandbox) *pendingBoot { return bootIn(sb, "pendingBoot") }
+
+func bootIn(sb *Sandbox, key string) *pendingBoot {
+	v, ok := sb.Extra[key]
 	if !ok || v == nil {
 		return nil
 	}
@@ -200,6 +203,33 @@ func (s *Server) waitOver(sb *Sandbox, kind proto.BootKind, parent, reason strin
 	}
 	s.abortBoot(sb, kind, parent, "out_of_capacity: no node had room for this sandbox within "+s.Cfg.CapacityWait.String())
 }
+
+// continueBoot places sb's boot again, on its node first, when the server that
+// ran it is gone and the node says that it has no machine of it.
+func (s *Server) continueBoot(sb *Sandbox, nodeID string) {
+	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_patch(extra, json_object('boot', json_object('run',?))) WHERE id=? AND node_id=? AND deleted_at IS NULL AND `+cutBoot,
+		s.startedAt, sb.ID, nodeID, s.startedAt)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return
+	}
+	pb := bootIn(sb, "boot") // missing: an older server, or one killed right after the placement
+	switch {
+	case sb.FirstBootDone && sb.HeadSnapshotID != "" && (pb == nil || workOnNode(sb)):
+		pb = &pendingBoot{Kind: proto.BootResume, Parent: s.chainTip(sb)}
+	case pb == nil:
+		s.failSandbox(sb.ID, "machine_lost: the server restarted before this sandbox started; resume it to start it again")
+		return
+	}
+	pb.Prefer, pb.Cleanup, pb.Reason = nodeID, nodeID, "server_restarted"
+	s.queueBoot(sb.ID, *pb)
+	s.Log.Info("continuing a boot that a server restart cut off", "sandbox", sb.ID, "node", nodeID)
+}
+
+// cutBoot (SQL, startedAt): a boot that an earlier server left unfinished.
+const cutBoot = `state IN ('provisioning','provisioned','cloning') AND COALESCE(json_extract(extra,'$.boot.run'),0)<>?`
 
 // abortBoot ends a boot that found no node: an aborted create or fork never
 // had a disk, so it is cancelled (LIFE-025); a resume keeps its saved disk stopped.

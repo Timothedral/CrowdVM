@@ -989,7 +989,7 @@ func (s *Server) afterNodeConnect(ctx context.Context, c *NodeConn) {
 	s.reconcileNodeSnapshots(ctx, c)                             // copies of deleted data it kept
 	s.Go(func(ctx context.Context) { s.uploadStranded(ctx, c) }) // layers whose upload a restart cut off
 	s.Go(s.processDeletionOps)                                   // deletions that waited for this node
-	rows, err := s.DB.Query(`SELECT id FROM sandboxes WHERE node_id=? AND deleted_at IS NULL AND state='error' AND error='node_offline'`, c.ID)
+	rows, err := s.DB.Query(`SELECT id FROM sandboxes WHERE node_id=? AND deleted_at IS NULL AND (state='error' AND error='node_offline' OR `+cutBoot+`)`, c.ID, s.startedAt)
 	if err != nil {
 		return
 	}
@@ -1020,6 +1020,10 @@ func (s *Server) afterNodeConnect(ctx context.Context, c *NodeConn) {
 			}
 			s.reconcileVM(c.ID, st, true)
 		case errors.As(err, &ne) && ne.Status == 404:
+			if sb, err := s.SandboxByID(id); err == nil && sb.starting() {
+				s.continueBoot(sb, c.ID)
+				continue
+			}
 			s.restartLostMachine(id, c.ID)
 		}
 	}
