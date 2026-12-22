@@ -128,6 +128,9 @@ Other HTTP clients (curl, browsers) send no generation and are never refused.
 - Update the server before the nodes. 0.1.6 nodes say how much disk space is really left, and
   an older server does not read that: it keeps sending sandboxes to a full node, which
   refuses them.
+- A sandbox that ran before its node was updated to 0.1.6 keeps its old agent until its next
+  stop. When a stop is refused because the drive is nearly full, its writes may hang for up to
+  2 minutes, and its Docker containers stay off: start them by hand.
 - `crowdvm-server downloads import <dist dir>` publishes a release to the nodes and
   CLIs, together with its `manifest.json`. The version in the manifest is what
   "update available" compares against. When a release raises a required generation,

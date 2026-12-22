@@ -128,18 +128,22 @@ and grows as it writes, so fewer start as the space runs out: the disk sizes of 
 sandboxes may add up to 4 times the space still left. A stopped sandbox whose disk is
 still on your node may resume there even over the limit, because that takes no new space.
 One whose disk has to be downloaded first starts here only when the limit you set has room
-for it.
+for it. Disks of stopped sandboxes on your node count too, until they are erased a day after
+their stop.
 
 Running sandboxes share the space that is left. Each sees its part as the free space of its
 disk, and at the limit its writes fail with "No space left on device" while the others work
 on. That goes for a limit you set. The automatic one only keeps new sandboxes out: your own
 files may push it below what the running sandboxes use, so these may write until your drive
 is down to `disk-reserve` (below). Set `disk` for a limit that holds for them too. CrowdVM
-can pass it for a while in two cases:
+can pass it for a while in three cases:
 
 - A sandbox may use again what it deleted, but the minute saves keep the old data until they
   are merged. That takes minutes, for old data hours. A sandbox that rewrites everything it
   holds can so take up to twice that.
+- While the saves of a sandbox are merged, their data is on the drive twice. That does not
+  count against the others, so one that writes a lot meanwhile can go past the limit. Then
+  all of them see a full disk until something is deleted or you raise `disk`.
 - Sandboxes started before your node was updated to 0.1.6 do not know the limit until their
   next stop.
 
