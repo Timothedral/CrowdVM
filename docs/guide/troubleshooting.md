@@ -106,6 +106,13 @@ that snapshot, and its operator has to free space. The node keeps the snapshot a
 it again every 5 minutes. Until it goes through, the server has no copy of the newest
 disk of that sandbox. Snapshots that still fit are uploaded meanwhile.
 
+**Sandboxes on my node fail with "boot timeout".** The guest did not answer within 3
+minutes. Usually the disk is saturated and the console stops at "formatting the
+encrypted data partition". Check with `iostat -x 5` or `cat /proc/pressure/io`. While
+the disk stalls, and for an hour after two boot timeouts within 2 hours, the scheduler
+sends new sandboxes to other nodes first. A faster disk, or a separate one for the
+node's data directory, fixes it.
+
 **"cannot keep the machine awake: logind refuses the sleep inhibitor".** The node
 runs without a login session, so logind does not let it block sleep. It logs this
 once and goes on hosting. Add the polkit rule from [Node owners](node-owners.md#day-to-day)

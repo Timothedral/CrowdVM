@@ -11,12 +11,16 @@ package server
 //   - score = free share of the bottleneck resource (CPU or memory) after
 //     the new sandbox, plus the mean free share as a tie-breaker;
 //   - a host short of memory takes nothing new (hard skip);
-//   - a hot host (CPU busy, or tasks stalling on CPU or memory) loses
-//     hotPenalty points: it is used only when no cool node fits, unless it
-//     holds the sandbox's newest snapshot (a local resume beats moving the
-//     disk through the server);
-//   - host CPU is smoothed: it rises fast and falls slowly, so a busy host
-//     is avoided at once and trusted again only once it stays quiet;
+//   - a hot host (CPU busy, tasks stalling on CPU or memory, or all tasks
+//     stalling on I/O) loses hotPenalty points: it is used only when no
+//     cool node fits, unless it holds the sandbox's newest snapshot (a
+//     local resume beats moving the disk through the server);
+//   - a node where boots keep timing out loses backoffPenalty on top of
+//     hotPenalty for a while (bootBackoff), whatever its load says; where it
+//     holds the newest snapshot, only hotPenalty;
+//   - host CPU and I/O stalls are smoothed: they rise fast and fall slowly,
+//     so a busy host is avoided at once and trusted again only once it
+//     stays quiet;
 //   - a node that reports no load (older crowdvm-node) is placed by its
 //     reservations alone, which can favor it while a pool is half updated.
 //
@@ -37,32 +41,53 @@ const (
 	hotCPU         = 0.90             // smoothed host CPU busy share: hot
 	hotCPUPressure = 25.0             // PSI cpu "some avg10" %: hot
 	hotMemPressure = 10.0             // PSI memory "some avg10" %: hot
+	hotIOFull      = 5.0              // smoothed PSI io "full avg10" %: hot (sandboxes stall, boots time out)
 	memFloorMiB    = 512              // host memory kept free beyond a quarter of the new sandbox's
 	hotPenalty     = 600              // more than any load score (150), less than snapshot locality (1000)
+	backoffPenalty = 300              // on top of hotPenalty: more than load, benchmark and image scores together (250)
+
+	// Two boot timeouts within the window back a node off. The window is
+	// longer than the backoff, so one more failure after it backs off again.
+	bootTimeoutWindow = 2 * time.Hour
+	bootBackoff       = time.Hour
 
 	heartbeatWriteEvery = time.Minute // nodes row refresh without changes
 )
 
 // nodeLoad is a node's live host load (guarded by NodeConn.mu).
 type nodeLoad struct {
-	cpu  float64 // smoothed CPUBusy
-	last proto.HostLoad
-	at   time.Time // zero: never reported
+	cpu    float64 // smoothed CPUBusy
+	ioFull float64 // smoothed IOFullPressure, -1 unknown
+	last   proto.HostLoad
+	at     time.Time // zero: never reported
 }
 
 func (l *nodeLoad) observe(h *proto.HostLoad, now time.Time) {
 	if h == nil {
 		return
 	}
-	switch {
-	case l.at.IsZero() || now.Sub(l.at) > loadStale:
+	restart := l.at.IsZero() || now.Sub(l.at) > loadStale
+	if restart {
 		l.cpu = h.CPUBusy
-	case h.CPUBusy > l.cpu:
-		l.cpu += loadRise * (h.CPUBusy - l.cpu)
+	} else {
+		l.cpu = smooth(l.cpu, h.CPUBusy)
+	}
+	switch {
+	case h.IOFullPressure == nil:
+		l.ioFull = -1
+	case restart || l.ioFull < 0:
+		l.ioFull = *h.IOFullPressure
 	default:
-		l.cpu += loadFall * (h.CPUBusy - l.cpu)
+		l.ioFull = smooth(l.ioFull, *h.IOFullPressure)
 	}
 	l.last, l.at = *h, now
+}
+
+func smooth(old, v float64) float64 {
+	if v > old {
+		return old + loadRise*(v-old)
+	}
+	return old + loadFall*(v-old)
 }
 
 // liveLoad is a fresh load reading for one placement.
@@ -70,10 +95,11 @@ type liveLoad struct {
 	CPU                      float64 // smoothed busy share 0..1
 	MemTotalMiB, MemAvailMiB int
 	CPUPressure, MemPressure float64 // PSI avg10 %, -1 unknown
+	IOPressure, IOFull       float64 // PSI io "some avg10" %, smoothed "full avg10" %; -1 unknown
 }
 
 func (l liveLoad) hot() bool {
-	return l.CPU >= hotCPU || l.CPUPressure >= hotCPUPressure || l.MemPressure >= hotMemPressure
+	return l.CPU >= hotCPU || l.CPUPressure >= hotCPUPressure || l.MemPressure >= hotMemPressure || l.IOFull >= hotIOFull
 }
 
 // liveLoad returns the node's load, nil when it reports none or it is stale.
@@ -87,14 +113,51 @@ func (c *NodeConn) liveLoad(now time.Time) *liveLoad {
 		return nil
 	}
 	h := c.load.last
-	ll := &liveLoad{CPU: c.load.cpu, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1}
+	ll := &liveLoad{CPU: c.load.cpu, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1, IOPressure: -1, IOFull: c.load.ioFull}
 	if h.CPUPressure != nil {
 		ll.CPUPressure = *h.CPUPressure
 	}
 	if h.MemPressure != nil {
 		ll.MemPressure = *h.MemPressure
 	}
+	if h.IOPressure != nil {
+		ll.IOPressure = *h.IOPressure
+	}
 	return ll
+}
+
+// bootRecord is a node's boot timeouts. The Server keeps it, not the
+// NodeConn: a node with a stalled disk also drops its session now and then,
+// and that must not clear the record.
+type bootRecord struct {
+	last  time.Time // latest boot timeout
+	until time.Time // backed off until then
+}
+
+// bootTimedOut records a boot that timed out on node id and reports whether
+// that backs the node off.
+func (s *Server) bootTimedOut(nodeID string, now time.Time) bool {
+	s.earnMu.Lock()
+	defer s.earnMu.Unlock()
+	if s.bootRecords == nil {
+		s.bootRecords = map[string]bootRecord{}
+	}
+	r := s.bootRecords[nodeID]
+	if now.Sub(r.last) < bootTimeoutWindow {
+		r.until = now.Add(bootBackoff)
+	}
+	r.last = now
+	s.bootRecords[nodeID] = r
+	return now.Before(r.until)
+}
+
+// backedOff: boots kept timing out on node id lately (a disk too slow to
+// format a new sandbox's data partition in time shows no CPU or memory
+// load), so new sandboxes go elsewhere first.
+func (s *Server) backedOff(nodeID string, now time.Time) bool {
+	s.earnMu.Lock()
+	defer s.earnMu.Unlock()
+	return now.Before(s.bootRecords[nodeID].until)
 }
 
 // loadJSON is the node's live load for the API (nil when unknown).
@@ -104,12 +167,18 @@ func (c *NodeConn) loadJSON() map[string]any {
 		return nil
 	}
 	m := map[string]any{"cpuBusy": round2(ll.CPU), "memTotalMiB": ll.MemTotalMiB, "memAvailMiB": ll.MemAvailMiB, "hot": ll.hot(),
-		"cpuPressure": nil, "memPressure": nil}
+		"cpuPressure": nil, "memPressure": nil, "ioPressure": nil, "ioFullPressure": nil}
 	if ll.CPUPressure >= 0 {
 		m["cpuPressure"] = ll.CPUPressure
 	}
 	if ll.MemPressure >= 0 {
 		m["memPressure"] = ll.MemPressure
+	}
+	if ll.IOPressure >= 0 {
+		m["ioPressure"] = ll.IOPressure
+	}
+	if ll.IOFull >= 0 {
+		m["ioFullPressure"] = round2(ll.IOFull)
 	}
 	return m
 }

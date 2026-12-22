@@ -42,6 +42,6 @@ func (s *LoadSampler) Sample() *proto.HostLoad {
 		return nil
 	}
 	l := &proto.HostLoad{CPUBusy: share, MemTotalMiB: int(total >> 20), MemAvailMiB: int(avail >> 20)}
-	l.CPUPressure, l.MemPressure = pressure()
+	pressure(l)
 	return l
 }

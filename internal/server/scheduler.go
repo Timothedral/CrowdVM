@@ -271,16 +271,21 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 			reasons = append(reasons, n.Name+": "+why)
 			continue
 		}
+		backedOff := s.backedOff(id, now)
+		hot = hot || backedOff
 		score := load + float64(n.Info.Bench.Score)/20
 		if hot {
 			score -= hotPenalty
 		}
-		if d, ok := located[id]; ok {
-			if d == 0 {
-				score += 1000
-			} else {
-				score += 500 - float64(d)
-			}
+		d, ok := located[id]
+		newest := ok && d == 0
+		if newest {
+			score += 1000
+		} else if ok {
+			score += 500 - float64(d)
+		}
+		if backedOff && !newest { // a local resume still beats moving the disk
+			score -= backoffPenalty
 		}
 		if req.ImageID != "" && slices.Contains(n.Info.Images, req.ImageID) {
 			score += 50

@@ -100,8 +100,10 @@ back. (A node installed before this behavior: `crowdvm-node update` brings its u
 to date.)
 
 These limits are what you lend. Within them the scheduler also watches your machine's
-real load: while your own programs keep the CPU busy or use the memory, new sandboxes
-go to other nodes first, and none start here while memory is short. Running sandboxes
+real load. While your own programs keep the CPU busy or use the memory, or programs
+stall waiting for the disk (Linux I/O pressure), new sandboxes go to other nodes first,
+and none start here while memory is short. When two boots time out on your node within
+2 hours, new sandboxes go to other nodes first for the next hour. Running sandboxes
 are not moved.
 
 Sandbox RAM is kept out of KSM, the Linux kernel's merging of equal memory pages

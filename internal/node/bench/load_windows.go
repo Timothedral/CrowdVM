@@ -6,6 +6,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
 var procGetSystemTimes = kernel32.NewProc("GetSystemTimes")
@@ -20,4 +22,4 @@ func cpuTimes() (busy, total uint64, ok bool) {
 	return ft(k) + ft(u) - ft(i), ft(k) + ft(u), true
 }
 
-func pressure() (cpu, mem *float64) { return nil, nil }
+func pressure(*proto.HostLoad) {}

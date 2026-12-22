@@ -1293,6 +1293,7 @@ func (s *Server) handleDeleteNode(c *Ctx) error {
 	_, _ = s.DB.Exec(`DELETE FROM node_evacuations WHERE node_id=?`, n.ID)
 	s.earnMu.Lock()
 	delete(s.earned, n.ID)
+	delete(s.bootRecords, n.ID)
 	s.earnMu.Unlock()
 	s.fallBackFromRemovedNode()
 	// m-b: pins to the removed node would keep its sandboxes from ever

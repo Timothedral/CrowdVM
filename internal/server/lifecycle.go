@@ -136,13 +136,16 @@ func readyState(sb *Sandbox) string {
 	return api.StateReady
 }
 
-// failSandbox moves a starting/usable sandbox to error.
-func (s *Server) failSandbox(id, msg string) {
-	if _, ok := s.transition(id, append(append([]string{}, startingStates...), usableStates...), api.StateError,
-		map[string]any{"error": msg}, Event{Type: EvSandboxError, Reason: msg}); ok {
+// failSandbox moves a starting/usable sandbox to error and reports whether
+// it did.
+func (s *Server) failSandbox(id, msg string) bool {
+	_, ok := s.transition(id, append(append([]string{}, startingStates...), usableStates...), api.StateError,
+		map[string]any{"error": msg}, Event{Type: EvSandboxError, Reason: msg})
+	if ok {
 		s.closeRun(id)
 		s.Log.Warn("sandbox failed", "sandbox", id, "err", msg)
 	}
+	return ok
 }
 
 // stateWaiters wakes callers waiting for a sandbox state change.
@@ -2144,7 +2147,11 @@ func (s *Server) confirmVMDown(nodeID, sbID, reason string) {
 			return
 		}
 		if sb, err := s.SandboxByID(sbID); err == nil && sb.NodeID == nodeID && (sb.starting() || sb.Usable()) {
-			s.failSandbox(sbID, reason)
+			if s.failSandbox(sbID, reason) && strings.HasPrefix(reason, "boot timeout") {
+				if s.bootTimedOut(nodeID, time.Now()) {
+					s.Log.Warn("boots keep timing out on this node; new sandboxes go elsewhere first", "node", nodeID)
+				}
+			}
 		}
 	})
 }

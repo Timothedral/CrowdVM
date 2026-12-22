@@ -639,6 +639,11 @@ type HostLoad struct {
 	// share of time tasks waited for CPU or memory); nil when unavailable.
 	CPUPressure *float64 `json:"cpuPressure,omitempty"`
 	MemPressure *float64 `json:"memPressure,omitempty"`
+	// IOPressure and IOFullPressure: PSI io "some avg10" and "full avg10"
+	// in percent ("full": the share of time all tasks waited for I/O, as on
+	// a saturated disk); nil when unavailable and from older nodes.
+	IOPressure     *float64 `json:"ioPressure,omitempty"`
+	IOFullPressure *float64 `json:"ioFullPressure,omitempty"`
 }
 
 // HeartbeatResponse is the optional JSON body of the heartbeat reply: settings

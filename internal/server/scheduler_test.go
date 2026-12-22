@@ -3,6 +3,7 @@ package server_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/crowdvm/crowdvm/internal/proto"
 	"github.com/crowdvm/crowdvm/internal/server/servertest"
@@ -176,8 +177,60 @@ func TestSchedulerLiveLoad(t *testing.T) {
 	}
 }
 
+// A node whose disk stalls everything (issue 23) shows free CPU and memory:
+// its I/O pressure makes it hot, and new sandboxes go elsewhere.
+func TestSchedulerIOPressure(t *testing.T) {
+	env := servertest.New(t)
+	key := env.AdminKey
+	strong := &proto.Benchmark{Tier: "gold", Score: 2000}
+	disk := env.StartNode(servertest.NodeOptions{Name: "disk", Bench: strong})
+	calm := env.StartNode(servertest.NodeOptions{Name: "calm"})
+	full := 12.0
+	disk.SetLoad(&proto.HostLoad{CPUBusy: 0.1, MemTotalMiB: 65536, MemAvailMiB: 60000, IOFullPressure: &full})
+	calm.SetLoad(&proto.HostLoad{CPUBusy: 0.1, MemTotalMiB: 65536, MemAvailMiB: 60000})
+	if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"type": "small"}); r.Status != 202 || r.Str("sandbox.nodeId") != calm.ID {
+		t.Fatalf("placed on a node with a saturated disk: %s", r)
+	}
+	if r := env.Do(key, "GET", "/api/v1/nodes/"+disk.ID, nil); r.Get("node.load.hot") != true || r.Get("node.load.ioFullPressure") != 12.0 {
+		t.Fatalf("node load: %s", r)
+	}
+}
+
+// Boots that keep timing out on one node back it off: the next sandbox
+// boots elsewhere instead of losing another 3 minutes there (issue 23).
+func TestSchedulerBootTimeoutBackoff(t *testing.T) {
+	env := servertest.New(t)
+	key := env.AdminKey
+	slow := env.StartNode(servertest.NodeOptions{Name: "slow", Bench: &proto.Benchmark{Tier: "gold", Score: 2000},
+		BootError: "boot timeout: guest agent not healthy after 3m0s"})
+	ok := env.StartNode(servertest.NodeOptions{Name: "ok"})
+	for i := 0; i < 2; i++ {
+		r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"type": "small"})
+		if r.Status != 202 || r.Str("sandbox.nodeId") != slow.ID {
+			t.Fatalf("boot %d: %s", i, r)
+		}
+		env.WaitState(key, r.Str("sandbox.id"), "error")
+	}
+	time.Sleep(200 * time.Millisecond) // the timeout is recorded right after the sandbox turns error
+	// A dropped session does not clear the record.
+	slow.Disconnect()
+	env.WaitFor(key, "/api/v1/nodes/"+slow.ID, "node.online", 5*time.Second, "false")
+	if err := slow.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.WaitFor(key, "/api/v1/nodes/"+slow.ID, "node.online", 5*time.Second, "true")
+	if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"type": "small"}); r.Status != 202 || r.Str("sandbox.nodeId") != ok.ID {
+		t.Fatalf("placed on the node where boots time out: %s", r)
+	}
+	// A busy CPU only slows a boot down: still better than a likely timeout.
+	ok.SetLoad(&proto.HostLoad{CPUBusy: 0.95, MemTotalMiB: 65536, MemAvailMiB: 60000})
+	if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"type": "small"}); r.Status != 202 || r.Str("sandbox.nodeId") != ok.ID {
+		t.Fatalf("a node where boots time out beat a busy one: %s", r)
+	}
+}
+
 // A busy node that holds the sandbox's newest snapshot still gets its
-// resume: moving the disk through the server costs more.
+// resume, even one where boots timed out: moving the disk through the server costs more.
 func TestSchedulerHotNodeKeepsLocality(t *testing.T) {
 	env := servertest.New(t)
 	key := env.AdminKey
@@ -186,7 +239,14 @@ func TestSchedulerHotNodeKeepsLocality(t *testing.T) {
 	env.WaitState(key, id, "ready")
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	env.WaitState(key, id, "archived")
-	b := env.StartNode(servertest.NodeOptions{Name: "b"})
+	for i := 0; i < 2; i++ { // backed off as well
+		other := createSandbox(t, env, key, nil)
+		env.WaitState(key, other, "ready")
+		a.SetVMState(other, proto.VMError, false, "boot timeout: guest agent not healthy after 3m0s")
+		env.WaitState(key, other, "error")
+	}
+	time.Sleep(200 * time.Millisecond) // the timeout is recorded right after the sandbox turns error
+	b := env.StartNode(servertest.NodeOptions{Name: "b", Bench: &proto.Benchmark{Tier: "platinum", Score: 1000}})
 	a.SetLoad(&proto.HostLoad{CPUBusy: 0.97, MemTotalMiB: 65536, MemAvailMiB: 60000})
 	b.SetLoad(&proto.HostLoad{CPUBusy: 0.05, MemTotalMiB: 65536, MemAvailMiB: 60000})
 	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 202 || r.Str("sandbox.nodeId") != a.ID {

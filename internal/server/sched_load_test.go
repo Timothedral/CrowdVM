@@ -38,6 +38,16 @@ func TestAssess(t *testing.T) {
 	if _, hot, _ := assess(c, proto.Usage{}, sz, &stall); !hot {
 		t.Fatal("memory stalls make a host hot")
 	}
+	// A saturated disk: idle CPU and free memory, but every task waits on I/O.
+	disk := *idle
+	disk.IOFull = 12
+	if _, hot, _ := assess(c, proto.Usage{}, sz, &disk); !hot {
+		t.Fatal("I/O stalls make a host hot")
+	}
+	disk.IOFull = -1 // older node: unknown
+	if _, hot, _ := assess(c, proto.Usage{}, sz, &disk); hot {
+		t.Fatal("unknown I/O pressure is not hot")
+	}
 	// The owner's programs use the memory: no new sandbox there.
 	short := *idle
 	short.MemAvailMiB = 1200
@@ -85,5 +95,58 @@ func TestNodeLoadSmoothing(t *testing.T) {
 	}
 	if (*NodeConn)(nil).liveLoad(now) != nil {
 		t.Fatal("offline node has no load")
+	}
+}
+
+func TestNodeLoadIOPressure(t *testing.T) {
+	var l nodeLoad
+	now := time.Now()
+	at := func(sec int) time.Time { return now.Add(time.Duration(sec) * time.Second) }
+	io := func(full float64) *proto.HostLoad {
+		return &proto.HostLoad{MemTotalMiB: 1, IOPressure: new(float64), IOFullPressure: &full}
+	}
+	l.observe(&proto.HostLoad{MemTotalMiB: 1}, at(0)) // older node: no I/O pressure
+	c := &NodeConn{load: l}
+	if ll := c.liveLoad(at(0)); ll.IOFull != -1 || ll.IOPressure != -1 || ll.hot() || c.loadJSON()["ioFullPressure"] != nil {
+		t.Fatalf("unknown I/O pressure: %+v", ll)
+	}
+	l.observe(io(20), at(10))
+	if l.ioFull != 20 {
+		t.Fatalf("first I/O reading: %v", l.ioFull)
+	}
+	// A quiet moment does not make a saturated disk cool at once.
+	l.observe(io(0), at(20))
+	if c := (&NodeConn{load: l}); !c.liveLoad(at(20)).hot() {
+		t.Fatalf("I/O stalls fall slowly: %v", l.ioFull)
+	}
+	for i := 3; i < 12; i++ {
+		l.observe(io(0), at(10*i))
+	}
+	if c := (&NodeConn{load: l}); c.liveLoad(at(110)).hot() {
+		t.Fatalf("a quiet disk cools down: %v", l.ioFull)
+	}
+}
+
+func TestBootBackoff(t *testing.T) {
+	s := &Server{}
+	now := time.Now()
+	at := func(min int) time.Time { return now.Add(time.Duration(min) * time.Minute) }
+	if s.bootTimedOut("n", at(0)) || s.backedOff("n", at(0)) {
+		t.Fatal("one boot timeout is not a pattern")
+	}
+	if s.bootTimedOut("n", at(120)) {
+		t.Fatal("boot timeouts two hours apart are not a pattern")
+	}
+	if s.bootTimedOut("other", at(121)) {
+		t.Fatal("each node has its own record")
+	}
+	if !s.bootTimedOut("n", at(210)) || !s.backedOff("n", at(269)) {
+		t.Fatal("repeated boot timeouts back the node off for an hour")
+	}
+	if s.backedOff("n", at(270)) {
+		t.Fatal("the backoff ends")
+	}
+	if !s.bootTimedOut("n", at(275)) {
+		t.Fatal("still bad after the backoff: one more timeout backs it off again")
 	}
 }

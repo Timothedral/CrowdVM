@@ -307,6 +307,7 @@ type Server struct {
 	evacUploads   map[string]time.Time    // node -> last evacuation upload round (zero: running), guarded by earnMu
 	outdatedSteps map[string]time.Time    // node -> last outdated evacuation step (compat.go), guarded by earnMu
 	earned        map[string]nodeEarnings // node id -> cached earnings (nodes_evacuate.go)
+	bootRecords   map[string]bootRecord   // node id -> boot timeouts (sched_load.go), guarded by earnMu
 
 	ctx    context.Context
 	cancel context.CancelFunc

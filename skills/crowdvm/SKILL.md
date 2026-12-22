@@ -160,7 +160,7 @@ crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow}'
 - Check `fitsNow` again before each new batch, and stop or delete each sandbox as soon
   as its piece is done, so its room goes back to the pool.
 - `crowdvm nodes` shows the pool per node: free room, and live load in `--json`
-  (`load.cpuBusy`, `load.hot`: the owner is using that machine).
+  (`load.cpuBusy`, `load.hot`: the machine is busy with its owner's work or a stalled disk).
 
 ## URLs and ports
 

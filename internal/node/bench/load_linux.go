@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
 // cpuTimes reads the aggregate "cpu" line of /proc/stat (in jiffies): busy
@@ -33,27 +35,33 @@ func cpuTimes() (busy, total uint64, ok bool) {
 	return busy, total, true
 }
 
-// pressure reads PSI "some avg10" for CPU and memory (Linux 4.20+, nil
-// where the kernel has PSI disabled).
-func pressure() (cpu, mem *float64) {
-	return psi("/proc/pressure/cpu"), psi("/proc/pressure/memory")
+// pressure reads PSI "avg10" (Linux 4.20+, nil where the kernel has PSI
+// disabled): "some" for CPU, memory and I/O, and "full" for I/O.
+func pressure(l *proto.HostLoad) {
+	l.CPUPressure, _ = psi("/proc/pressure/cpu")
+	l.MemPressure, _ = psi("/proc/pressure/memory")
+	l.IOPressure, l.IOFullPressure = psi("/proc/pressure/io")
 }
 
-func psi(path string) *float64 {
+func psi(path string) (some, full *float64) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	line, _, _ := strings.Cut(string(b), "\n")
-	if !strings.HasPrefix(line, "some ") {
-		return nil
-	}
-	for _, f := range strings.Fields(line) {
-		if v, ok := strings.CutPrefix(f, "avg10="); ok {
-			if x, err := strconv.ParseFloat(v, 64); err == nil && !math.IsNaN(x) && !math.IsInf(x, 0) {
-				return &x
+	for _, line := range strings.Split(string(b), "\n") {
+		kind, rest, _ := strings.Cut(line, " ")
+		for _, f := range strings.Fields(rest) {
+			if v, ok := strings.CutPrefix(f, "avg10="); ok {
+				if x, err := strconv.ParseFloat(v, 64); err == nil && !math.IsNaN(x) && !math.IsInf(x, 0) {
+					switch kind {
+					case "some":
+						some = &x
+					case "full":
+						full = &x
+					}
+				}
 			}
 		}
 	}
-	return nil
+	return some, full
 }
