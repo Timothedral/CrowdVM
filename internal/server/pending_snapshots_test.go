@@ -271,6 +271,7 @@ func TestForceRemoveOnlineNode(t *testing.T) {
 	stopped := createSandbox(t, env, key, map[string]any{"placement": map[string]any{"node": "a"}})
 	env.WaitState(key, stopped, "ready")
 	stopUntilArchived(t, env, key, stopped)
+	env.WaitFor(key, "/api/v1/sandboxes/"+stopped+"/snapshots/latest", "snapshot.uploaded", 30*time.Second, "true")
 	if r := env.Do(key, "DELETE", "/api/v1/nodes/"+a.ID+"?force=true", nil); r.Status != 200 {
 		t.Fatalf("remove: %s", r)
 	}

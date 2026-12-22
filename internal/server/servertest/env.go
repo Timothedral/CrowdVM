@@ -60,7 +60,7 @@ func NewEmpty(t testing.TB, cfg ...func(*server.Config)) *Env {
 		level = slog.LevelDebug
 	}
 	c := server.Config{
-		DataDir: t.TempDir(), PublicURL: url, SignupCredits: 100, NodeEarnRate: 1,
+		DataDir: tempDir(t), PublicURL: url, SignupCredits: 100, NodeEarnRate: 1,
 		StartWait: 5 * time.Second, ReaperInterval: 50 * time.Millisecond, BillingInterval: time.Hour,
 		NodeTimeout: 10 * time.Second, RetryAfter: 1,
 		NodeOfflineGrace:  -1,   // tests of a lost node expect it at once
@@ -82,6 +82,22 @@ func NewEmpty(t testing.TB, cfg ...func(*server.Config)) *Env {
 	e := &Env{T: t, S: s, HTTP: hs, URL: url}
 	t.Cleanup(e.Close)
 	return e
+}
+
+// tempDir is t.TempDir for a server: an upload that ends as the server closes
+// may still write a file while the directory is removed.
+func tempDir(t testing.TB) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "crowdvm-servertest-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 50 && os.RemoveAll(dir) != nil; i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	return dir
 }
 
 // Close stops nodes and the server (also registered with t.Cleanup).
