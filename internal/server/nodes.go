@@ -785,7 +785,8 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		writeRawJSON(w, code, map[string]any{"ok": false, "error": msg})
 		return
 	}
-	if old, err := s.Blobs.Stat(kind, id); err == nil {
+	// A blob without a checksum: an older server crashed as it stored it.
+	if old, err := s.Blobs.Stat(kind, id); err == nil && old.SHA256 != "" {
 		if sha := blobSHA(r); sha == "" || !strings.EqualFold(sha, old.SHA256) {
 			writeRawJSON(w, 409, map[string]any{"ok": false, "error": "blob_exists: a stored " + kind + " is never replaced"})
 			return
@@ -793,31 +794,23 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		writeRawJSON(w, 200, old) // a retry of the same upload
 		return
 	}
-	if kind == store.BlobSnapshot {
-		size := r.ContentLength
-		if size < 0 {
-			size = ref.SizeBytes
-			if size <= 0 {
-				writeRawJSON(w, http.StatusLengthRequired, map[string]any{"ok": false, "error": "snapshot upload requires Content-Length or snapshot sizeBytes"})
-				return
-			}
-		}
-		if err := s.Blobs.CheckSpace(kind, size); err != nil {
-			status := http.StatusInternalServerError
-			if errors.Is(err, store.ErrBlobStoreFull) {
-				status = http.StatusInsufficientStorage
-			}
-			writeRawJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+	size := r.ContentLength
+	if size < 0 {
+		size = ref.SizeBytes
+		if size <= 0 {
+			writeRawJSON(w, http.StatusLengthRequired, map[string]any{"ok": false, "error": "an upload requires Content-Length or the snapshot's sizeBytes"})
 			return
 		}
 	}
-	bi, err := s.Blobs.Put(kind, id, r.Body, blobSHA(r))
+	room, err := s.Blobs.Reserve(kind, size)
 	if err != nil {
-		status := 500
-		if errors.Is(err, store.ErrChecksum) {
-			status = 422
-		}
-		writeRawJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer room.Close()
+	bi, err := s.Blobs.Put(kind, id, r.Body, blobSHA(r), room)
+	if err != nil {
+		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	now := store.Now()
@@ -839,6 +832,16 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeRawJSON(w, 200, bi)
+}
+
+func blobErrStatus(err error) int {
+	switch {
+	case errors.Is(err, store.ErrBlobStoreFull):
+		return http.StatusInsufficientStorage // the node keeps the layer and tries again later
+	case errors.Is(err, store.ErrChecksum):
+		return http.StatusUnprocessableEntity
+	}
+	return http.StatusInternalServerError
 }
 
 // blobPutRefusal: why nodeID may not upload blob kind/id (0 = it may). A

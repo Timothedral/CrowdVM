@@ -1,9 +1,15 @@
 package store
 
 import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -12,7 +18,7 @@ import (
 // complete blobs and fresh partial uploads stay.
 func TestCleanTemp(t *testing.T) {
 	b := &Blobs{Dir: t.TempDir()}
-	if _, err := b.Put(BlobSnapshot, "snap_keep", strings.NewReader("data"), ""); err != nil {
+	if _, err := b.Put(BlobSnapshot, "snap_keep", strings.NewReader("data"), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	p, _ := b.path(BlobSnapshot, "x")
@@ -37,4 +43,100 @@ func TestCleanTemp(t *testing.T) {
 	if _, err := b.Stat(BlobSnapshot, "snap_keep"); err != nil {
 		t.Fatal("a complete blob was removed")
 	}
+}
+
+type onRead struct {
+	r  io.Reader
+	fn func()
+}
+
+func (o onRead) Read(p []byte) (int, error) { o.fn(); return o.r.Read(p) }
+
+// TestUploadsNeverFillTheDisk: many uploads at once onto a small disk that
+// something else also fills. Free space never goes below what is kept free.
+func TestUploadsNeverFillTheDisk(t *testing.T) {
+	defer func(f func(string) (uint64, error)) { free = f }(free)
+	b := &Blobs{Dir: t.TempDir()}
+	const size = 40 << 20
+	var other atomic.Int64 // eaten by something else
+	total := int64(blobReserveBytes + 5*size)
+	left := func() int64 {
+		used := other.Load()
+		filepath.WalkDir(b.Dir, func(_ string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				if fi, err := d.Info(); err == nil {
+					used += fi.Size()
+				}
+			}
+			return nil
+		})
+		return total - used
+	}
+	free = func(string) (uint64, error) { return uint64(max(left(), 0)), nil }
+	var stored, refused atomic.Int32
+	put := func(id string, during func()) {
+		room, err := b.Reserve(BlobSnapshot, size)
+		if err == nil {
+			defer room.Close()
+			_, err = b.Put(BlobSnapshot, id, onRead{io.LimitReader(zeros{}, size), during}, "", room)
+		}
+		switch {
+		case err == nil:
+			stored.Add(1)
+		case errors.Is(err, ErrBlobStoreFull):
+			refused.Add(1)
+		default:
+			t.Error(err)
+		}
+	}
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() { put(fmt.Sprint("s", i), func() {}) })
+	}
+	wg.Wait()
+	if stored.Load() != 5 || refused.Load() != 15 {
+		t.Fatalf("stored %d, refused %d; 5 fit", stored.Load(), refused.Load())
+	}
+	if l := left(); l < blobReserveBytes-1<<20 {
+		t.Fatalf("only %d bytes left free", l)
+	}
+	if b.reserved != 0 {
+		t.Fatalf("%d bytes still reserved", b.reserved)
+	}
+	// Something else fills the disk during an upload: it ends early.
+	for i := range 2 {
+		b.Delete(BlobSnapshot, fmt.Sprint("s", i))
+	}
+	for _, bi := range mustList(t, b) {
+		b.Delete(BlobSnapshot, bi.ID)
+	}
+	refused.Store(0)
+	other.Store(3*size + size/2) // the upload fits, until the other one eats as fast as it writes
+	put("late", func() { other.Add(32 << 10) })
+	if refused.Load() != 1 || left() < blobReserveBytes-(32<<20) {
+		t.Fatalf("refused %d, %d MiB below what is kept free", refused.Load(), (blobReserveBytes-left())>>20)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(b.Dir, BlobSnapshot)); len(ents) != 0 {
+		t.Fatalf("left behind: %v", ents)
+	}
+	// Longer than announced.
+	room, _ := (&Blobs{Dir: t.TempDir()}).Reserve(BlobSnapshot, 10)
+	if room != nil {
+		if _, err := b.Put(BlobSnapshot, "long", io.LimitReader(zeros{}, 11), "", room); err == nil {
+			t.Fatal("an upload longer than announced was stored")
+		}
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+func mustList(t *testing.T, b *Blobs) []BlobInfo {
+	t.Helper()
+	l, err := b.List(BlobSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
 }

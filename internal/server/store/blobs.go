@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,11 +31,81 @@ var ErrBlobStoreFull = errors.New("server blob store is full")
 
 const blobReserveBytes = 1 << 30
 
+// free is the disk's free space (tests replace it).
+var free = diskFree
+
+// Upload is the room one upload has on the disk, from Reserve until Close.
+type Upload struct {
+	b    *Blobs
+	dir  string
+	left int64 // still to write
+	seen int64 // written since the disk was last checked
+}
+
+// Reserve makes room for an upload of size bytes, or refuses it with
+// ErrBlobStoreFull: 1 GiB stays free for the database and other writes, and so
+// does what the uploads in progress still have to write.
+func (b *Blobs) Reserve(kind string, size int64) (*Upload, error) {
+	p, err := b.path(kind, "x")
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n, err := free(dir)
+	if err != nil {
+		return nil, err
+	}
+	if have := int64(n) - blobReserveBytes - b.reserved; size > have {
+		return nil, fmt.Errorf("%w: %.2f GiB free, upload needs %.2f GiB (1 GiB reserve, %.2f GiB promised to other uploads)",
+			ErrBlobStoreFull, float64(n)/(1<<30), float64(size)/(1<<30), float64(b.reserved)/(1<<30))
+	}
+	b.reserved += size
+	return &Upload{b: b, dir: dir, left: size}, nil
+}
+
+// Close gives back what the upload did not write.
+func (u *Upload) Close() { u.take(u.left) }
+
+func (u *Upload) take(n int64) {
+	u.b.mu.Lock()
+	u.left -= n
+	u.b.reserved -= n
+	u.b.mu.Unlock()
+}
+
+// Write counts the bytes of an upload before they go to the disk. It ends an
+// upload that is longer than announced, and any upload while something else
+// (this disk is not only ours) eats the space that is kept free.
+func (u *Upload) Write(p []byte) (int, error) {
+	n := int64(len(p))
+	if n > u.left {
+		return 0, fmt.Errorf("%w: the upload is longer than announced", ErrChecksum)
+	}
+	if u.seen += n; u.seen >= 16<<20 {
+		u.seen = 0
+		if f, err := free(u.dir); err == nil && f < blobReserveBytes {
+			return 0, fmt.Errorf("%w: %.2f GiB free", ErrBlobStoreFull, float64(f)/(1<<30))
+		}
+	}
+	u.take(n)
+	return len(p), nil
+}
+
 var blobIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // Blobs stores immutable files under Dir/<kind>/<id> with a sidecar
 // <id>.sha256 holding the hex digest.
-type Blobs struct{ Dir string }
+type Blobs struct {
+	Dir string
+
+	mu       sync.Mutex
+	reserved int64 // what the uploads in progress still have to write
+}
 
 // BlobInfo describes a stored blob.
 type BlobInfo struct {
@@ -55,29 +126,12 @@ func (b *Blobs) path(kind, id string) (string, error) {
 	return filepath.Join(b.Dir, kind, id), nil
 }
 
-// CheckSpace leaves 1 GiB for the database and other server writes.
-func (b *Blobs) CheckSpace(kind string, size int64) error {
-	p, err := b.path(kind, "x")
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	free, err := diskFree(dir)
-	if err != nil {
-		return err
-	}
-	if free < blobReserveBytes || uint64(size) > free-blobReserveBytes {
-		return fmt.Errorf("%w: %.2f GiB free, upload needs %.2f GiB (1 GiB reserve)", ErrBlobStoreFull, float64(free)/(1<<30), float64(size)/(1<<30))
-	}
-	return nil
-}
-
 // Put streams r into the store. When wantSHA is non-empty the upload is
-// rejected (ErrChecksum) unless it matches. Existing blobs are replaced.
-func (b *Blobs) Put(kind, id string, r io.Reader, wantSHA string) (BlobInfo, error) {
+// rejected (ErrChecksum) unless it matches. Existing blobs are replaced. room
+// is the upload's space from Reserve (nil: not checked). The file and its
+// checksum are on the disk before the blob appears under its name, so a blob
+// that exists is whole, also after a power cut.
+func (b *Blobs) Put(kind, id string, r io.Reader, wantSHA string, room *Upload) (BlobInfo, error) {
 	p, err := b.path(kind, id)
 	if err != nil {
 		return BlobInfo{}, err
@@ -87,28 +141,62 @@ func (b *Blobs) Put(kind, id string, r io.Reader, wantSHA string) (BlobInfo, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(p), ".upload-*")
 	if err != nil {
-		return BlobInfo{}, err
+		return BlobInfo{}, diskErr(err)
 	}
 	defer os.Remove(tmp.Name())
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), r)
+	w := io.MultiWriter(tmp, h)
+	if room != nil {
+		w = io.MultiWriter(room, tmp, h)
+	}
+	n, err := io.Copy(w, r)
+	if err == nil {
+		err = tmp.Sync()
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return BlobInfo{}, err
+		return BlobInfo{}, diskErr(err)
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	if wantSHA != "" && !strings.EqualFold(wantSHA, sum) {
 		return BlobInfo{}, fmt.Errorf("%w: got %s want %s", ErrChecksum, sum, wantSHA)
 	}
-	if err := os.Rename(tmp.Name(), p); err != nil {
-		return BlobInfo{}, err
+	if err := writeSync(p+".sha256", []byte(sum)); err != nil {
+		return BlobInfo{}, diskErr(err)
 	}
-	if err := os.WriteFile(p+".sha256", []byte(sum), 0o600); err != nil {
-		return BlobInfo{}, err
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		return BlobInfo{}, diskErr(err)
+	}
+	if d, err := os.Open(filepath.Dir(p)); err == nil { // best effort: not every system can
+		_ = d.Sync()
+		d.Close()
 	}
 	return BlobInfo{Kind: kind, ID: id, Size: n, SHA256: sum, Path: p}, nil
+}
+
+func writeSync(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// diskErr turns "no space left" into ErrBlobStoreFull.
+func diskErr(err error) error {
+	if isDiskFull(err) {
+		return fmt.Errorf("%w: %v", ErrBlobStoreFull, err)
+	}
+	return err
 }
 
 // Stat returns the blob's info or ErrBlobNotFound.
