@@ -1,4 +1,4 @@
-# Runs in the sandbox for `crowdvm push`. argv[1] = JSON {to, by, nonce}. stdin = a JSON line
+# Runs in the sandbox for `crowdvm push`. argv[1] = JSON {to, by, at, nonce}. stdin = a JSON line
 # {id, files: [[path, entry]], drop: {path: gone there}} + tar.gz of those files, in that order.
 # An entry is "<mode> <sha256>" or "link <sha256 of the target>"; paths are %-encoded.
 # When what an earlier push left here, less `drop`, plus `files`, is not the tree `id`, nothing is
@@ -88,6 +88,8 @@ def push():
         if not here[n]: del here[n]
 
     head = json.loads(sys.stdin.buffer.readline())
+    # A push whose client was killed may start only after the next one: it must not bring old files back.
+    if last['by'] == P['by'] and last.get('at', 0) >= P['at']: return {'have': here}
     want = {n: e for n, e in here.items() if n not in head['drop']}
     want.update(head['files'])
     if hashlib.sha256(''.join(sorted('%s\0%s\n' % x for x in want.items())).encode()).hexdigest() != head['id']: return {'have': here}
@@ -143,12 +145,11 @@ def push():
     if sent != len(head['files']): raise ValueError('cut short')
     # A change in the same clock tick as our look would not show: such files are read again next time.
     edge = time.time_ns() - 20_000_000
-    now = {'by': P['by'], 'files': {n: [e, sigs[n] if sigs[n] and sigs[n][3] < edge else None] for n, e in want.items()}}
-    if now != last:
-        try:
-            with open(state + '.tmp', 'w') as f: json.dump(now, f)
-            os.replace(state + '.tmp', state)
-        except OSError: unlink(state + '.tmp'); unlink(state)
+    now = {'by': P['by'], 'at': P['at'], 'files': {n: [e, sigs[n] if sigs[n] and sigs[n][3] < edge else None] for n, e in want.items()}}
+    try:
+        with open(state + '.tmp', 'w') as f: json.dump(now, f)
+        os.replace(state + '.tmp', state)
+    except OSError: unlink(state + '.tmp'); unlink(state)
     return {'kept': kept, 'skipped': skipped, 'later': later, 'deleted': deleted}
 
 
