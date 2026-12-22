@@ -38,6 +38,10 @@ apt_get install --no-install-recommends \
 	tigervnc-standalone-server tigervnc-tools xdotool wmctrl xclip xsel x11-utils x11-xserver-utils \
 	ffmpeg scrot imagemagick fonts-dejavu fonts-liberation fonts-noto-color-emoji \
 	xdg-utils libnss3 libgbm1 libasound2t64
+# What agents installed by hand most often (Nov-Dec 2026): headers for native Rust
+# crates, software Vulkan, a headless X server.
+apt_get install --no-install-recommends \
+	libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev mesa-vulkan-drivers xvfb
 # No Wine: Boat ships none, and Ubuntu's wine would conflict with winehq-staging
 # from Boat's install-wine.sh (docs: windows-apps/install-wine).
 if [ "$ghostty" = 1 ]; then apt_get install ghostty || ghostty=0; fi
