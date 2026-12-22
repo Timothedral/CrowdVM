@@ -197,6 +197,7 @@ type run struct {
 	reset      atomic.Bool // channel guest rebooted (qemu exits instead): relaunch
 	launched   time.Time
 	log        string
+	consoleAt  int64             // size of the console log at launch: this boot's output follows
 	waited     bool              // waitErr is cmd.Wait's result (not set for adopted runs)
 	waitErr    error             // set before exited closes
 	net        *netstack.Network // nil with slirp
@@ -1236,7 +1237,9 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	fmt.Fprintf(logf, "--- launch %s: %s %s\n", time.Now().Format(time.RFC3339), d.qemu, strings.Join(args, " "))
 	// The serial console carries the guest's boot and service output; keep
 	// only the tail across boots (secure layer: less on the node's disk).
-	trimTail(filepath.Join(d.vmDir(m.id), "console.log"), 256<<10)
+	console := filepath.Join(d.vmDir(m.id), "console.log")
+	trimTail(console, 256<<10)
+	consoleAt := fileSize(console)
 	cmd := exec.Command(d.qemu, args...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = sysProcAttr()
@@ -1246,7 +1249,7 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	r := &run{proc: cmd.Process, exited: make(chan struct{}), launched: time.Now(), log: logPath}
+	r := &run{proc: cmd.Process, exited: make(chan struct{}), launched: time.Now(), log: logPath, consoleAt: consoleAt}
 	go func() { r.waitErr, r.waited = cmd.Wait(), true; close(r.exited) }() // bugs-r13-opus 12
 
 	ctx, cancel := context.WithTimeout(d.ctx, 30*time.Second)
@@ -1752,7 +1755,7 @@ func (d *Driver) waitBoot(m *machine, r *run) {
 		return
 	}
 	if err == nil {
-		d.opt.Logf("qemu: %s guest healthy %s after launch", m.id, time.Since(r.launched).Round(time.Millisecond))
+		d.opt.Logf("qemu: %s guest healthy %s after launch%s", m.id, time.Since(r.launched).Round(time.Millisecond), bootStages(console, r.consoleAt))
 		d.setState(m, proto.VMRunning, "")
 		return
 	}
@@ -2055,6 +2058,22 @@ func sameFile(a, b string) bool {
 	sa, err1 := os.Stat(a)
 	sb, err2 := os.Stat(b)
 	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
+}
+
+// bootStages is what the guest said on the serial console, from offset on,
+// about the stages of this boot ("" from an older guest agent).
+func bootStages(console string, offset int64) string {
+	b, _ := os.ReadFile(console)
+	if int64(len(b)) < offset {
+		return ""
+	}
+	_, line, ok := strings.Cut(string(b[offset:]), proto.BootStagesPrefix)
+	if !ok {
+		return ""
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	line = strings.TrimSpace(line)
+	return "; boot stages (since the kernel started): " + line[:min(len(line), 300)] // the guest can write anything
 }
 
 // consoleTail returns the last n bytes of the serial console log, without

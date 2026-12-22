@@ -281,6 +281,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		// reset to 0 (spawn) and are capped by user.slice anyway.
 		_ = os.WriteFile("/proc/self/oom_score_adj", []byte("-1000"), 0o644)
 	}
+	if !a.unpriv {
+		bootStage("agent") // systemd started the agent and it has its config
+	}
 	if !a.inspect() {
 		a.initWorkloads()
 	}
@@ -317,6 +320,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		go func() { a.channel.Serve(ctx, a.channelHandler()); close(chDone) }()
 	} else {
 		close(chDone)
+	}
+	if !a.unpriv {
+		reportBootStages()
 	}
 	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 30 * time.Second}
 	go func() {

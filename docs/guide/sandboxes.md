@@ -4,6 +4,10 @@ A sandbox is a full Ubuntu 24.04 VM with its own kernel and disk. User `user`, h
 `/home/user`, passwordless `sudo`, Docker, a desktop, Chrome, VS Code, Node.js, Bun,
 Python, Rust, `gh`, Claude Code, Codex and OpenCode. Ids look like `bx_qzdsd908dm`.
 
+`/home` is an overlay on the files of the image. Swap files, file handles (an NFS export)
+and `O_TMPFILE` do not work there. Put those files below `/var/lib/containers`, which is a
+plain ext4 file system: `sudo fallocate -l 4G /var/lib/containers/swapfile`.
+
 ## Lifecycle
 
 ```

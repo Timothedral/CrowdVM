@@ -376,7 +376,16 @@ Design and threat model: `docs/design/secure-layer.md`.
   announced (`POST /v1/rebooting` on its channel) or a recover it started.
 * Encrypted data partition (image v4): `crowdvm-guest preinit` (PID 1) redeems the
   ticket, receives `GuestWelcome.DataKey`, opens LUKS2 `crowdvm-data` behind the image
-  partitions and pivots to an overlay root. Keys: `sandboxes.data_key`, copied into
+  partitions and pivots to an overlay root (upper layer on the partition). `/home` is
+  part of the overlay: a first boot copies nothing from the image. Only Docker's,
+  containerd's and Podman's folders under `/var/lib` are bind mounts of the partition's
+  ext4, because their overlay storage does not work on an overlay. Sandboxes made before
+  0.1.5 have `/home` as such a mount (`binds/home`) and keep it. An older guest that
+  resumes a newer sandbox copies `/home` to `binds/home` once.
+  Boot stages: the guest prints one `crowdvm-boot:` line to the serial console when its
+  API is up, and the node adds it to its "guest healthy" log line (seconds since the
+  kernel started: preinit, ticket, format, mkfs, disk, root, agent, api).
+  Keys: `sandboxes.data_key`, copied into
   `snapshots.data_key` (with `disk`); `ensureDiskKey` takes the parent snapshot's.
   The node writes `GuestChannel.Addr = 10.0.2.2:<server port>` so the guest needs no DNS.
 

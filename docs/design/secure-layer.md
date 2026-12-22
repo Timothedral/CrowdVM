@@ -277,8 +277,7 @@ boot, detected by the missing LUKS header). Then:
 mount -o ro /dev/vda      /lower
 mount /dev/mapper/crowdvm-data /data        # ext4, allow_discards, no_read_workqueue,no_write_workqueue
 mount -t overlay overlay -o lowerdir=/lower,upperdir=/data/upper,workdir=/data/work /root
-mount --bind /data/home   /root/home/user   # ext4 directly: Docker overlay2 refuses an overlayfs backing fs
-mount --bind /data/docker /root/var/lib/docker
+mount --bind /data/docker /root/var/lib/docker   # ext4 directly: Docker overlay2 refuses an overlayfs backing fs
 mount --bind /data/crowdvm /root/var/lib/crowdvm
 ```
 

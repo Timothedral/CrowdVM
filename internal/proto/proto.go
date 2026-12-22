@@ -28,6 +28,9 @@ const (
 	// ConfigDriveLabel is the volume label of the per-boot config drive that holds
 	// config.json and the crowdvm-guest binary.
 	ConfigDriveLabel = "CROWDVM"
+	// BootStagesPrefix starts the serial console line with which the guest
+	// agent says how long each stage of its boot took.
+	BootStagesPrefix = "crowdvm-boot: "
 	// DefaultServerPort is the default listen port of crowdvm-server.
 	DefaultServerPort = 8420
 	// DefaultNodeUIPort is the default (localhost) port of the node status UI.
