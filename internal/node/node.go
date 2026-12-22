@@ -53,14 +53,16 @@ var (
 
 // Node is the daemon state.
 type Node struct {
-	cfg   *Config
-	cfgMu sync.Mutex
-	drv   vm.Driver
-	log   *slog.Logger
+	cfg       *Config
+	cfgMu     sync.Mutex // guards cfg; never held across disk I/O (heartbeats read cfg)
+	cfgSaveMu sync.Mutex // serializes SetConfig's read-modify-write of config.json
+	drv       vm.Driver
+	log       *slog.Logger
 
 	ctx context.Context // daemon lifetime (set by Run)
 
 	mu        sync.Mutex
+	saveMu    sync.Mutex // orders writes of vms.json and warm.json
 	vms       map[string]*vmRec
 	bench     proto.Benchmark
 	infoDirty bool
@@ -101,6 +103,7 @@ type Node struct {
 	diskMu    sync.Mutex // Disk() cache (disk.go)
 	disk      DiskState
 	diskAt    time.Time
+	diskBusy  bool              // a refresh is running
 	lastCap   proto.Capacity    // capacity last sent to the server
 	lastPause PauseState        // effective pause last sent to the server
 	load      bench.LoadSampler // host load for the heartbeat
@@ -291,6 +294,7 @@ func (n *Node) Run(ctx context.Context) error {
 	}
 	n.adoptVMs()
 	removePartFiles(n.cfg.DataDir) // a node killed mid-download leaves these behind
+	n.Disk()                       // measured here, then refreshed off the heartbeat path
 	go n.flushEventsLoop(ctx)
 	go n.snapshotLoop(ctx)
 	go n.warmLoop(ctx)
@@ -361,8 +365,12 @@ func loadSpecs(dataDir string) map[string]proto.VMSpec {
 	return m
 }
 
-// saveSpecs (n.mu held) persists the specs of all known VMs.
-func (n *Node) saveSpecsLocked() {
+// saveSpecs persists the specs of all known VMs. Not under n.mu: a write
+// can stall for many seconds on a busy disk, and heartbeats need n.mu.
+func (n *Node) saveSpecs() {
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	n.mu.Lock()
 	m := make(map[string]proto.VMSpec, len(n.vms))
 	for id, r := range n.vms {
 		if r.spec.SandboxID != "" {
@@ -371,6 +379,7 @@ func (n *Node) saveSpecsLocked() {
 			m[id] = sp
 		}
 	}
+	n.mu.Unlock()
 	b, _ := json.Marshal(m)
 	tmp := specsPath(n.cfg.DataDir) + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err == nil {
@@ -597,7 +606,7 @@ func (n *Node) heartbeat(ctx context.Context, withInfo bool) error {
 	n.mu.Lock()
 	n.connState.LastHeartbeat = time.Now()
 	n.mu.Unlock()
-	n.updateConfirmed.Do(func() { confirmUpdate(n.config().DataDir) })
+	n.updateConfirmed.Do(func() { go confirmUpdate(n.config().DataDir) })
 	return nil
 }
 
@@ -605,12 +614,15 @@ func (n *Node) applyServerSettings(hr proto.HeartbeatResponse) {
 	n.drained.Store(hr.Drained)
 	n.mu.Lock()
 	n.earned, n.earned24h, n.evacuation = hr.EarnedCredits, hr.Earned24h, hr.Evacuation
-	if hr.GuestChannel {
-		n.clearWarmShapeLocked() // bugs-r15-opus 5: a saved shape from before would boot a VM no create takes
+	// bugs-r15-opus 5: a saved shape from before would boot a VM no create takes
+	if hr.GuestChannel && n.clearWarmShapeLocked() {
+		go n.saveWarmShape()
 	}
 	n.update, n.serverGen = hr.Update, hr.ServerGen
-	defer n.maybeAutoUpdate(hr.Update) // after the unlock below
 	n.mu.Unlock()
+	if hr.Update != nil {
+		go n.maybeAutoUpdate(hr.Update) // reads the data dir: not on the heartbeat path
+	}
 	switch {
 	case hr.SnapshotIntervalSec > 0:
 		n.snapEvery.Store(int64(time.Duration(hr.SnapshotIntervalSec) * time.Second))

@@ -142,9 +142,9 @@ func (n *Node) SetDirectPorts(id string, ports []proto.DirectPort) (proto.VMStat
 	}
 	n.mu.Lock()
 	r.spec.DirectPorts = norm
-	n.saveSpecsLocked()
 	running := active(r.status.State)
 	n.mu.Unlock()
+	n.saveSpecs()
 	var err error
 	if running && host != "" {
 		err = n.syncPorts(r, host, norm)

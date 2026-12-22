@@ -71,6 +71,11 @@ be reachable from the node, and it must match the server's `--public-url` host f
 sandboxes to reach the server. Check the log: `journalctl --user -u crowdvm-node -f` on
 Linux, `node.log` in the data directory on Windows.
 
+**`log output blocked, lines dropped`.** The node does not wait for its log. When
+journald or the disk under `node.log` falls behind, the node drops lines and logs how
+many. The usual cause is a slow or stalling disk. Check `dmesg` for I/O errors and
+timeouts.
+
 **`/dev/kvm` permission denied.** `sudo usermod -aG kvm $USER`, log out and in again,
 then restart the node. Without KVM the node runs VMs in software and is ranked bronze.
 

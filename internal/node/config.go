@@ -258,6 +258,17 @@ func (c Config) DiskReserve() int {
 // DiskGiB is the real disk shared; the node advertises more (overcommit,
 // see Node.capacity).
 func (c Config) Capacity() proto.Capacity {
+	cp := c.capacityExceptDisk()
+	if cp.DiskGiB <= 0 {
+		free, _ := dataDirFree(c.DataDir)
+		cp.DiskGiB = max(1, int(free*9/10>>30))
+	}
+	return cp
+}
+
+// capacityExceptDisk is Capacity without the free-space default for
+// DiskGiB, which stats the data dir (kept off the heartbeat, issue 26).
+func (c Config) capacityExceptDisk() proto.Capacity {
 	cp := proto.Capacity{VCPU: c.CPUs, MemoryMiB: c.MemoryMiB, DiskGiB: c.DiskGiB, MaxSandboxes: c.MaxSandboxes}
 	if cp.VCPU <= 0 {
 		cp.VCPU = max(1, runtime.NumCPU()/2)
@@ -265,10 +276,6 @@ func (c Config) Capacity() proto.Capacity {
 	if cp.MemoryMiB <= 0 {
 		total, _ := bench.MemInfo()
 		cp.MemoryMiB = max(1024, int(total>>20)/2)
-	}
-	if cp.DiskGiB <= 0 {
-		free, _ := bench.DataDirFree(c.DataDir)
-		cp.DiskGiB = max(1, int(free*9/10>>30))
 	}
 	if cp.MaxSandboxes <= 0 {
 		cp.MaxSandboxes = max(1, cp.VCPU/2)

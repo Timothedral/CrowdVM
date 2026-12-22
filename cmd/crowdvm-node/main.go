@@ -74,6 +74,15 @@ func (g *globals) loggerTo(w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: lvl}))
 }
 
+// daemonLogger logs to w through a logWriter, so a blocked w does not block
+// the daemon; flush writes out what is queued before it exits.
+func (g *globals) daemonLogger(w io.Writer) (log *slog.Logger, flush func()) {
+	lw := newLogWriter(w, 1000)
+	log = g.loggerTo(lw)
+	slog.SetDefault(log) // and the standard log, which http.Server writes its errors to
+	return log, func() { lw.Flush(5 * time.Second) }
+}
+
 func (g *globals) config() (*node.Config, error) {
 	return node.LoadConfig(g.dataDir)
 }
@@ -313,13 +322,17 @@ func runCmd(g *globals) *cobra.Command {
 					return err
 				}
 				defer f.Close()
-				return daemon(ctx, g.loggerTo(f), true)
+				log, flush := g.daemonLogger(f)
+				defer flush()
+				return daemon(ctx, log, true)
 			}); handled {
 				return err
 			}
 			ctx, cancel := signalCtx()
 			defer cancel()
-			return daemon(ctx, g.logger(), service.RestartsOnExit())
+			log, flush := g.daemonLogger(os.Stderr)
+			defer flush()
+			return daemon(ctx, log, service.RestartsOnExit())
 		},
 	}
 	f.register(c)

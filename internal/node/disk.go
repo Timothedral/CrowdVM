@@ -40,16 +40,30 @@ type DiskState struct {
 	HeadroomBytes int64   `json:"headroomBytes"` // real space left for VM growth
 }
 
-// Disk returns the current disk accounting (cached for a few seconds).
+// Disk returns the current disk accounting. A value older than
+// diskStateTTL is returned as is and refreshed in the background: the
+// heartbeat reads it, and walking the data dir stalls with the disk.
 func (n *Node) Disk() DiskState {
 	n.diskMu.Lock()
 	defer n.diskMu.Unlock()
-	if !n.diskAt.IsZero() && time.Since(n.diskAt) < diskStateTTL {
-		return n.disk
+	if n.diskAt.IsZero() { // nothing measured yet
+		n.disk, n.diskAt = n.measureDisk(), time.Now()
+	} else if time.Since(n.diskAt) >= diskStateTTL && !n.diskBusy {
+		n.diskBusy = true
+		go func() {
+			ds := n.measureDisk()
+			n.diskMu.Lock()
+			n.disk, n.diskAt, n.diskBusy = ds, time.Now(), false
+			n.diskMu.Unlock()
+		}()
 	}
+	return n.disk
+}
+
+func (n *Node) measureDisk() DiskState {
 	c := n.config()
 	used := dirSize(c.DataDir)
-	free, _ := bench.DataDirFree(c.DataDir)
+	free, _ := dataDirFree(c.DataDir)
 	ds := DiskState{UsedBytes: used, FreeBytes: int64(free), ReserveGiB: c.DiskReserve(), Overcommit: c.Overcommit()}
 	budget := int64(c.DiskGiB) << 30
 	if budget <= 0 {
@@ -57,14 +71,13 @@ func (n *Node) Disk() DiskState {
 	}
 	ds.BudgetGiB = int(budget >> 30)
 	ds.HeadroomBytes = max(0, min(budget-used, ds.FreeBytes-int64(ds.ReserveGiB)<<30))
-	n.disk, n.diskAt = ds, time.Now()
 	return ds
 }
 
 // capacity is the capacity advertised to the server: the owner's shares,
 // with the disk as thin-provisioned virtual capacity (see above).
 func (n *Node) capacity() (proto.Capacity, DiskState) {
-	cp := n.config().Capacity()
+	cp := n.config().capacityExceptDisk()
 	ds := n.Disk()
 	cp.DiskGiB = int(float64(ds.BudgetGiB) * ds.Overcommit)
 	if ds.HeadroomBytes < minDiskHeadroom {
@@ -73,9 +86,12 @@ func (n *Node) capacity() (proto.Capacity, DiskState) {
 	return cp, ds
 }
 
+// dataDirFree is bench.DataDirFree, a variable for tests.
+var dataDirFree = bench.DataDirFree
+
 // dirSize sums the sizes of the files under dir (sparse files count in
-// full, which errs on the safe side).
-func dirSize(dir string) int64 {
+// full, which errs on the safe side). A variable for tests.
+var dirSize = func(dir string) int64 {
 	var n int64
 	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {

@@ -172,8 +172,9 @@ func (n *Node) Status() Status {
 // an editor may have changed others), and applies live keys at once. Other
 // keys are saved and listed as needing a restart. applied reports which.
 func (n *Node) SetConfig(key, val string) (applied bool, err error) {
-	n.cfgMu.Lock()
-	disk, err := LoadConfig(n.cfg.DataDir)
+	n.cfgSaveMu.Lock()
+	defer n.cfgSaveMu.Unlock()
+	disk, err := LoadConfig(n.config().DataDir)
 	if err == nil {
 		err = disk.Set(key, val)
 	}
@@ -182,12 +183,13 @@ func (n *Node) SetConfig(key, val string) (applied bool, err error) {
 	}
 	applied = err == nil && slices.Contains(liveKeys, key)
 	if applied {
+		n.cfgMu.Lock()
 		_ = n.cfg.Set(key, val) // validated above
 		if key == "schedule-hold" {
 			n.cfg.ScheduleHold = disk.ScheduleHold // the same deadline as saved
 		}
+		n.cfgMu.Unlock()
 	}
-	n.cfgMu.Unlock()
 	if err != nil {
 		return false, err
 	}

@@ -152,7 +152,9 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 		n.mu.Unlock()
 		return proto.VMStatus{}, fmt.Errorf("sandbox id %q is reserved", spec.SandboxID)
 	}
-	n.noteWarmShapeLocked(spec)
+	if n.noteWarmShapeLocked(spec) {
+		defer n.saveWarmShape() // runs once n.mu is released
+	}
 	var w *warmVM
 	if spec.Guest.Channel == nil { // adopting hands the guest its config through this node
 		w = n.takeWarmLocked(spec) // SIZE-012: its resources become the sandbox's
@@ -195,9 +197,9 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 		status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, GPU: gpuOf(spec)}}
 	r.bootCtx, r.abort = context.WithCancel(n.ctx)
 	n.vms[spec.SandboxID] = r
-	n.saveSpecsLocked()
 	st := r.status
 	n.mu.Unlock()
+	n.saveSpecs()
 
 	n.emit(r.id, proto.EvVMState, st)
 	if w != nil {
@@ -705,8 +707,8 @@ func (n *Node) DestroyVM(ctx context.Context, id string) error {
 	err := n.drv.Destroy(ctx, id)
 	n.mu.Lock()
 	delete(n.vms, id)
-	n.saveSpecsLocked()
 	n.mu.Unlock()
+	n.saveSpecs()
 	if r != nil {
 		// The owner should see why a VM vanished, e.g. a stale copy dropped
 		// after this node slept and the sandbox moved on (field test).

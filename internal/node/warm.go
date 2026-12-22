@@ -47,30 +47,44 @@ func warmMatch(shape *proto.VMSpec, spec proto.VMSpec) bool {
 		spec.Size == shape.Size && spec.Nested == shape.Nested
 }
 
-// noteWarmShapeLocked (n.mu held) remembers a plain create's shape.
-func (n *Node) noteWarmShapeLocked(spec proto.VMSpec) {
+// noteWarmShapeLocked (n.mu held) remembers a plain create's shape. It
+// reports a change for the caller to save (saveWarmShape) after n.mu.
+func (n *Node) noteWarmShapeLocked(spec proto.VMSpec) bool {
 	if spec.Guest.Channel != nil {
 		// A channel sandbox never takes a pool VM (its config must not pass
 		// through this node): while the server sends those, keep no pool
 		// (bugs-r14-opus 7).
-		n.clearWarmShapeLocked()
-		return
+		return n.clearWarmShapeLocked()
 	}
 	if spec.ParentID != "" || spec.Net != nil || spec.GPU || spec.ImageID == "" || warmMatch(n.warmShape, spec) {
-		return
+		return false
 	}
 	n.warmShape = &proto.VMSpec{ImageID: spec.ImageID, Size: spec.Size, Nested: spec.Nested}
-	b, _ := json.Marshal(n.warmShape)
-	_ = os.WriteFile(n.warmShapePath(), b, 0o644)
+	return true
 }
 
 // clearWarmShapeLocked (n.mu held) forgets the pool's shape; the warm loop
-// then drops the pool's VMs.
-func (n *Node) clearWarmShapeLocked() {
-	if n.warmShape != nil {
-		n.warmShape = nil
+// then drops the pool's VMs. It reports a change, like noteWarmShapeLocked.
+func (n *Node) clearWarmShapeLocked() bool {
+	had := n.warmShape != nil
+	n.warmShape = nil
+	return had
+}
+
+// saveWarmShape writes the pool's shape to disk, not under n.mu (see
+// saveSpecs).
+func (n *Node) saveWarmShape() {
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	n.mu.Lock()
+	shape := n.warmShape
+	n.mu.Unlock()
+	if shape == nil {
 		_ = os.Remove(n.warmShapePath())
+		return
 	}
+	b, _ := json.Marshal(shape)
+	_ = os.WriteFile(n.warmShapePath(), b, 0o644)
 }
 
 // takeWarmLocked (n.mu held) removes a ready pool VM that fits spec.
@@ -126,6 +140,7 @@ func (n *Node) warmLoop(ctx context.Context) {
 		if n.config().EffectivePause(time.Now()).Paused {
 			want = 0 // paused or outside the schedule: give the machine back
 		}
+		cp, disk := n.capacity() // before n.mu: it may take n.mu itself
 		n.mu.Lock()
 		shape := n.warmShape
 		var drop []*warmVM
@@ -137,7 +152,7 @@ func (n *Node) warmLoop(ctx context.Context) {
 		}
 		drop = append(drop, n.warmOverCapacityLocked()...) // bugs-r13-opus 8
 		var add *warmVM
-		if shape != nil && len(n.warm) < want && time.Now().After(backoff) && n.warmFitsLocked(*shape) {
+		if shape != nil && len(n.warm) < want && time.Now().After(backoff) && n.warmFitsLocked(*shape, cp, disk) {
 			id := warmPrefix + api.NewID("", 12)
 			sp := *shape
 			sp.SandboxID = id
@@ -171,7 +186,7 @@ func (n *Node) warmLoop(ctx context.Context) {
 // max-sandboxes (the owner may have lowered them) and returns them.
 // bugs-r13-opus 8
 func (n *Node) warmOverCapacityLocked() []*warmVM {
-	cp := n.config().Capacity()
+	cp := n.config().capacityExceptDisk()
 	var drop []*warmVM
 	for len(n.warm) > 0 {
 		u := n.usageWithWarmLocked()
@@ -191,11 +206,10 @@ func (n *Node) warmOverCapacityLocked() []*warmVM {
 }
 
 // warmFitsLocked: one more pool VM leaves room (and real disk) for a create.
-func (n *Node) warmFitsLocked(shape proto.VMSpec) bool {
+func (n *Node) warmFitsLocked(shape proto.VMSpec, cp proto.Capacity, disk DiskState) bool {
 	if n.config().EffectivePause(time.Now()).Paused {
 		return false
 	}
-	cp, disk := n.capacity()
 	u := n.usageWithWarmLocked()
 	return disk.HeadroomBytes >= 2*minDiskHeadroom && u.VMs+1 < cp.MaxSandboxes &&
 		u.VCPU+shape.Size.VCPU <= cp.VCPU && u.MemoryMiB+shape.Size.MemoryMiB <= cp.MemoryMiB &&

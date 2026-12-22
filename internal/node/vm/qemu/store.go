@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/node/vm"
@@ -32,7 +34,10 @@ type store struct {
 
 	mu     sync.Mutex
 	images map[string]*imageMeta
-	snaps  map[string]*snapMeta
+	// imageIDs: the sorted keys of images, for Images without s.mu, which
+	// is held across disk I/O (the node's heartbeat lists the images).
+	imageIDs atomic.Pointer[[]string]
+	snaps    map[string]*snapMeta
 	// inUse returns the snapshot ids VMs run on and their active disks
 	// (relative paths); set by the driver, used by gc.
 	inUse func() (parents, disks []string)
@@ -99,6 +104,7 @@ func openStore(dir, qimg string) (*store, error) {
 	}); err != nil {
 		return nil, err
 	}
+	s.listImagesLocked()
 	return s, nil
 }
 
@@ -168,14 +174,16 @@ func (s *store) useLocal(id string) (rel string, local bool) {
 }
 
 func (s *store) Images() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var ids []string
-	for id := range s.images {
-		ids = append(ids, id)
+	if ids := s.imageIDs.Load(); ids != nil {
+		return slices.Clone(*ids)
 	}
-	sort.Strings(ids)
-	return ids
+	return nil
+}
+
+// listImagesLocked (s.mu held) updates imageIDs after images changed.
+func (s *store) listImagesLocked() {
+	ids := slices.Sorted(maps.Keys(s.images))
+	s.imageIDs.Store(&ids)
 }
 
 func (s *store) ImportImage(id, path string) error {
@@ -210,6 +218,7 @@ func (s *store) ImportImage(id, path string) error {
 		return err
 	}
 	s.images[id] = m
+	s.listImagesLocked()
 	return nil
 }
 
