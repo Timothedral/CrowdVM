@@ -156,7 +156,8 @@ func TestMergeAtTheReserve(t *testing.T) {
 	d, _ := mergeFixture(t)
 	d.SetKeepFree(func() int64 { return 10 << 30 })
 	old := dataDirFree
-	dataDirFree = func(string) (uint64, error) { return 10 << 30, nil }
+	merging := int64(0)
+	dataDirFree = func(string) (uint64, error) { merging = d.Merging(); return 10 << 30, nil }
 	defer func() { dataDirFree = old }()
 	if runtime.GOOS != "windows" { // Truncate makes no hole on NTFS
 		p := d.store.abs("disks/sb1-s1.qcow2")
@@ -167,6 +168,9 @@ func TestMergeAtTheReserve(t *testing.T) {
 	ref, err := d.Stop(context.Background(), "sb1", "s4", true)
 	if err != nil || ref.ParentID != "" || len(ref.Supersedes) != 3 {
 		t.Fatalf("not merged: %+v %v", ref, err)
+	}
+	if after := d.Merging(); merging < 6<<20 || after != 0 {
+		t.Errorf("%d bytes known to merge while it did, %d after", merging, after)
 	}
 	p, _ := d.store.SnapshotPath("s4")
 	checkPatterns(t, p)

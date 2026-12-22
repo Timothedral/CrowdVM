@@ -172,6 +172,7 @@ type fakeDriver struct {
 
 	paused, once atomic.Bool // a full drive paused its VMs; Unpause was called
 	held         atomic.Bool // paused since then
+	merging      atomic.Int64
 }
 
 func newFakeDriver(t *testing.T, g *fakeGuest) *fakeDriver {
@@ -189,6 +190,7 @@ func (d *fakeDriver) Unpause(_ context.Context, _ string, on bool) bool {
 	return d.paused.Load()
 }
 func (d *fakeDriver) SetKeepFree(func() int64) {}
+func (d *fakeDriver) Merging() int64           { return d.merging.Load() }
 
 // Lazy chains (LIFE-013): enabled with lazy; StartLazy reads the first
 // bytes of every remote layer through its URL.

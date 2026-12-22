@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/node/bench"
+	"github.com/crowdvm/crowdvm/internal/node/vm"
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
@@ -54,6 +55,7 @@ type DiskState struct {
 	// Full: why no new sandbox fits ("" while one does).
 	Full string `json:"full,omitempty"`
 	left int64  // what the running sandboxes may still write (below 0: they are past it)
+	copy int64  // of UsedBytes: what merges hold twice for now, no use of the limit
 	err  error  // the drive did not say how much is free
 }
 
@@ -84,9 +86,18 @@ func (n *Node) Disk() DiskState {
 }
 
 func (n *Node) refreshDisk() DiskState {
+	merging := int64(0)
+	if dp, ok := n.drv.(vm.DiskPauser); ok {
+		merging = dp.Merging()
+	}
 	ds := MeasureDisk(n.config())
 	n.diskMu.Lock()
 	defer n.diskMu.Unlock()
+	if merging == 0 {
+		n.unmerged = ds.UsedBytes
+	}
+	ds.copy = min(merging, max(0, ds.UsedBytes-n.unmerged))
+	ds.left = min(ds.left+ds.copy, max(0, ds.room()))
 	if ds.err == nil || n.diskAt.IsZero() { // else the last answer is the better one
 		n.disk = ds
 	}
@@ -202,7 +213,7 @@ func (n *Node) capacity() (proto.Capacity, DiskState) {
 		cp.ResumeDiskGiB = anyDiskGiB
 	}
 	need := minDiskHeadroom * int64(max(1, n.Usage().VMs))
-	if left := min(ds.LimitBytes-ds.UsedBytes, ds.room()); left < need && ds.err == nil {
+	if left := min(ds.LimitBytes-ds.UsedBytes+ds.copy, ds.room()); left < need && ds.err == nil {
 		cp.DiskShortGiB = int((2*need - left + 1<<30 - 1) >> 30) // room again, and then some
 	}
 	return cp, ds

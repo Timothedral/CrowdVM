@@ -192,6 +192,9 @@ type DiskPauser interface {
 	Unpause(ctx context.Context, sandboxID string, on bool) bool
 	// SetKeepFree: fn returns the free space (bytes) the owner wants kept.
 	SetKeepFree(fn func() int64)
+	// Merging returns how many bytes running merges of layers hold twice, at
+	// most: they are free again when these end.
+	Merging() int64
 }
 
 // PIDer is optionally implemented by drivers that run each VM as a host

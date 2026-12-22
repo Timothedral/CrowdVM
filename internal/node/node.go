@@ -105,6 +105,7 @@ type Node struct {
 	diskMu    sync.Mutex // Disk() cache (disk.go)
 	disk      DiskState
 	diskAt    time.Time
+	unmerged  int64             // space used when no merge ran last
 	lastCap   proto.Capacity    // capacity last sent to the server
 	lastPause PauseState        // effective pause last sent to the server
 	load      bench.LoadSampler // host load for the heartbeat

@@ -134,6 +134,7 @@ type Driver struct {
 	notify   func(proto.VMStatus)
 	ticket   func(ctx context.Context, id string) (*proto.GuestChannel, error)
 	keep     func() int64 // free space the owner wants kept (diskguard.go)
+	merging  atomic.Int64 // Merging
 	fds      *fdStore     // nil: path sockets (no systemd fd store)
 	guards   sync.WaitGroup
 }
@@ -494,6 +495,8 @@ func (d *Driver) freeze(m *machine, snapID string) (proto.SnapshotRef, error) {
 			return proto.SnapshotRef{}, err
 		}
 	}
+	d.merging.Add(step.bytes)
+	defer d.merging.Add(-step.bytes)
 	if step.n > 0 { // offline: qemu-img copies what the absorbed layers held
 		if err = d.mergeFits(step); err == nil {
 			err = d.store.run("rebase", "-q", "-f", "qcow2", "-b", step.base.path, "-F", step.base.format, d.store.abs(rec.Disk))
@@ -638,6 +641,8 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 			return proto.SnapshotRef{}, err
 		}
 	}
+	d.merging.Add(step.bytes)
+	defer d.merging.Add(-step.bytes)
 	if step.n > 0 {
 		if err := d.mergeLive(ctx, r, id, step); err == nil {
 			d.mu.Lock()
@@ -741,6 +746,10 @@ func (d *Driver) mergeLive(ctx context.Context, r *run, id string, step mergeSte
 	d.opt.Logf("qemu: %s: merged %d layers into the overlay in %s", id, step.n, time.Since(t0).Round(time.Millisecond))
 	return nil
 }
+
+// Merging (vm.DiskPauser): the layers that running merges absorb, until their
+// files are erased.
+func (d *Driver) Merging() int64 { return d.merging.Load() }
 
 // mergeFits: the disk has room for a second copy of the layers that step
 // absorbs (they go only after the merge). That may take a quarter of the reserve

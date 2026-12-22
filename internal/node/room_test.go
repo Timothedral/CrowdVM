@@ -65,6 +65,26 @@ func TestShareRoom(t *testing.T) {
 	set(n, 93, 500)
 	share(diskStateTTL/5, 0, 1)
 
+	// A merge holds 20 GiB twice for a while: that is not taken from anybody.
+	n.cfg.DiskGiB = 60
+	run("bx_1", 0, proto.VMRunning)
+	run("bx_2", 0, proto.VMRunning)
+	set(n, 45, 500)
+	share(diskStateTTL/5, 7, 7)
+	d.merging.Store(20 << 30)
+	for _, used := range []int64{45, 55, 65} {
+		set(n, used, 500)
+		share(diskStateTTL/5, 7, 7)
+		if cp, _ := n.capacity(); cp.DiskShortGiB != 0 {
+			t.Errorf("%d GiB used during a merge: short %d GiB", used, cp.DiskShortGiB)
+		}
+	}
+	set(n, 69, 500) // 4 of them are the sandboxes' own
+	share(diskStateTTL/5, 5, 5)
+	set(n, 65, 14) // the drive itself has no more
+	share(diskStateTTL/5, 2, 2)
+	d.merging.Store(0)
+
 	// A guest before 0.1.6 is left alone, and so is everyone while the drive
 	// does not say how full it is.
 	d.guest.room = nil

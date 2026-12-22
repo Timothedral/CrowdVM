@@ -229,6 +229,8 @@ per-command cgroups under the delegated transient unit
    it: rather over the limit than stuck. Guests before 0.1.6 have no hold. Writes the
    guest cannot count may pass the limit too: saved blocks that are written again, and
    merges (a merge may also take a quarter of `disk-reserve`, at most 40 GiB, for a while).
+   What a merge holds twice until it ends (`DiskPauser.Merging`) is not taken from the
+   sandboxes' share.
    **A drive that gets full** (R = `disk-reserve`, at most 40 GiB): below R/2 free
    the driver pauses a VM that wrote R/32 since, below R/4 any VM that writes;
    they go on by themselves at 3/4 R (`vm/qemu/diskguard.go`). `VMStatus.Paused`
