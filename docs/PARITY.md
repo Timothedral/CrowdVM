@@ -8,15 +8,15 @@ Sources: all 219 pages in `.ref/pages/*.md` (one per docs.boat.dev page) and `.r
 
 | Classification | Rows |
 |---|---|
-| REQUIRED | 611 |
-| ADAPTED | 194 |
+| REQUIRED | 608 |
+| ADAPTED | 197 |
 | N/A | 26 |
 | **Total** | **831** |
 
 | Area | REQUIRED | ADAPTED | N/A | Total |
 |---|---|---|---|---|
 | Sandboxes & lifecycle | 33 | 15 | 2 | 50 |
-| Sizes / machines | 13 | 7 | 0 | 20 |
+| Sizes / machines | 12 | 8 | 0 | 20 |
 | Commands & processes | 27 | 0 | 0 | 27 |
 | Files | 15 | 1 | 0 | 16 |
 | SSH, SCP, port forwarding, editors | 10 | 5 | 0 | 15 |
@@ -38,14 +38,14 @@ Sources: all 219 pages in `.ref/pages/*.md` (one per docs.boat.dev page) and `.r
 | Evals / RL / Harbor / Eve / AgentEnv adapters | 5 | 2 | 0 | 7 |
 | Windows apps (Wine) | 6 | 2 | 1 | 9 |
 | SDKs (Python / TypeScript) | 8 | 1 | 0 | 9 |
-| CLI (`crowdvm`, mirrors `boat`) | 97 | 30 | 4 | 131 |
+| CLI (`crowdvm`, mirrors `boat`) | 96 | 31 | 4 | 131 |
 | API (every endpoint in `.ref/boat-v1.yaml`, plus API-wide behaviour) | 113 | 26 | 1 | 140 |
 | Security & isolation | 8 | 4 | 2 | 14 |
 | Pre-installed tools (base image) | 12 | 3 | 0 | 15 |
 | Install scripts | 5 | 5 | 1 | 11 |
 | Dashboard | 8 | 9 | 0 | 17 |
 | Docs for AI agents (from ai-tools page) | 0 | 4 | 1 | 5 |
-| **Total** | **610** | **195** | **26** | **831** |
+| **Total** | **608** | **197** | **26** | **831** |
 
 ## Classifications
 
