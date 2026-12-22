@@ -359,6 +359,10 @@ func TestHistoryPaginationLogsAndRestart(t *testing.T) {
 		t.Fatalf("logs b64 %v", l)
 	}
 
+	for i := 0; i < 500 && e.mustOK("GET", "/v1/command-history/"+bgID+"/logs", nil)["data"] != "bg\n"; i++ {
+		time.Sleep(20 * time.Millisecond) // its shell may start late on a busy machine
+	}
+
 	// "restart" the agent on the same disk: history survives, the running
 	// detached command is adopted.
 	e.srv.Close()
