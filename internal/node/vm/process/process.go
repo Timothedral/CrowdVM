@@ -266,15 +266,21 @@ func (d *Driver) Stop(ctx context.Context, id, snapID string, force bool) (proto
 		if err := checkID(snapID); err != nil {
 			return proto.SnapshotRef{}, err
 		}
-		if d.st.HasSnapshot(snapID) {
-			return proto.SnapshotRef{}, fmt.Errorf("snapshot %s already exists", snapID)
-		}
 	}
 	s, err := d.lock(id)
 	if err != nil {
 		return proto.SnapshotRef{}, err
 	}
 	defer s.op.Unlock()
+	if ref, ok := d.st.SnapshotRef(snapID); ok {
+		// The node died after an earlier attempt had recorded the layer.
+		if _, err := os.Stat(d.home(id)); !os.IsNotExist(err) {
+			return proto.SnapshotRef{}, fmt.Errorf("snapshot %s already exists", snapID)
+		}
+		d.remove(s)
+		d.setState(s, proto.VMStopped, "")
+		return ref, nil
+	}
 	d.mu.Lock()
 	r, ready := s.run, s.st.GuestReady
 	d.mu.Unlock()

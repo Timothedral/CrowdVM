@@ -64,19 +64,24 @@ func (s *store) snapDir(id string) (string, bool) {
 
 // add records home (moved when move, else copied) as snapshot id.
 func (s *store) add(sandboxID, id, parent, imageID, home string, move bool) (proto.SnapshotRef, error) {
-	tmp := s.path(id, ".tmp-"+randHex(4))
-	var err error
 	if move {
-		err = os.Rename(home, tmp)
+		// In one step. Already there without a record: the node died right
+		// after it, and this is the next attempt.
+		if err := os.Rename(home, s.path(id, "")); err != nil {
+			if _, e := os.Stat(s.path(id, "")); !os.IsNotExist(err) || e != nil {
+				return proto.SnapshotRef{}, err
+			}
+		}
 	} else {
-		err = copyTree(home, tmp)
-	}
-	if err == nil {
-		err = os.Rename(tmp, s.path(id, ""))
-	}
-	if err != nil {
-		removeAll(tmp)
-		return proto.SnapshotRef{}, err
+		tmp := s.path(id, ".tmp-"+randHex(4))
+		err := copyTree(home, tmp)
+		if err == nil {
+			err = os.Rename(tmp, s.path(id, ""))
+		}
+		if err != nil {
+			removeAll(tmp)
+			return proto.SnapshotRef{}, err
+		}
 	}
 	ref := proto.SnapshotRef{ID: id, ParentID: parent, ImageID: imageID, SizeBytes: treeSize(s.path(id, "")), CreatedAt: time.Now().UTC(), SandboxID: sandboxID}
 	return ref, s.save(ref)

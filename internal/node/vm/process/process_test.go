@@ -309,3 +309,46 @@ func TestCopyTreeReadOnlyDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The node died in a stop after it had moved the disk away, before or after it
+// recorded it: the next attempt ends the stop with that disk.
+func TestStopRetriedAfterTheMove(t *testing.T) {
+	for _, recorded := range []bool{false, true} {
+		dir := t.TempDir()
+		d, err := New(Options{DataDir: dir, GuestBinary: os.Args[0], Logf: t.Logf})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &sandbox{id: "bx_1", rec: record{Spec: spec("bx_1", "", proto.BootCreate)}}
+		d.vms[s.id] = s
+		_ = os.MkdirAll(d.home(s.id), 0o755)
+		_ = os.WriteFile(filepath.Join(d.home(s.id), "n"), []byte("7"), 0o644)
+		d.saveRec(s)
+		if recorded {
+			_, err = d.st.add(s.id, "snap_x", "", "", d.home(s.id), true)
+		} else {
+			err = os.Rename(d.home(s.id), d.st.path("snap_x", ""))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Close()
+
+		if d, err = New(Options{DataDir: dir, GuestBinary: os.Args[0], Logf: t.Logf}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Stop(context.Background(), s.id, "snap_y", true); err == nil {
+			t.Fatal("recorded a disk that does not exist")
+		}
+		if ref, err := d.Stop(context.Background(), s.id, "snap_x", true); err != nil || ref.ID != "snap_x" {
+			t.Fatalf("recorded=%v: %+v %v", recorded, ref, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(d.st.path("snap_x", ""), "n")); string(b) != "7" || !d.st.HasSnapshot("snap_x") {
+			t.Fatal("the disk is gone")
+		}
+		if _, ok := d.Status(s.id); ok {
+			t.Fatal("the machine is still there")
+		}
+		d.Close()
+	}
+}
