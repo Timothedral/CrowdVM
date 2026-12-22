@@ -225,11 +225,15 @@ func TestLostMachineTellsItsOwner(t *testing.T) {
 // A fork that the server never heard of again starts from a layer that only its
 // node has: a stop does not go back to an older one.
 func TestStopOfANewForkWaitsForItsLayer(t *testing.T) {
-	env, a, _, src, save := awayEnv(t, servertest.NodeOptions{BootDelay: 500 * time.Millisecond})
+	env, a, _, src, save := awayEnv(t, servertest.NodeOptions{BootDelay: time.Second})
 	key := env.AdminKey
 	a.HoldUploads()
 	id := env.Do(key, "POST", "/api/v1/sandboxes/"+src+"/fork", nil).Str("sandbox.id")
-	env.Eventually("the node starts it", func() bool { return bootsOf(a) == 2 })
+	env.Eventually("the server knows that the node starts it", func() bool {
+		var direct string
+		_ = env.S.DB.QueryRow(`SELECT COALESCE(direct,'') FROM sandboxes WHERE id=?`, id).Scan(&direct)
+		return strings.Contains(direct, "ssh")
+	})
 	a.Disconnect()
 	env.WaitState(key, id, "error")
 	layer := head(env, id)
