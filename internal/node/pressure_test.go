@@ -35,7 +35,7 @@ func TestPressureLines(t *testing.T) {
 	to := from
 	to.at = t0.Add(time.Minute)
 	line := func() map[string]string {
-		return columns(t, pressureLines(map[string]vmCounters{"bx": from}, map[string]vmCounters{"bx": to, "new": {pid: 9}}, hostColumns(nil, 0, nil)))
+		return columns(t, pressureLines(map[string]vmCounters{"bx": from}, map[string]vmCounters{"bx": to, "new": {pid: 9}}, hostColumns(nil, nil, nil)))
 	}
 	expect := func(c map[string]string, want map[string]string) {
 		t.Helper()
@@ -73,7 +73,7 @@ func TestPressureLines(t *testing.T) {
 func TestHostColumns(t *testing.T) {
 	line := strings.Repeat("\t", 11)
 	f := func(v float64) *float64 { return &v }
-	c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond, 610 * time.Microsecond, 620 * time.Microsecond}, 2550.4,
+	c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond, 610 * time.Microsecond, 620 * time.Microsecond}, []float64{2400, 2700.4},
 		[]*proto.HostLoad{{CPUBusy: 0.2, MemAvailMiB: 100, IOPressure: f(10)}, {CPUBusy: 0.8, MemAvailMiB: 300, IOPressure: f(30)}}))
 	want := map[string]string{"probe_us": "620", "node_mhz": "2550", "node_cpu_pct": "50.0", "node_mem_avail_MiB": "200.0", "node_io_some": "20.0", "node_io_full": ""}
 	for k, v := range want {
@@ -83,7 +83,7 @@ func TestHostColumns(t *testing.T) {
 	}
 	// After a restart under load the only probes are slow ones: the value
 	// stays what was measured.
-	if c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond}, 0, nil)); c["probe_us"] != "900" || c["node_mhz"] != "" || c["node_cpu_pct"] != "" {
+	if c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond}, nil, nil)); c["probe_us"] != "900" || c["node_mhz"] != "" || c["node_cpu_pct"] != "" {
 		t.Errorf("one slow probe, nothing else known: %v", c)
 	}
 }

@@ -113,7 +113,7 @@ func pressureLines(from, to map[string]vmCounters, host string) string {
 }
 
 // hostColumns are the node's own: the median probe, and means of the samples.
-func hostColumns(probes []time.Duration, mhz float64, load []*proto.HostLoad) string {
+func hostColumns(probes []time.Duration, mhz []float64, load []*proto.HostLoad) string {
 	mean := func(f func(*proto.HostLoad) *float64) string {
 		var sum, n float64
 		for _, l := range load {
@@ -131,8 +131,12 @@ func hostColumns(probes []time.Duration, mhz float64, load []*proto.HostLoad) st
 		slices.Sort(probes)
 		probe = fmt.Sprint(probes[n/2].Microseconds())
 	}
-	if mhz > 0 {
-		clock = fmt.Sprintf("%.0f", mhz)
+	if n := len(mhz); n > 0 {
+		var sum float64
+		for _, v := range mhz {
+			sum += v
+		}
+		clock = fmt.Sprintf("%.0f", sum/float64(n))
 	}
 	return strings.Join([]string{probe, clock,
 		mean(func(l *proto.HostLoad) *float64 { v := l.CPUBusy * 100; return &v }),
@@ -148,6 +152,7 @@ func (n *Node) pressureLoop(ctx context.Context) {
 	defer stop()
 	var sampler bench.LoadSampler
 	var probes []time.Duration
+	var mhz []float64
 	var load []*proto.HostLoad
 	var last map[string]vmCounters
 	t := time.NewTicker(pressureStep)
@@ -156,13 +161,16 @@ func (n *Node) pressureLoop(ctx context.Context) {
 		if d := probeCore(); d > 0 {
 			probes = append(probes, d)
 		}
+		if m := cpuMHz(); m > 0 {
+			mhz = append(mhz, m)
+		}
 		if l := sampler.Sample(); l != nil {
 			load = append(load, l)
 		}
 		if i%pressureLine == 0 {
 			now := n.readCounters(ctx)
-			add(pressureLines(last, now, hostColumns(probes, cpuMHz(), load)))
-			last, probes, load = now, probes[:0], load[:0]
+			add(pressureLines(last, now, hostColumns(probes, mhz, load)))
+			last, probes, mhz, load = now, probes[:0], mhz[:0], load[:0]
 		}
 		select {
 		case <-ctx.Done():
