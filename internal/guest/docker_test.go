@@ -3,6 +3,7 @@ package guest
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,5 +216,35 @@ func TestDockerRecordKeptByARepeatedStop(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("containers not started again")
 		}
+	}
+}
+
+// A stop the node gives up on during the freeze, or whose answer it never
+// reads, is undone like any other: the containers run again.
+func TestPrepareStopUndoneAfterTheFreeze(t *testing.T) {
+	for name, gone := range map[string]bool{"caller gone": true, "no thaw": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, proto.GuestConfig{})
+			d := fakeDocker(t, "c1 true db\n")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e.a.frz.mounts = func() []string {
+				if gone {
+					cancel()
+				}
+				return nil
+			}
+			e.a.handlePrepareStop(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/v1/internal/prepare-stop",
+				strings.NewReader(`{"freeze":true,"freezeTimeoutSeconds":1}`)))
+			for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				s, _ := os.ReadFile(filepath.Join(d, "state"))
+				if string(s) == "c1 true db\n" && !trimHeld(&e.a.trim) && !e.a.dockerRestoring.Load() {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatalf("not undone: trim held %v, %s", trimHeld(&e.a.trim), s)
+				}
+			}
+		})
 	}
 }

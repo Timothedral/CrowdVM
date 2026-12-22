@@ -16,6 +16,7 @@ import (
 // follows). While frozen the agent must not write to disk: the handlers only
 // touch memory, and an auto-thaw timer guards against a lost thaw.
 type freezer struct {
+	mounts func() []string // what to freeze (nil: nothing, unprivileged)
 	mu     sync.Mutex
 	frozen []string // mount points, in freeze order
 	timer  *time.Timer
@@ -85,8 +86,8 @@ func (z *freezer) freeze(a *Agent, timeoutSec int) ([]string, error) {
 		z.timer.Stop()
 	}
 	var errs []string
-	if len(z.frozen) == 0 {
-		for _, mp := range freezableMounts() {
+	if len(z.frozen) == 0 && z.mounts != nil {
+		for _, mp := range z.mounts() {
 			if err := ioctlMount(mp, fiFreeze); err != nil {
 				if errors.Is(err, unix.EBUSY) { // already frozen by someone else
 					continue
@@ -98,12 +99,11 @@ func (z *freezer) freeze(a *Agent, timeoutSec int) ([]string, error) {
 		}
 	}
 	z.timer = time.AfterFunc(time.Duration(timeoutSec)*time.Second, func() {
-		a.trim.release()
-		if m := z.thaw(); len(m) > 0 {
+		if m := a.thaw(); len(m) > 0 {
 			a.log.Printf("fsfreeze: auto-thawed %v after %ds", m, timeoutSec)
 		}
 	})
-	out := append([]string(nil), z.frozen...)
+	out := append([]string{}, z.frozen...)
 	if len(errs) > 0 {
 		return out, errors.New(strings.Join(errs, "; "))
 	}

@@ -165,12 +165,6 @@ func (a *Agent) handlePrepareStop(w http.ResponseWriter, r *http.Request) {
 		a.runQuiet(&errs, "fstrim", "-av")
 	}
 	syscall.Sync()
-	if r.Context().Err() != nil {
-		// The node gave up on this stop (its drive is full): the machine runs on,
-		// and nobody would thaw it.
-		a.handleThaw(w, r)
-		return
-	}
 	paths := make([]string, 0, len(removed))
 	for _, p := range removed {
 		paths = append(paths, a.toVirt(p))
@@ -183,12 +177,18 @@ func (a *Agent) handlePrepareStop(w http.ResponseWriter, r *http.Request) {
 		delete(res, "removedPaths") // the node learns counts, not file names (bugs-r14-opus 6)
 	}
 	res["frozen"] = false
-	if req.Freeze && !a.unpriv {
+	if req.Freeze {
 		mounts, err := a.frz.freeze(a, req.FreezeTimeoutSeconds)
 		if err != nil {
 			errs = append(errs, "fsfreeze: "+err.Error())
 		}
 		res["frozen"], res["frozenMounts"] = len(mounts) > 0, mounts
+	}
+	if r.Context().Err() != nil {
+		// The node gave up on this stop (its drive is full): the machine runs on,
+		// and nobody would thaw it.
+		a.handleThaw(w, r)
+		return
 	}
 	if len(errs) > 0 {
 		res["errors"] = errs
@@ -316,10 +316,6 @@ func (a *Agent) handleFreeze(w http.ResponseWriter, r *http.Request) {
 		a.recordDocker(r.Context(), 2*time.Second) // a fork or deploy from this snapshot starts them again
 	}
 	syscall.Sync()
-	if a.unpriv {
-		ok(w, "guest.frozen", map[string]any{"mounts": []string{}})
-		return
-	}
 	mounts, err := a.frz.freeze(a, req.TimeoutSeconds)
 	if err != nil {
 		writeErr(w, 500, "freeze_failed", err.Error())
@@ -330,16 +326,21 @@ func (a *Agent) handleFreeze(w http.ResponseWriter, r *http.Request) {
 
 // POST /v1/internal/thaw (idempotent)
 func (a *Agent) handleThaw(w http.ResponseWriter, r *http.Request) {
+	ok(w, "guest.thawed", map[string]any{"mounts": a.thaw()})
+}
+
+// thaw ends a freeze and undoes a prepare-stop: the machine runs on.
+func (a *Agent) thaw() []string {
 	mounts := a.frz.thaw()
 	a.trim.release()
-	if a.unmarkCleanShutdown() { // a failed stop: the machine runs on (Boat: the sandbox stays usable)
+	if a.unmarkCleanShutdown() { // a failed stop (Boat: the sandbox stays usable)
 		a.dockerRestoring.Store(true)
 		go func() { // the containers prepare-stop stopped
 			defer a.dockerRestoring.Store(false)
-			a.restartDocker(context.WithoutCancel(r.Context()))
+			a.restartDocker(context.Background())
 		}()
 	}
-	ok(w, "guest.thawed", map[string]any{"mounts": mounts})
+	return mounts
 }
 
 // GET /v1/internal/setup-status

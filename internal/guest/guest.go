@@ -117,6 +117,9 @@ func New(o Options) (*Agent, error) {
 	a := &Agent{cfg: o.Config, unpriv: o.Unprivileged, log: o.Logger, started: time.Now(), cliSource: o.CLIBinary, channel: o.Channel,
 		procs: map[int]*proc{}, events: newHub(),
 		attachMaxDuration: 10 * time.Minute, heartbeatEvery: 15 * time.Second, outputCap: 1 << 30} // 1 GiB per stream: a disk guard, not a limit on what exec shows (bugs-r7-opus 2)
+	if !a.unpriv {
+		a.frz.mounts = freezableMounts
+	}
 	if a.log == nil {
 		a.log = log.New(os.Stderr, "crowdvm-guest: ", log.LstdFlags)
 	}
