@@ -117,6 +117,7 @@ func (s *Server) reapHolds() {
 			}
 			s.notifySandbox(sb, "forced_stop_warning", "warning", errorHold, "Sandbox will be stopped in 1 day",
 				"The sandbox "+sb.Name+" is still in error. In 1 day it will be stopped. Resume or recover it before then (crowdvm resume "+sb.ID+").")
+			s.clearSandboxErrorNotice(sb.ID) // it may have recovered meanwhile
 		}
 	}
 
@@ -161,5 +162,6 @@ func (s *Server) reapHolds() {
 			s.notifySandbox(sb, "stop_failing", "warning", errorHold, "Stopping a sandbox is failing",
 				"Saving the disk of "+sb.Name+" failed; CrowdVM retries automatically and does not bill it meanwhile. After 3 days the stop is forced to the last snapshot.")
 		}
+		s.clearSandboxErrorNotice(sb.ID) // it may have ended meanwhile
 	}
 }

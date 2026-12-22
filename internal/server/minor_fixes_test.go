@@ -153,11 +153,10 @@ func TestQueuedRebuildAdoptsReturningMachine(t *testing.T) {
 	env.WaitState(key, id, "ready")
 	a.Disconnect()
 	env.WaitState(key, id, "error")
-	// Its boot is not through yet. Only now: a report of the node clears it.
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
-	time.Sleep(200 * time.Millisecond)
-	env.S.Reap()
 	env.Eventually("rebuild queued", func() bool {
+		// Its boot is not through yet. Only now, and again: a late report of
+		// the node clears it.
+		_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=? AND state='error'`, id)
 		return env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") == "provisioning"
 	})
 	if err := a.Connect(); err != nil {
@@ -246,11 +245,10 @@ func TestQueuedRebuildConcurrentReports(t *testing.T) {
 	env.WaitState(key, id, "ready")
 	a.Disconnect()
 	env.WaitState(key, id, "error")
-	// Its boot is not through yet. Only now: a report of the node clears it.
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
-	time.Sleep(200 * time.Millisecond)
-	env.S.Reap()
 	env.Eventually("rebuild queued", func() bool {
+		// Its boot is not through yet. Only now, and again: a late report of
+		// the node clears it.
+		_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=? AND state='error'`, id)
 		return env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") == "provisioning"
 	})
 	if err := a.Connect(); err != nil {
