@@ -503,16 +503,32 @@ func TestPushKillClient(t *testing.T) {
 		for k := int64(1); k <= 6; k++ {
 			t.Run(fmt.Sprint(after, k), func(t *testing.T) {
 				t.Parallel()
-				killClient(t, after, k)
+				killClient(t, after, k, false)
 			})
 		}
 	}
 }
 
-func killClient(t *testing.T, after bool, k int64) {
+// What a killed push left running in a slow sandbox starts only after the next
+// push: it must not bring the old files back.
+func TestPushOvertakesKilledPush(t *testing.T) {
+	for k := int64(1); k <= 6; k++ {
+		t.Run(fmt.Sprint(k), func(t *testing.T) {
+			t.Parallel()
+			killClient(t, true, k, true)
+		})
+	}
+}
+
+func killClient(t *testing.T, after bool, k int64, late bool) {
 	r := quietPush(t)
 	put(t, r.src, "del", "1", "two", "1")
 	r.push()
+	if late {
+		r.fix = func(c string) string {
+			return strings.Replace(c, "exec(zlib", "import time;time.sleep(2);exec(zlib", 1)
+		}
+	}
 	put(t, r.dst, "f", "there") // so that the guess is wrong: one more round
 	sh(t, r.src, "rm del; echo 2 > two; echo n > new")
 	var n atomic.Int64
@@ -545,8 +561,12 @@ func killClient(t *testing.T, after bool, k int64) {
 	}
 	<-done
 	n.Store(1000)
+	r.fix = nil
 	put(t, r.src, "two", "3")
 	code, out, errs := r.cli(r.pc, "exec", r.id, "--push", r.src, "--", "cat two")
+	if late {
+		time.Sleep(2500 * time.Millisecond)
+	}
 	if d := diffTrees(walk(t, r.src, ".git"), walk(t, r.dst)); code != 0 || out != "3" || len(d) > 0 {
 		t.Errorf("exit %d %q, %v %s", code, out, d, errs)
 	}

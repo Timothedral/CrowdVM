@@ -292,7 +292,7 @@ var busyLimit = 2 * time.Minute // a var for the test
 // sync runs sync.py on body. No reply: it cannot run there, why says the reason.
 func (a *App) sync(ctx context.Context, c *client.Client, id, to, by string, body []byte, listOnly bool) (rep *syncReply, why string, err error) {
 	nonce := client.NewIdempotencyKey()[:12]
-	arg, _ := json.Marshal(map[string]string{"to": to, "by": by, "nonce": nonce})
+	arg, _ := json.Marshal(map[string]any{"to": to, "by": by, "at": time.Now().UnixNano(), "nonce": nonce})
 	var input, after string
 	var startWithin time.Duration
 	if listOnly && len(body) <= 32<<10 {
