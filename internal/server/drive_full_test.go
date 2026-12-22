@@ -3,6 +3,7 @@ package server_test
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,30 @@ func TestPausedSandboxSaysWhy(t *testing.T) {
 	env.Eventually("calls get through again", func() bool { // a heartbeat from before may still say paused
 		return env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/commands", map[string]any{"command": "true"}).Code() != "sandbox_paused"
 	})
+}
+
+// A call that was on its way when the node paused the sandbox is answered soon
+// too, not when its connection times out.
+func TestCallOnItsWayWhenPaused(t *testing.T) {
+	env := servertest.New(t)
+	var n *servertest.FakeNode
+	n = env.StartNode(servertest.NodeOptions{Name: "attic", Guest: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/v1/commands" {
+			n.SetPaused(r.Header.Get("X-Sandbox-Id"), proto.PausedDiskFull)
+			<-r.Context().Done()
+		}
+	})})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	start := time.Now()
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/commands", map[string]any{"command": "true"}); r.Status != 409 || r.Code() != "sandbox_paused" ||
+		!strings.Contains(r.Str("error.message"), "attic is nearly full") || !strings.Contains(r.Str("error.message"), "may still run") {
+		t.Fatalf("exec: %s", r)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("answered after %s", d)
+	}
 }
 
 // A paused machine that dies does not go on by itself: the sandbox says so.

@@ -245,6 +245,8 @@ func rejectCommandEnv(r *http.Request) error {
 	return nil
 }
 
+var errPaused = errors.New("paused by its node")
+
 // ProxyToGuest reverse-proxies r to the guest agent of sb at /v1/<rest>
 // (through the node), streaming the answer with immediate flushes.
 func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbox, rest string) {
@@ -261,6 +263,20 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 			map[string]any{"retryable": true, "message": "sandbox_restoring", "retryAfterSeconds": 2}))
 		return
 	}
+	// Sent just before the server heard that the node paused the sandbox, a call
+	// would hang until its connection times out. One that runs already may wait.
+	ctx, giveUp := context.WithCancelCause(r.Context())
+	defer giveUp(nil)
+	r = r.WithContext(ctx)
+	paused := time.AfterFunc(2*time.Second, func() {
+		node.mu.Lock()
+		why := node.vms[sb.ID].Paused
+		node.mu.Unlock()
+		if why != "" {
+			giveUp(errPaused)
+		}
+	})
+	defer paused.Stop()
 	isPrompt := r.Method == http.MethodPost && rest == "prompt"
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -276,6 +292,7 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 		Transport:     node.Transport(),
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
+			paused.Stop()
 			resp.Header.Del("X-Request-Id")
 			guardGuestContent(resp.Header)
 			if isPrompt && resp.StatusCode/100 == 2 {
@@ -284,6 +301,12 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			retryable := r.Method != http.MethodPost || strings.HasPrefix(rest, "files")
+			if context.Cause(ctx) == errPaused {
+				api.WriteError(w, ErrD(409, "sandbox_paused", s.pausedText(sb)+" The call got no answer: it may still run then.",
+					map[string]any{"retryable": retryable, "retryAfterSeconds": 60, "reason": proto.PausedDiskFull}))
+				return
+			}
 			if errors.Is(err, context.Canceled) {
 				return
 			}
@@ -292,7 +315,6 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 					map[string]any{"retryable": true, "message": "sandbox_restoring", "retryAfterSeconds": 2}))
 				return
 			}
-			retryable := r.Method != http.MethodPost || strings.HasPrefix(rest, "files")
 			api.WriteError(w, ErrD(502, "sandbox_direct_failed", "The machine did not complete the call: "+err.Error(), map[string]any{"retryable": retryable, "message": err.Error()}))
 		},
 	}
