@@ -287,3 +287,42 @@ func TestNodeBackAfterDaysIsNotStopped(t *testing.T) {
 		t.Fatalf("stopped: %s", r)
 	}
 }
+
+// With snapshots off the disk on the node is the only one: no timer gives up
+// on it, and no answer says that it is gone.
+func TestSandboxWithoutSavesWaitsForItsNode(t *testing.T) {
+	env := servertest.New(t, func(c *server.Config) { c.NodeLostGrace = 100 * time.Millisecond })
+	key := env.AdminKey
+	a := env.StartNode(servertest.NodeOptions{Name: "a"})
+	id := createSandbox(t, env, key, map[string]any{"snapshots": false, "ttlSeconds": 3600})
+	env.WaitState(key, id, "ready")
+	a.Disconnect()
+	env.WaitState(key, id, "error")
+	time.Sleep(200 * time.Millisecond)
+	daysPass(env, id)
+	for _, call := range []string{"resume", "commands", "recover", "stop"} {
+		r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/"+call, map[string]any{"command": "true"})
+		if s := r.String(); r.Status != 409 || r.Str("code") != "node_offline" || r.Get("error.details.retryable") != false ||
+			!strings.Contains(s, "never saved") || !strings.Contains(s, "crowdvm delete "+id) {
+			t.Fatalf("%s while the node is away: %s", call, r)
+		}
+	}
+	if r := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.state") != "error" {
+		t.Fatalf("gave up on the node: %s", r)
+	}
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET archive_after=1 WHERE id=?`, id) // the auto-stop was due meanwhile
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.WaitState(key, id, "ready")
+	env.S.Reap()
+	time.Sleep(100 * time.Millisecond)
+	if _, ok := a.VM(id); !ok || bootsOf(a) != 1 || env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") != "ready" {
+		t.Fatal("the machine did not just go on")
+	}
+	// Back again, a stop erases it, as always, also when the node leaves meanwhile.
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil); r.Status != 202 {
+		t.Fatalf("stop: %s", r)
+	}
+	env.WaitState(key, id, "archived")
+}

@@ -23,10 +23,11 @@ health checks), or the node itself answers slowly. It often recovers by itself. 
 `crowdvm recover ID` power-cycles it.
 
 **The sandbox is `error` after its node went away.** It continues when the node is
-back; work since the last save is only there. To go on without it,
+back, however long that takes; work since the last save is only there. To go on without it,
 run `crowdvm stop --force ID`, then `crowdvm resume ID`: it starts elsewhere from the last
 save. Commands and `resume` answer `node_offline` with the node's name and since when it
-is away.
+is away. With snapshots off there is no save: wait, or give it up with `crowdvm delete ID`.
+Work that is easy to repeat can go on in a new sandbox meanwhile.
 
 | Code | Meaning | Fix |
 |---|---|---|

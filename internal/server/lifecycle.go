@@ -779,6 +779,9 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 				// Boat: sandbox.ready "includes recovery from an error";
 				// sandbox.recovered: fully reachable again.
 				ok["first_boot_done"] = 1 // the node may have dropped during it
+				if soon := now + time.Hour.Milliseconds(); !sb.SnapshotsEnabled && sb.ArchiveAfter != nil && store.T(*sb.ArchiveAfter) < soon {
+					ok["archive_after"] = soon // the auto-stop erases it: nobody could prevent that while the node was away
+				}
 				if _, done := s.transition(sb.ID, []string{api.StateError}, readyState(sb), ok, Event{Type: EvSandboxReady, Reason: "node_returned"}, Event{Type: EvSandboxRecovered}); done {
 					sb.NodeID = nodeID
 					_ = s.SetSandboxExtra(sb.ID, "billingPaused", nil)
@@ -1124,7 +1127,7 @@ func (s *Server) nodeLost(sb *Sandbox) bool {
 // that of its machine, or the one a machine that never came up (also a new
 // fork) starts from.
 func (s *Server) newerOnNode(sb *Sandbox) bool {
-	return workOnNode(sb) || sb.NodeID != "" && sb.SnapshotsEnabled &&
+	return diskOnNode(sb) || sb.NodeID != "" && sb.SnapshotsEnabled &&
 		sb.HeadSnapshotID != "" && !s.snapshotChainStored(sb.HeadSnapshotID)
 }
 
@@ -1161,11 +1164,15 @@ func (s *Server) nodeAway(sb *Sandbox) *api.Error {
 
 func clockDay(ms int64) string { return store.Time(ms).UTC().Format("2006-01-02 15:04") + " UTC" }
 
-// workOnNode: the disk of sb's machine can be newer than its last save.
-func workOnNode(sb *Sandbox) bool {
+// diskOnNode: the disk of sb's machine can be newer than its last save. With
+// snapshots off it is the only one.
+func diskOnNode(sb *Sandbox) bool {
 	neverUp, _ := sb.Extra["neverUp"].(bool)
-	return sb.NodeID != "" && sb.SnapshotsEnabled && sb.FirstBootDone && !neverUp
+	return sb.NodeID != "" && sb.FirstBootDone && !neverUp
 }
+
+// workOnNode: as diskOnNode, and a stop saves that disk.
+func workOnNode(sb *Sandbox) bool { return sb.SnapshotsEnabled && diskOnNode(sb) }
 
 // hasMachine: node still has sandbox id's machine, running or not (also when
 // it does not answer: then nothing may be thrown away).
@@ -1329,7 +1336,7 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		_, ok := s.transition(sb.ID, usableStates, api.StateArchiving, nil)
 		return ok
 	}
-	if node == nil && !op.Forced && sb.NodeID != "" && s.nodeLost(sb) {
+	if node == nil && !op.Forced && sb.NodeID != "" && (!sb.SnapshotsEnabled || s.nodeLost(sb)) { // nothing to save, or
 		op.Forced = true // the node is not coming back (soon): keep the last snapshot
 		_, _ = s.DB.Exec(`UPDATE stops SET forced=1 WHERE id=?`, op.ID)
 	}
@@ -1651,7 +1658,7 @@ func (s *Server) handleStop(c *Ctx) error {
 			return Err(403, "owner_only", "Only the creator (or the organization owner) can run a stop that deletes data.")
 		}
 	}
-	if req.Force && s.savedAt(sb) == 0 { // nothing to resume from afterwards
+	if (req.Force || !sb.SnapshotsEnabled) && s.savedAt(sb) == 0 { // nothing to resume from afterwards
 		if err := s.nodeAway(sb); err != nil {
 			return err
 		}
@@ -1768,6 +1775,9 @@ func (s *Server) handleResume(c *Ctx) error {
 	// (bugs-r9-opus 1), so it waits, unless the user forces a stop first.
 	if err := s.nodeAway(sb); err != nil {
 		return err
+	}
+	if !sb.SnapshotsEnabled && sb.State == api.StateError && diskOnNode(sb) {
+		return Err(409, "snapshots_disabled", "This sandbox has snapshots off, so its disk is only on its machine, which failed. Recover it, that keeps the disk: crowdvm recover "+sb.ID)
 	}
 	if !sb.SnapshotsEnabled && sb.FirstBootDone {
 		return Err(409, "snapshots_disabled", "This sandbox has snapshots off; its disk was not kept.")

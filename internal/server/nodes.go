@@ -1059,7 +1059,7 @@ func (s *Server) chainTip(sb *Sandbox) string {
 // timeout": the node waits for the guest too after it took a running machine
 // over (its daemon restarted) and after a reboot.
 func (s *Server) failedWhileAway(sb *Sandbox, msg string) {
-	if strings.HasPrefix(msg, "boot timeout") && !workOnNode(sb) {
+	if strings.HasPrefix(msg, "boot timeout") && !diskOnNode(sb) {
 		s.restartLostMachine(sb.ID, sb.NodeID)
 		return
 	}
