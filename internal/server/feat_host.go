@@ -774,6 +774,7 @@ func (h *hosting) serve(w http.ResponseWriter, r *http.Request, sb *Sandbox, por
 			hostPage(w, 502, fmt.Sprintf("Nothing answered on port %d in the sandbox. Start the app (listening on 0.0.0.0 or localhost) and retry.", port))
 		},
 	}
+	proxyWhole(w)
 	rp.ServeHTTP(w, r)
 }
 

@@ -342,5 +342,6 @@ func (n *Node) handleInspectGuest(w http.ResponseWriter, r *http.Request) {
 			api.WriteError(w, api.NewError(502, "guest_unreachable", err.Error(), nil))
 		},
 	}
+	_ = http.NewResponseController(w).EnableFullDuplex() // see proxyWhole in the server
 	rp.ServeHTTP(w, r)
 }

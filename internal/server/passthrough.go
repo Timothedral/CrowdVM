@@ -294,6 +294,7 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 			api.WriteError(w, ErrD(502, "sandbox_direct_failed", "The machine did not complete the call: "+err.Error(), map[string]any{"retryable": retryable, "message": err.Error()}))
 		},
 	}
+	proxyWhole(w)
 	rp.ServeHTTP(w, r)
 }
 

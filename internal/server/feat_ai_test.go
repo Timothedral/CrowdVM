@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,6 +184,57 @@ func proxyReq(t *testing.T, env *servertest.Env, method, path, body string, hdr 
 		t.Fatal(err)
 	}
 	return resp
+}
+
+// A provider that answers at once: its answer arrives whole. The server must not
+// close the request's body while the proxy still reads its end.
+func TestAIProxyFastAnswerIsWhole(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.CopyN(io.Discard, r.Body, r.ContentLength)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: first\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(20 * time.Millisecond)
+		fmt.Fprint(w, "data: last\n\n")
+	}))
+	defer up.Close()
+	t.Setenv("CROWDVM_AI_UPSTREAM_ANTHROPIC", up.URL)
+	env := servertest.New(t)
+	node := env.StartNode(servertest.NodeOptions{})
+	key := env.AdminKey
+	env.Do(key, "PUT", "/api/v1/credential-profiles/default/keys/anthropic-api-key", map[string]any{"value": "sk-ant-1"})
+	env.Do(key, "PUT", "/api/v1/ai-proxy", map[string]any{"enabled": true})
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	tok := guestSpec(t, node, id).AIProxy.Token
+	var cut atomic.Int32
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 60 {
+				req, _ := http.NewRequest("POST", env.URL+"/ai-proxy/anthropic/v1/messages", strings.NewReader(`{"model":"m"}`))
+				req.Header.Set("X-Api-Key", tok)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					cut.Add(1)
+					continue
+				}
+				b, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if err != nil || resp.StatusCode != 200 || !strings.Contains(string(b), "last") {
+					if cut.Add(1) == 1 {
+						t.Errorf("%d %q %v", resp.StatusCode, b, err)
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if n := cut.Load(); n > 0 {
+		t.Fatalf("%d of 1920 answers were cut", n)
+	}
 }
 
 func TestAIProxy(t *testing.T) {

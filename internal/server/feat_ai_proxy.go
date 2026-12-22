@@ -280,8 +280,13 @@ func (s *Server) handleAIProxy(w http.ResponseWriter, r *http.Request) {
 			r = r.WithContext(withNoPrivate(r.Context()))
 		}
 	}
+	proxyWhole(w)
 	rp.ServeHTTP(w, r)
 }
+
+// proxyWhole keeps net/http from closing the request's body when the answer
+// starts: the proxy may still read its end, and that error cuts the answer.
+func proxyWhole(w http.ResponseWriter) { _ = http.NewResponseController(w).EnableFullDuplex() }
 
 var aiModelRe = regexp.MustCompile(`"model"\s*:\s*"([^"]{1,200})"`)
 
