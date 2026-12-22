@@ -14,10 +14,16 @@ import (
 // between when an answer, the node or the server gets lost.
 
 // awayEnv: a sandbox on node a that was saved while it ran and worked on since,
-// and a node b with room. save is the saved layer (its head).
-func awayEnv(t *testing.T, o servertest.NodeOptions) (env *servertest.Env, a, b *servertest.FakeNode, id, save string) {
+// and a node b with room. save is the saved layer (its head). Nodes are given up
+// after 100 ms, or never with keep.
+func awayEnv(t *testing.T, o servertest.NodeOptions, keep ...bool) (env *servertest.Env, a, b *servertest.FakeNode, id, save string) {
 	t.Helper()
-	env = servertest.New(t, func(c *server.Config) { c.NodeLostGrace = 100 * time.Millisecond })
+	env = servertest.New(t, func(c *server.Config) {
+		c.NodeLostGrace = 100 * time.Millisecond
+		if len(keep) > 0 {
+			c.NodeLostGrace = time.Hour
+		}
+	})
 	o.Name = "a"
 	a = env.StartNode(o)
 	id = createSandbox(t, env, env.AdminKey, nil)
@@ -140,6 +146,44 @@ func TestStopGoesOnWithoutTheMachine(t *testing.T) {
 	})
 	if h := head(env, id); h == save || h == "" {
 		t.Fatal("the stop kept the old save, not the disk")
+	}
+}
+
+// The node stopped the machine into the stop's layer, but died before it could
+// answer, and again under the next attempt: the stop still ends with that layer.
+func TestStopCutTwiceKeepsItsLayer(t *testing.T) {
+	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{}, true)
+	key := env.AdminKey
+	gone := func() bool { return env.S.NodeConn(a.ID) == nil }
+	reap := func() {
+		_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)
+		env.S.Reap()
+	}
+	a.DieOnNext("POST /v1/vms/" + id + "/stop")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.Eventually("the node is gone", gone)
+	var layer string
+	_ = env.S.DB.QueryRow(`SELECT snapshot_id FROM stops WHERE sandbox_id=?`, id).Scan(&layer)
+	a.DropVM(id)
+	a.AddLocalSnapshot(proto.SnapshotRef{ID: layer, SandboxID: id, ParentID: head(env, id), CreatedAt: time.Now().UTC()})
+	a.DieOnNext("POST /v1/vms/" + id + "/snapshot")
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.Eventually("the node is gone again", func() bool { reap(); return gone() })
+	env.Eventually("the sandbox does not count as running", func() bool {
+		st := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state")
+		return st == "archiving" || st == "error"
+	})
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.Eventually("the stop ends", func() bool {
+		reap()
+		return env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") == "archived"
+	})
+	if h := head(env, id); h != layer {
+		t.Fatalf("head %s, want the stop's layer %s (save %s)", h, layer, save)
 	}
 }
 

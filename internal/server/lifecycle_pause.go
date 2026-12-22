@@ -105,6 +105,14 @@ func (s *Server) machineAnswers(ctx context.Context, node *NodeConn, id string) 
 	return node.Do(cctx, "GET", "/v1/vms/"+id+"/guest/health", nil, nil) == nil
 }
 
+// machineRuns reports whether sb's node says that its machine runs.
+func (s *Server) machineRuns(ctx context.Context, node *NodeConn, id string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var st proto.VMStatus
+	return node.Do(cctx, "GET", "/v1/vms/"+id, nil, &st) == nil && st.State == proto.VMRunning
+}
+
 // refuseStop keeps a stop waiting after a failed save: the sandbox stays
 // usable and unmetered while the reaper retries.
 func (s *Server) refuseStop(sb *Sandbox, op *stopOp, msg string) {

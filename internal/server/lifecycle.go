@@ -1292,7 +1292,13 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 	preflight, _ := sb.Extra["stopPreflight"].(bool)
 	if sb.SnapshotsEnabled && !op.Forced && (refused || preflight) {
 		if err := s.preflightSave(cctx, node, sb); err != nil {
-			s.refuseStop(sb, op, "save_failed: "+err.Error())
+			// Usable again only when its machine runs: an earlier attempt may
+			// have stopped it, and this one lost the node.
+			if refused || s.machineRuns(cctx, node, sb.ID) {
+				s.refuseStop(sb, op, "save_failed: "+err.Error())
+			} else {
+				fail("save_failed: " + err.Error())
+			}
 			return
 		}
 	}
