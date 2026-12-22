@@ -32,3 +32,6 @@ func (s *Server) AbortResumeWithOpenRun(id, msg string) error {
 	s.abortBoot(sb, proto.BootResume, "", msg)
 	return nil
 }
+
+// UploadStranded asks the nodes for the layers that are not stored yet.
+func (s *Server) UploadStranded() { s.uploadStranded(context.Background(), nil) }

@@ -83,6 +83,15 @@ func (s *Server) snapshotsNeeded(gcOnly bool) (map[string]bool, []string) {
 	return needed, deleted
 }
 
+// canWait: snapshot id is a periodic layer that no stop, save or fork builds
+// on. Those hold the only copy of finished work, and are stored only together
+// with everything below them.
+func (s *Server) canWait(id string) (ok bool) {
+	_ = s.DB.QueryRow(`WITH RECURSIVE up(id) AS (VALUES(?) UNION SELECT s.id FROM snapshots s JOIN up ON s.parent_id=up.id)
+		SELECT COUNT(*)>0 AND SUM(kind<>'periodic' AND deleted_at IS NULL)=0 FROM snapshots JOIN up USING(id)`, id).Scan(&ok)
+	return ok
+}
+
 // holders returns the online nodes that hold snapshot id.
 func (s *Server) holders(id string) []*NodeConn {
 	rows, err := s.DB.Query(`SELECT node_id FROM snapshot_locations WHERE snapshot_id=?`, id)

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/crowdvm/crowdvm/internal/proto"
 	"github.com/crowdvm/crowdvm/internal/server/servertest"
+	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
 // A sandbox that its node paused for a full drive says so everywhere, calls into
@@ -214,5 +216,70 @@ func TestSaveWaitsForRoomOnTheServer(t *testing.T) {
 	})
 	if r := env.Do(key, "GET", "/api/v1/saved-snapshots/big", nil); r.Str("snapshot.status") != "saving" {
 		t.Fatalf("save: %s", r)
+	}
+}
+
+// smallServerDrive: less free than periodic layers leave, more than 1 GiB.
+func smallServerDrive(t *testing.T) (*servertest.Env, *servertest.FakeNode, string) {
+	t.Helper()
+	old := store.DiskSpace
+	t.Cleanup(func() { store.DiskSpace = old }) // after the server's own end
+	store.DiskSpace = func(string) (uint64, uint64, error) { return 5 << 30, 200 << 30, nil }
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{})
+	id := createSandbox(t, env, env.AdminKey, nil)
+	env.WaitState(env.AdminKey, id, "ready")
+	return env, n, id
+}
+
+// waitingLayer takes a periodic layer, which the server has no room for.
+func waitingLayer(t *testing.T, env *servertest.Env, n *servertest.FakeNode, id string) string {
+	t.Helper()
+	l, err := n.PeriodicSnapshot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.S.Blobs.Stat(store.BlobSnapshot, l); !errors.Is(err, store.ErrBlobNotFound) {
+		t.Fatalf("a periodic layer took the room kept for stops and saves: %v", err)
+	}
+	return l
+}
+
+func stored(env *servertest.Env, id string) func() bool {
+	return func() bool { _, up, _, _ := snapRowMaybe(env, id); return up }
+}
+
+// A stop and a named save are stored where a periodic layer has to wait.
+func TestStopsAndSavesUseTheServersReserve(t *testing.T) {
+	env, n, id := smallServerDrive(t)
+	key := env.AdminKey
+	if r := env.Do(key, "POST", "/api/v1/saved-snapshots", map[string]any{"sandboxId": id, "name": "tpl"}); r.Status != 202 {
+		t.Fatalf("save: %s", r)
+	}
+	env.WaitFor(key, "/api/v1/saved-snapshots/tpl", "snapshot.status", 5*time.Second, "ready")
+	waitingLayer(t, env, n, id)
+	other := createSandbox(t, env, key, nil)
+	env.WaitState(key, other, "ready")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+other+"/stop", nil)
+	env.WaitState(key, other, "archived")
+	env.Eventually("the stop is stored", stored(env, head(env, other)))
+}
+
+// A layer that had to wait is stored once a stop builds on it, or the stop's own
+// layer would be of no use on the server.
+func TestStopBringsItsWaitingLayer(t *testing.T) {
+	env, n, id := smallServerDrive(t)
+	first := waitingLayer(t, env, n, id)
+	second := waitingLayer(t, env, n, id)
+	env.S.UploadStranded()
+	time.Sleep(200 * time.Millisecond)
+	if stored(env, first)() || stored(env, second)() {
+		t.Fatal("stored although nothing needs it yet")
+	}
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.WaitState(env.AdminKey, id, "archived")
+	env.S.UploadStranded()
+	for _, l := range []string{first, second, head(env, id)} {
+		env.Eventually(l+" stored", stored(env, l))
 	}
 }

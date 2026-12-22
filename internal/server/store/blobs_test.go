@@ -56,7 +56,7 @@ func (o onRead) Read(p []byte) (int, error) { o.fn(); return o.r.Read(p) }
 // TestUploadsNeverFillTheDisk: many uploads at once onto a small disk that
 // something else also fills. Free space never goes below what is kept free.
 func TestUploadsNeverFillTheDisk(t *testing.T) {
-	defer func(f func(string) (uint64, error)) { free = f }(free)
+	defer func(f func(string) (uint64, uint64, error)) { DiskSpace = f }(DiskSpace)
 	b := &Blobs{Dir: t.TempDir()}
 	const size = 40 << 20
 	var other atomic.Int64 // eaten by something else
@@ -73,10 +73,10 @@ func TestUploadsNeverFillTheDisk(t *testing.T) {
 		})
 		return total - used
 	}
-	free = func(string) (uint64, error) { return uint64(max(left(), 0)), nil }
+	DiskSpace = func(string) (uint64, uint64, error) { return uint64(max(left(), 0)), 1 << 40, nil }
 	var stored, refused atomic.Int32
 	put := func(id string, during func()) {
-		room, err := b.Reserve(BlobSnapshot, size)
+		room, err := b.Reserve(BlobSnapshot, size, false)
 		if err == nil {
 			defer room.Close()
 			_, err = b.Put(BlobSnapshot, id, onRead{io.LimitReader(zeros{}, size), during}, "", room)
@@ -121,7 +121,7 @@ func TestUploadsNeverFillTheDisk(t *testing.T) {
 		t.Fatalf("left behind: %v", ents)
 	}
 	// Longer than announced.
-	room, _ := (&Blobs{Dir: t.TempDir()}).Reserve(BlobSnapshot, 10)
+	room, _ := (&Blobs{Dir: t.TempDir()}).Reserve(BlobSnapshot, 10, false)
 	if room != nil {
 		if _, err := b.Put(BlobSnapshot, "long", io.LimitReader(zeros{}, 11), "", room); err == nil {
 			t.Fatal("an upload longer than announced was stored")
@@ -146,10 +146,12 @@ func mustList(t *testing.T, b *Blobs) []BlobInfo {
 // at any point. Free space stays above what is kept free, an upload that got
 // its room is never refused later, and nothing stays reserved.
 func TestReservationsKeepTheirPromise(t *testing.T) {
-	defer func(f func(string) (uint64, error)) { free = f }(free)
+	defer func(f func(string) (uint64, uint64, error)) { DiskSpace = f }(DiskSpace)
 	const usable = 40 << 20
 	var used atomic.Int64
-	free = func(string) (uint64, error) { return uint64(blobReserveBytes + usable - used.Load()), nil }
+	DiskSpace = func(string) (uint64, uint64, error) {
+		return uint64(blobReserveBytes + usable - used.Load()), 1 << 40, nil
+	}
 	b := &Blobs{Dir: t.TempDir()}
 	var stored, refused atomic.Int32
 	var wg sync.WaitGroup
@@ -158,7 +160,7 @@ func TestReservationsKeepTheirPromise(t *testing.T) {
 			r := rand.New(rand.NewSource(int64(w)))
 			for range 40 {
 				size := r.Int63n(12 << 20)
-				room, err := b.Reserve(BlobSnapshot, size)
+				room, err := b.Reserve(BlobSnapshot, size, false)
 				if err != nil {
 					refused.Add(1)
 					time.Sleep(time.Millisecond)
@@ -188,5 +190,37 @@ func TestReservationsKeepTheirPromise(t *testing.T) {
 	wg.Wait()
 	if b.reserved != 0 || stored.Load() == 0 || refused.Load() == 0 {
 		t.Fatalf("still reserved %d; %d had room, %d not", b.reserved, stored.Load(), refused.Load())
+	}
+}
+
+// TestUploadsThatCanWaitLeaveMore: on a disk that others use too, an upload that
+// can wait stops at the larger reserve; one that cannot still gets its room.
+func TestUploadsThatCanWaitLeaveMore(t *testing.T) {
+	for total, want := range map[uint64]float64{10 << 30: 1, 200 << 30: 10, 4 << 40: 20} {
+		if got := float64(spareReserve(total)) / (1 << 30); got != want {
+			t.Errorf("disk of %d GiB: %g GiB stay free, want %g", total>>30, got, want)
+		}
+	}
+	defer func(f func(string) (uint64, uint64, error)) { DiskSpace = f }(DiskSpace)
+	n := uint64(24 << 30)
+	DiskSpace = func(string) (uint64, uint64, error) { return n, 200 << 30, nil }
+	b := &Blobs{Dir: t.TempDir()}
+	_, err := b.Reserve(BlobSnapshot, 20<<30, true)
+	if !errors.Is(err, ErrBlobStoreFull) || !strings.Contains(err.Error(), "24.00 GiB free, upload needs 20.00 GiB (10 GiB reserve") {
+		t.Fatalf("an upload that can wait: %v", err)
+	}
+	must, err := b.Reserve(BlobSnapshot, 20<<30, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must.Close()
+	can, err := b.Reserve(BlobSnapshot, 1<<30, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer can.Close()
+	n = 9 << 30 // something else took the rest
+	if _, err := can.Write(make([]byte, 16<<20)); !errors.Is(err, ErrBlobStoreFull) || !strings.Contains(err.Error(), "9.00 GiB free (10 GiB reserve)") {
+		t.Fatalf("below the reserve: %v", err)
 	}
 }

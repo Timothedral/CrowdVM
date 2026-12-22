@@ -826,7 +826,7 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	room, err := s.Blobs.Reserve(kind, size)
+	room, err := s.Blobs.Reserve(kind, size, kind == store.BlobSnapshot && s.canWait(id))
 	if err != nil {
 		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
 		return

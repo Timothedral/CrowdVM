@@ -116,9 +116,11 @@ another node, stop and resume it.
 **`Uploads ... FAILING` in `crowdvm-node status`.** The node cannot store some
 snapshots on the server. The line shows how many, and the server's error for the one
 that has failed longest. `server blob store is full` means the server has no room for
-that snapshot, and its operator has to free space. The node keeps the snapshot and tries
-it again every 5 minutes. Until it goes through, the server has no copy of the newest
-disk of that sandbox. Snapshots that still fit are uploaded meanwhile.
+that snapshot, and its operator has to free space. The periodic snapshots of running
+sandboxes leave 5 % of the server's drive free (1 to 20 GiB), so that stops and saves still
+find room; those leave 1 GiB. The node keeps the snapshot and tries it again every 5
+minutes. Until it goes through, the server has no copy of the newest disk of that sandbox.
+Snapshots that still fit are uploaded meanwhile.
 
 **Sandboxes on my node fail with "boot timeout".** The guest did not answer within 3
 minutes. Usually the disk is saturated and the console stops at "formatting the

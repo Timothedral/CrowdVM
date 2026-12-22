@@ -227,7 +227,7 @@ func (s *Server) serverDriveFull() {
 	defer driveMu.Unlock()
 	for _, id := range s.walletIDs(`SELECT id FROM users WHERE is_admin=1 AND disabled=0`) {
 		if s.newNotice(id, "server_drive_full", "server", 6*time.Hour) {
-			s.walletNotify(id, id, "server_drive_full", "The drive of the CrowdVM server is full",
+			s.walletNotify(id, id, "server_drive_full", "The drive of the CrowdVM server is nearly full",
 				"New snapshots do not fit on the CrowdVM server. They wait on their nodes and are uploaded once there is room; until then a node that is lost takes them with it. Free some space on the server.")
 		}
 	}

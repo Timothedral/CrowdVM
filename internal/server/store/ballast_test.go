@@ -85,3 +85,21 @@ func TestFullDatabaseGetsItsReserve(t *testing.T) {
 		t.Fatal("the reserve was not given up")
 	}
 }
+
+// The database gets its own reserve also on a drive where only stops and saves
+// are still stored.
+func TestReserveIsMadeBelowTheUploadReserve(t *testing.T) {
+	defer func(f func(string) (uint64, uint64, error)) { DiskSpace = f }(DiskSpace)
+	DiskSpace = func(string) (uint64, uint64, error) { return 2 << 30, 200 << 30, nil }
+	d, err := Open(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d.KeepRoom(ctx, func(m string, a ...any) { t.Log(m, a) })
+	if fi, err := os.Stat(d.ballast()); err != nil || fi.Size() != ballastBytes {
+		t.Fatalf("no reserve was made: %v", err)
+	}
+}

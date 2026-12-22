@@ -122,10 +122,10 @@ func TestStatusSaysDiskFullAndUploadTrouble(t *testing.T) {
 	var out bytes.Buffer
 	s := node.Status{
 		Disk:          node.DiskState{UsedBytes: 1071 << 30, LimitBytes: 1000 << 30, Full: "CrowdVM uses 1071.2 of the 1000 GiB it may use (setting disk)"},
-		UploadTrouble: &node.UploadTrouble{Layers: 3, Since: time.Now(), Error: "server blob store is full", RetryAt: time.Now().Add(time.Minute)},
+		UploadTrouble: &node.UploadTrouble{Layers: 3, Since: time.Now(), Error: "server blob store is full: 24.00 GiB free, upload needs 20.00 GiB (10 GiB reserve, 0.00 GiB promised to other uploads)", RetryAt: time.Now().Add(time.Minute)},
 	}
 	printStatus(&out, s, true, "")
-	for _, want := range []string{"Disk      1071 of 1000 GiB used, 0 GiB free on the drive", "FULL, no new sandboxes: CrowdVM uses 1071.2 of the 1000 GiB", "Uploads   3 FAILING since", ", next try", "server blob store is full"} {
+	for _, want := range []string{"Disk      1071 of 1000 GiB used, 0 GiB free on the drive", "FULL, no new sandboxes: CrowdVM uses 1071.2 of the 1000 GiB", "Uploads   3 FAILING since", ", next try", "server blob store is full: 24.00 GiB free, upload needs 20.00 GiB (10 GiB reserve, 0.00 GiB promised to other uploads)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
 		}

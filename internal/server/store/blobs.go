@@ -31,21 +31,30 @@ var ErrBlobStoreFull = errors.New("server blob store is full")
 
 const blobReserveBytes = 1 << 30
 
-// free is the disk's free space (tests replace it).
-var free = diskFree
+// spareReserve is what uploads that can wait leave free on a disk of total
+// bytes: 5 %, from 1 to 20 GiB. The disk is often not only ours, and a stop or a
+// save finds room below it.
+func spareReserve(total uint64) int64 {
+	return max(blobReserveBytes, int64(min(total/20, 20<<30)))
+}
+
+// DiskSpace is the disk's free space and size (tests replace it).
+var DiskSpace = diskSpace
 
 // Upload is the room one upload has on the disk, from Reserve until Close.
 type Upload struct {
 	b    *Blobs
 	dir  string
+	keep int64 // stays free
 	left int64 // still to write
 	seen int64 // written since the disk was last checked
 }
 
 // Reserve makes room for an upload of size bytes, or refuses it with
-// ErrBlobStoreFull: 1 GiB stays free for the database and other writes, and so
-// does what the uploads in progress still have to write.
-func (b *Blobs) Reserve(kind string, size int64) (*Upload, error) {
+// ErrBlobStoreFull: 1 GiB stays free for the database and other writes, more
+// (spareReserve) when the upload can wait, and so does what the uploads in
+// progress still have to write.
+func (b *Blobs) Reserve(kind string, size int64, canWait bool) (*Upload, error) {
 	p, err := b.path(kind, "x")
 	if err != nil {
 		return nil, err
@@ -56,16 +65,20 @@ func (b *Blobs) Reserve(kind string, size int64) (*Upload, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n, err := free(dir)
+	n, total, err := DiskSpace(dir)
 	if err != nil {
 		return nil, err
 	}
-	if have := int64(n) - blobReserveBytes - b.reserved; size > have {
-		return nil, fmt.Errorf("%w: %.2f GiB free, upload needs %.2f GiB (1 GiB reserve, %.2f GiB promised to other uploads)",
-			ErrBlobStoreFull, float64(n)/(1<<30), float64(size)/(1<<30), float64(b.reserved)/(1<<30))
+	keep := int64(blobReserveBytes)
+	if canWait {
+		keep = spareReserve(total)
+	}
+	if have := int64(n) - keep - b.reserved; size > have {
+		return nil, fmt.Errorf("%w: %.2f GiB free, upload needs %.2f GiB (%.3g GiB reserve, %.2f GiB promised to other uploads)",
+			ErrBlobStoreFull, float64(n)/(1<<30), float64(size)/(1<<30), float64(keep)/(1<<30), float64(b.reserved)/(1<<30))
 	}
 	b.reserved += size
-	return &Upload{b: b, dir: dir, left: size}, nil
+	return &Upload{b: b, dir: dir, keep: keep, left: size}, nil
 }
 
 // Close gives back what the upload did not write.
@@ -88,8 +101,8 @@ func (u *Upload) Write(p []byte) (int, error) {
 	}
 	if u.seen += n; u.seen >= 16<<20 {
 		u.seen = 0
-		if f, err := free(u.dir); err == nil && f < blobReserveBytes {
-			return 0, fmt.Errorf("%w: %.2f GiB free", ErrBlobStoreFull, float64(f)/(1<<30))
+		if f, _, err := DiskSpace(u.dir); err == nil && int64(f) < u.keep {
+			return 0, fmt.Errorf("%w: %.2f GiB free (%.3g GiB reserve)", ErrBlobStoreFull, float64(f)/(1<<30), float64(u.keep)/(1<<30))
 		}
 	}
 	u.take(n)

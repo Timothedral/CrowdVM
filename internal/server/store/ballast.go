@@ -32,7 +32,7 @@ func (d *DB) KeepRoom(ctx context.Context, logf func(msg string, args ...any)) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
-		n, err := free(filepath.Dir(d.Path))
+		n, _, err := DiskSpace(filepath.Dir(d.Path))
 		_, serr := os.Stat(d.ballast())
 		switch {
 		case err != nil:

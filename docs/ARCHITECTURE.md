@@ -291,9 +291,11 @@ per-command cgroups under the delegated transient unit
   nothing local builds on, never stop, save or fork layers the server may still
   need uploaded. After a 507 (no room for this layer) the node ignores
   the server's upload requests for that layer and those above it for 5 min;
-  other layers may still fit and go up. Nodes keep a stopped sandbox's
-  layers for `--node-cache` (24 h) once the server stores and verified them. Hard cap
-  32 layers (then flattened onto the image).
+  other layers may still fit and go up. Periodic layers leave 5 % of the server's
+  drive free (1 to 20 GiB); a stop, save or fork layer and every layer it builds
+  on leave 1 GiB. Nodes keep a stopped sandbox's layers for `--node-cache` (24 h)
+  once the server stores and verified them. Hard cap 32 layers (then flattened
+  onto the image).
 * **Lazy chain fetch (LIFE-013).** On nodes with `NodeInfo.LazyChain` (qemu
   with the `http` and `copy-on-read` block drivers; `crowdvm-node config set
   lazy-chain false` turns it off) the server does not pre-fetch a chain: the
