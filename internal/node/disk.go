@@ -25,10 +25,12 @@ import (
 // it wrote. The sizes of running sandboxes may add up to
 // proto.DiskSizesPerGiB times the space still left, so fewer start as they
 // grow. Past the limit nothing is stopped or deleted; only new sandboxes stay
-// out, and the running ones see that their disk has no free space left
-// (shareRoom). A resume whose layers are all here needs no new space and only
-// has to fit above `disk-reserve` (Capacity.ResumeDiskGiB). With little room
-// left the server erases copies here that it stores itself
+// out, and when the owner set the limit, the running ones see that their disk
+// has no free space left (shareRoom). A limit nobody set does not hold them
+// back: they may write until only `disk-reserve` is left. A resume whose layers
+// are all here needs no new space and only has to fit above `disk-reserve`
+// (Capacity.ResumeDiskGiB). With little room left the server erases copies here
+// that it stores itself
 // (Capacity.DiskShortGiB).
 // Should the drive get full all the same, because its owner fills it, the
 // driver pauses the VMs that write until there is room (vm/qemu/diskguard.go).
@@ -51,6 +53,7 @@ type DiskState struct {
 	ReserveGiB int   `json:"reserveGiB"`
 	// Full: why no new sandbox fits ("" while one does).
 	Full string `json:"full,omitempty"`
+	left int64  // what the running sandboxes may still write (below 0: they are past it)
 	err  error  // the drive did not say how much is free
 }
 
@@ -99,12 +102,12 @@ func (n *Node) roomLoop(ctx context.Context) {
 	}
 }
 
-// shareRoom splits the space left below the limit evenly among the running
-// sandboxes: each can use its share without asking and all of them together
-// keep to the limit. One that writes a lot gets a new share of the rest every
-// time; the last minDiskHeadroom per sandbox is only for those that do not hold
-// more than the average, so a sandbox that fills the node does not stop the
-// others. It returns when to do it again.
+// shareRoom splits the space left for the running sandboxes evenly among them:
+// each can use its share without asking and all of them together keep to it.
+// One that writes a lot gets a new share of the rest every time; the last
+// minDiskHeadroom per sandbox is only for those that do not hold more than the
+// average, so a sandbox that fills the node does not stop the others. It returns
+// when to do it again.
 //
 // A guest holds back the rest of its disk (guest/room.go). One started by an
 // older node does not know the call and keeps its whole disk, as before.
@@ -130,7 +133,7 @@ func (n *Node) shareRoom(ctx context.Context) time.Duration {
 	if ds.err != nil || running == 0 {
 		return diskStateTTL
 	}
-	share := (ds.LimitBytes - ds.UsedBytes) / running
+	share := ds.left / running
 	var wg sync.WaitGroup
 	for i, r := range tell {
 		room := share
@@ -173,11 +176,12 @@ func MeasureDisk(c Config) DiskState {
 	used := dirSize(c.DataDir)
 	free, err := dataDirFree(c.DataDir)
 	ds := DiskState{UsedBytes: used, FreeBytes: int64(free), ReserveGiB: c.DiskReserve(), err: err}
-	limit := int64(c.DiskGiB) << 30
-	if limit <= 0 {
-		limit = (ds.FreeBytes + used) / 2
+	limit, room := int64(c.DiskGiB)<<30, max(0, ds.room())
+	ds.left = min(limit-used, room)
+	if limit <= 0 { // nobody set it
+		limit, ds.left = (ds.FreeBytes+used)/2, room
 	}
-	ds.LimitBytes = min(limit, used+max(0, ds.room()))
+	ds.LimitBytes = min(limit, used+room)
 	switch {
 	case ds.leftGiB() >= minNewGiB:
 	case limit-used <= ds.room():

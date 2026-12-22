@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,6 +72,48 @@ func TestShareRoom(t *testing.T) {
 	d.guest.room = func(http.ResponseWriter, proto.RoomRequest) { t.Error("told a room nobody measured") }
 	dataDirFree = func(string) (uint64, error) { return 0, os.ErrInvalid }
 	share(diskStateTTL)
+}
+
+// A limit nobody set only keeps new sandboxes out: the owner's own files must
+// not take the space of the running ones while the drive has room.
+func TestUnsetLimitDoesNotHoldRunningSandboxes(t *testing.T) {
+	set := fakeDrive(t, 41, 89)
+	h := start(t, func(c *Config) { c.DiskGiB = 0 })
+	var told atomic.Int64
+	h.guest.room = func(w http.ResponseWriter, r proto.RoomRequest) {
+		told.Store(r.Bytes >> 30)
+		w.Write([]byte(`{"ok":true}`))
+	}
+	h.srv.putImage("img1", []byte("base"))
+	call(t, h.sess, "POST", "/v1/vms", spec("bx_1"))
+	h.waitState(t, "bx_1", proto.VMRunning)
+	setLimit := func(gib int) {
+		h.node.cfgMu.Lock()
+		h.node.cfg.DiskGiB = gib
+		h.node.cfgMu.Unlock()
+	}
+	for _, c := range []struct{ used, free, unset, set int64 }{
+		{41, 89, 79, 19},
+		{41, 29, 19, 19}, // the owner's files grew: the automatic limit is 35 GiB
+		{58, 12, 2, 2},
+		{70, 12, 2, -10},
+		{60, 10, 0, 0},
+		{60, 4, 0, 0},
+	} {
+		for limit, want := range map[int]int64{0: c.unset, 60: c.set} {
+			setLimit(limit)
+			set(h.node, c.used, c.free)
+			h.node.shareRoom(context.Background())
+			if got := told.Load(); got != want {
+				t.Errorf("disk %d, %d GiB used, %d free: told %d GiB, want %d", limit, c.used, c.free, got, want)
+			}
+		}
+	}
+	setLimit(0)
+	set(h.node, 41, 29)
+	if resp, body := call(t, h.sess, "POST", "/v1/vms", spec("bx_2")); resp.StatusCode < 400 || !strings.Contains(string(body), "of the 35 GiB it may use") {
+		t.Errorf("a new sandbox past the automatic limit: %d %s", resp.StatusCode, body)
+	}
 }
 
 // What a guest answers is kept for the next round.

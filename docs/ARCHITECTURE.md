@@ -212,7 +212,8 @@ per-command cgroups under the delegated transient unit
    With less than 2 GiB left per running sandbox the server erases copies of stopped
    sandboxes on the node that it stores itself (`Capacity.DiskShortGiB`), longest
    stopped first.
-   **Running sandboxes at the limit.** The node splits the space left evenly among
+   **Running sandboxes at the limit.** The node splits the space left (below the limit
+   and above `disk-reserve`; a limit nobody set does not count here) evenly among
    them and tells each guest its share (`POST /v1/internal/room`, every 10 s, every
    2 s below 20 GiB each; `node/disk.go` `shareRoom`). The guest holds back the rest of
    its ext4 (`reserved_clusters` in sysfs), so `df` shows what can really be written

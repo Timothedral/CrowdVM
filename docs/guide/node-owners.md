@@ -130,7 +130,10 @@ still on your node may resume there even over the limit, because that takes no n
 
 Running sandboxes share the space that is left. Each sees its part as the free space of its
 disk, and at the limit its writes fail with "No space left on device" while the others work
-on. CrowdVM can pass the limit for a while in two cases:
+on. That goes for a limit you set. The automatic one only keeps new sandboxes out: your own
+files may push it below what the running sandboxes use, so these may write until your drive
+is down to `disk-reserve` (below). Set `disk` for a limit that holds for them too. CrowdVM
+can pass it for a while in two cases:
 
 - A sandbox may use again what it deleted, but the minute saves keep the old data until they
   are merged. That takes minutes, for old data hours. A sandbox that rewrites everything it

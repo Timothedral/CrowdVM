@@ -102,10 +102,11 @@ with the reason. Free disk space or raise `disk`. A node that is paused, outside
 `schedule` or drained takes no new sandboxes either; `crowdvm-node status` says which.
 
 **"No space left on device", but the sandbox's disk is not full.** Its node has reached the
-disk space its owner lends (`crowdvm nodes`). `df -h` in the sandbox shows what it can still
-write. Delete files in it: the space is free again at once. Or go on elsewhere:
+disk space its owner lends (`crowdvm nodes`), or its drive is down to `disk-reserve`.
+`df -h` in the sandbox shows what it can still write. Delete files in it: the space is free
+again at once. Or go on elsewhere:
 `crowdvm stop ID`, then `crowdvm resume ID --node <another node>`. The owner can raise
-`disk`.
+`disk` or free space on the drive.
 
 **A sandbox shows `paused (node_disk_full)`.** The drive of its node is nearly full, by
 sandboxes or by other files on that PC. Nothing is lost: free space there and it goes on by
