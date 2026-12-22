@@ -79,14 +79,22 @@ func (s *Server) preflightSave(ctx context.Context, node *NodeConn, sb *Sandbox)
 		if errors.As(err, &ne) && ne.Status == 404 {
 			return nil // no machine: the stop itself handles it
 		}
+		// Nor one that does not run any more (its node restarted during the
+		// stop): there is no guest to keep going, the stop saves its disk.
+		var st proto.VMStatus
+		if node.Do(cctx, "GET", "/v1/vms/"+sb.ID, nil, &st) == nil && (st.State == proto.VMError || st.State == proto.VMStopped) {
+			return nil
+		}
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_status='failed' WHERE id=?`, sb.ID)
 		return err
 	}
 	if ref.ID == "" {
 		ref.ID = id
 	}
-	s.recordSnapshot(sb, ref, node.ID, "live")
-	return nil
+	if err := s.recordParents(ctx, node, sb.ID, ref.ParentID); err != nil {
+		return err
+	}
+	return s.recordSnapshot(sb, ref, node.ID, "live")
 }
 
 // machineAnswers reports whether sb's guest still answers on its node.
@@ -94,6 +102,14 @@ func (s *Server) machineAnswers(ctx context.Context, node *NodeConn, id string) 
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return node.Do(cctx, "GET", "/v1/vms/"+id+"/guest/health", nil, nil) == nil
+}
+
+// machineRuns reports whether sb's node says that its machine runs.
+func (s *Server) machineRuns(ctx context.Context, node *NodeConn, id string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var st proto.VMStatus
+	return node.Do(cctx, "GET", "/v1/vms/"+id, nil, &st) == nil && st.State == proto.VMRunning
 }
 
 // refuseStop keeps a stop waiting after a failed save: the sandbox stays

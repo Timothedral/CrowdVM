@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -364,9 +365,21 @@ func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 		return nil, err
 	}
 	spec := req.Size
-	_, err = s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=? WHERE id=?`, n.ID, state, spec.Name, store.Now(), sbID)
-	return n, err
+	// neverUp until its guest answers (reconcileVM): until then the node holds
+	// nothing of it that is newer than its last save.
+	res, err := s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true')) WHERE id=? AND state NOT IN ('ready','idle','running')`, n.ID, state, spec.Name, store.Now(), sbID)
+	if err != nil {
+		return nil, err
+	}
+	if k, _ := res.RowsAffected(); k == 0 {
+		return nil, errInUse
+	}
+	return n, nil
 }
+
+// errInUse: the node of a sandbox came back with its machine while a resume,
+// which read the sandbox before, starts it again. Somebody may work in it by now.
+var errInUse = errors.New("the sandbox works again")
 
 // fitsInstead names the largest standard size that would start now ("":
 // none), for a create that does not wait.

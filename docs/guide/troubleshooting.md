@@ -22,10 +22,11 @@ need. `crowdvm nodes` shows free capacity.
 health checks), or the node itself answers slowly. It often recovers by itself. If not:
 `crowdvm recover ID` power-cycles it.
 
-**The sandbox is `error` after its node went away.** The server waits 3 minutes for
-the node, then rebuilds the sandbox on another node from its latest snapshot. If no
-other node has the snapshot chain or room, it stays in `error`; `crowdvm resume ID`
-tries again.
+**The sandbox is `error` after its node went away.** It continues when the node is
+back; work since the last save is only there. To go on without it,
+run `crowdvm stop --force ID`, then `crowdvm resume ID`: it starts elsewhere from the last
+save. Commands and `resume` answer `node_offline` with the node's name and since when it
+is away.
 
 | Code | Meaning | Fix |
 |---|---|---|
@@ -33,7 +34,7 @@ tries again.
 | `sandbox_securing` | The server removes secrets before handing the sandbox over (`--no-env`, a saved snapshot from someone else) | Retry; after 3 failures the sandbox goes to `error` |
 | `machine_not_running` | Stopped | `crowdvm resume ID` |
 | `snapshot_data_expired` | The stopped sandbox's snapshots were deleted (or expired), so there is no disk to resume or fork | Deploy a saved snapshot or create a new sandbox |
-| `resume_failed` | The sandbox is in `error` and never completed a snapshot; a resume would boot an empty disk | `crowdvm recover ID` |
+| `resume_failed` | The sandbox is in `error` and never completed a snapshot, and its node is away or lost its machine; a resume would boot an empty disk | `crowdvm recover ID` once the node is back |
 | `machine_class_plan_required` (403) | An admin's size policy does not allow this `--type` | Pick a size from `crowdvm limits`, or ask an admin |
 | `org_suspended` (403) | An admin suspended the organization; it cannot start sandboxes | Ask an admin; personal sandboxes still work |
 | `no_ready_machine` | No capacity and `--fail-fast` was set | See above |

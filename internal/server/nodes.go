@@ -785,60 +785,69 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		writeRawJSON(w, code, map[string]any{"ok": false, "error": msg})
 		return
 	}
-	if old, err := s.Blobs.Stat(kind, id); err == nil {
+	// The upload names its layer: a layer the server does not know yet (it or
+	// the link died before the answer or the event that reports it) is recorded
+	// with it. Unrecorded, no chain could use it and GC would erase it.
+	record := func(bi store.BlobInfo) {
+		if kind == store.BlobSnapshot {
+			if _, err := s.SnapshotByID(id); err != nil && ref.SandboxID != "" {
+				ref.ID = id
+				s.onSnapshotUploaded(nodeFrom(r).ID, ref.SandboxID, ref)
+			}
+			if err := s.markStored(id, blobSHA(r), bi); err != nil { // the node tries again
+				writeRawJSON(w, 500, map[string]any{"ok": false, "error": "could not record the upload"})
+				return
+			}
+		}
+		writeRawJSON(w, 200, bi)
+	}
+	// A blob without a checksum: an older server crashed as it stored it.
+	if old, err := s.Blobs.Stat(kind, id); err == nil && old.SHA256 != "" {
 		if sha := blobSHA(r); sha == "" || !strings.EqualFold(sha, old.SHA256) {
 			writeRawJSON(w, 409, map[string]any{"ok": false, "error": "blob_exists: a stored " + kind + " is never replaced"})
 			return
 		}
-		writeRawJSON(w, 200, old) // a retry of the same upload
+		record(old) // a retry of the same upload
 		return
 	}
-	if kind == store.BlobSnapshot {
-		size := r.ContentLength
-		if size < 0 {
-			size = ref.SizeBytes
-			if size <= 0 {
-				writeRawJSON(w, http.StatusLengthRequired, map[string]any{"ok": false, "error": "snapshot upload requires Content-Length or snapshot sizeBytes"})
-				return
-			}
-		}
-		if err := s.Blobs.CheckSpace(kind, size); err != nil {
-			status := http.StatusInternalServerError
-			if errors.Is(err, store.ErrBlobStoreFull) {
-				status = http.StatusInsufficientStorage
-			}
-			writeRawJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+	size := r.ContentLength
+	if size < 0 {
+		size = ref.SizeBytes
+		if size <= 0 {
+			writeRawJSON(w, http.StatusLengthRequired, map[string]any{"ok": false, "error": "an upload requires Content-Length or the snapshot's sizeBytes"})
 			return
 		}
 	}
-	bi, err := s.Blobs.Put(kind, id, r.Body, blobSHA(r))
+	room, err := s.Blobs.Reserve(kind, size)
 	if err != nil {
-		status := 500
-		if errors.Is(err, store.ErrChecksum) {
-			status = 422
-		}
-		writeRawJSON(w, status, map[string]any{"ok": false, "error": err.Error()})
+		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	now := store.Now()
+	defer room.Close()
+	bi, err := s.Blobs.Put(kind, id, r.Body, blobSHA(r), room)
+	if err != nil {
+		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
 	if kind == store.BlobImage {
 		_, _ = s.DB.Exec(`INSERT INTO images(id,size_bytes,sha256,uploaded_by,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes, sha256=excluded.sha256, uploaded_by=excluded.uploaded_by, created_at=excluded.created_at`,
-			id, bi.Size, bi.SHA256, nodeFrom(r).ID, now)
-	} else {
-		if s.snapshotGone(id, ref.SandboxID) {
-			_ = s.Blobs.Delete(kind, id)
-			writeRawJSON(w, 410, map[string]any{"ok": false, "error": "snapshot_deleted"})
-			return
-		}
-		res, _ := s.DB.Exec(`UPDATE snapshots SET uploaded_at=?, sha256=?, size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=? AND uploaded_at IS NULL`, now, bi.SHA256, bi.Size, id)
-		if blobSHA(r) != "" { // Put checked the node's checksum (SNAP-002)
-			_, _ = s.DB.Exec(`UPDATE snapshots SET verified_at=COALESCE(verified_at,?) WHERE id=?`, now, id)
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			s.afterSnapshotStored(id)
-		}
+			id, bi.Size, bi.SHA256, nodeFrom(r).ID, store.Now())
+	} else if s.snapshotGone(id, ref.SandboxID) {
+		_ = s.Blobs.Delete(kind, id)
+		writeRawJSON(w, 410, map[string]any{"ok": false, "error": "snapshot_deleted"})
+		return
 	}
-	writeRawJSON(w, 200, bi)
+	record(bi)
+}
+
+func blobErrStatus(err error) int {
+	switch {
+	case errors.Is(err, store.ErrBlobStoreFull):
+		return http.StatusInsufficientStorage // the node keeps the layer and tries again later
+	case errors.Is(err, store.ErrChecksum):
+		return http.StatusUnprocessableEntity
+	}
+	return http.StatusInternalServerError
 }
 
 // blobPutRefusal: why nodeID may not upload blob kind/id (0 = it may). A
@@ -999,16 +1008,12 @@ func (s *Server) afterNodeConnect(ctx context.Context, c *NodeConn) {
 		cancel()
 		var ne *NodeError
 		switch {
-		case err == nil && st.State == proto.VMError && strings.HasPrefix(st.Error, "boot timeout"):
-			// A boot that never came up holds nothing newer: boot it again,
-			// as the failure event does. Whichever of the two arrives first
-			// decides, so both must (bugs-r8-opus 2).
-			s.restartLostMachine(id, c.ID)
 		case err == nil && st.State == proto.VMError:
-			// The machine did not survive the node's restart: say so instead
-			// of node_offline (opus-22 m3); recover keeps its disk.
-			_, _ = s.DB.Exec(`UPDATE sandboxes SET error=?, health_reason='machine_error' WHERE id=? AND state='error' AND error='node_offline'`,
-				"machine_error: "+firstNonEmpty(st.Error, "the machine stopped while its node was offline"), id)
+			// As the failure event does: whichever of the two arrives first
+			// decides (bugs-r8-opus 2).
+			if sb, err := s.SandboxByID(id); err == nil && sb.NodeID == c.ID {
+				s.failedWhileAway(sb, st.Error)
+			}
 		case err == nil:
 			if st.SandboxID == "" {
 				st.SandboxID = id
@@ -1043,6 +1048,21 @@ func (s *Server) chainTip(sb *Sandbox) string {
 	return sb.HeadSnapshotID
 }
 
+// failedWhileAway: node_offline sandbox sb's node is back and says that its
+// machine failed. A boot that never came up (a lazy boot whose chain reads
+// broke while the node was down) holds nothing newer: boot it again. Any other
+// machine keeps its disk for resume and recover, also one with a "boot
+// timeout": the node waits for the guest too after it took a running machine
+// over (its daemon restarted) and after a reboot.
+func (s *Server) failedWhileAway(sb *Sandbox, msg string) {
+	if strings.HasPrefix(msg, "boot timeout") && !workOnNode(sb) {
+		s.restartLostMachine(sb.ID, sb.NodeID)
+		return
+	}
+	_, _ = s.DB.Exec(`UPDATE sandboxes SET error=?, health_reason='machine_error' WHERE id=? AND state='error' AND error='node_offline'`,
+		"machine_error: "+firstNonEmpty(msg, "the machine stopped while its node was offline"), sb.ID)
+}
+
 // restartLostMachine (opus-22 m3): a node_offline sandbox whose node came
 // back without its machine (it restarted before the machine started, or
 // lost it) boots again from its last snapshot, on that node first: it
@@ -1060,7 +1080,12 @@ func (s *Server) restartLostMachine(id, nodeID string) {
 	if _, ok := s.transition(id, []string{api.StateError}, api.StateProvisioning, map[string]any{"error": nil, "health": "degraded", "health_reason": "rebuilding"}); !ok {
 		return
 	}
-	s.queueBoot(id, pendingBoot{Kind: proto.BootResume, Parent: s.chainTip(sb), Prefer: nodeID, Cleanup: nodeID, Reason: "machine_lost"})
+	tip := s.chainTip(sb)
+	s.queueBoot(id, pendingBoot{Kind: proto.BootResume, Parent: tip, Prefer: nodeID, Cleanup: nodeID, Reason: "machine_lost"})
+	if sn, err := s.SnapshotByID(tip); err == nil && workOnNode(sb) {
+		s.notifySandbox(sb, "went_back", "warning", time.Minute, "Sandbox went back to its last save",
+			"The machine of "+sb.Name+" was lost on its node, so it starts again from its save of "+clockDay(store.T(sn.CreatedAt))+". Work since then is lost.")
+	}
 	s.Log.Info("restarting a sandbox whose node came back without its machine", "sandbox", id, "node", nodeID)
 }
 
@@ -1264,6 +1289,10 @@ func (s *Server) handleDeleteNode(c *Ctx) error {
 	}
 	if r := s.reservedOn(n.ID); r.VMs > 0 && c.Query("force") != "true" {
 		return Err(409, "node_busy", "The node still runs sandboxes. Stop them first or pass force=true.")
+	}
+	if k := len(s.sandboxesOn(n.ID, failedOnNode)); k > 0 && c.Query("force") != "true" {
+		return ErrD(409, "node_busy", fmt.Sprintf("The newest work of %d sandbox(es) that failed or wait for this node is only there. Bring the node back and stop them, or pass force=true (that work is lost; they start elsewhere from their last save).", k),
+			map[string]any{"sandboxes": k})
 	}
 	if only := s.onlyCopiesOn(n.ID); len(only) > 0 && c.Query("force") != "true" {
 		return ErrD(409, "node_holds_snapshots", fmt.Sprintf("%d snapshot(s) exist only on this node; wait for them to upload, or pass force=true (they are lost).", len(only)),

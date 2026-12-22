@@ -384,15 +384,12 @@ func TestStop404IgnoresStaleNodeLayer(t *testing.T) {
 // "snapshot data expired" (sonnet-19).
 func TestResumeWhileFirstLayerUploads(t *testing.T) {
 	env := servertest.New(t)
-	env.StartNode(servertest.NodeOptions{})
+	env.StartNode(servertest.NodeOptions{}).HoldUploads()
 	key := env.AdminKey
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	env.WaitState(key, id, "archived")
-	var head string
-	_ = env.S.DB.QueryRow(`SELECT head_snapshot_id FROM sandboxes WHERE id=?`, id).Scan(&head)
-	_, _ = env.S.DB.Exec(`UPDATE snapshots SET uploaded_at=NULL WHERE id=?`, head)
 	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET head_snapshot_id=NULL WHERE id=?`, id)
 	r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	if r.Status != 409 || r.Code() != "snapshot_unavailable" || r.Get("error.details.retryable") != true {

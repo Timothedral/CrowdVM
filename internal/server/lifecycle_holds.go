@@ -48,7 +48,10 @@ func (s *Server) onSandboxError(id string) {
 	}
 	msg := "The sandbox " + sb.Name + " failed (" + firstNonEmpty(sb.Error, "error") + "). Its disk is kept for 3 days: resume it (crowdvm resume " + sb.ID + ") or recover it (crowdvm recover " + sb.ID + ")."
 	if sb.Error == "node_offline" {
-		msg = "The node hosting " + sb.Name + " went offline. CrowdVM waits for the node, then rebuilds the sandbox on another node from its latest snapshot. Its disk is kept for 3 days."
+		msg = "The node hosting " + sb.Name + " is gone. It starts on another node from its last save, if it has one."
+		if err := s.nodeAway(sb); err != nil {
+			msg = sb.Name + ": " + err.Message
+		}
 	}
 	s.notifySandbox(sb, "sandbox_error", "error", time.Hour, "Sandbox failed", msg)
 	// Recovery may race the asynchronous error notification.
@@ -64,6 +67,16 @@ func (s *Server) clearSandboxErrorNotice(id string) {
 		b.deleted_at IS NOT NULL AND notices.kind IN ('sandbox_error','forced_stop_warning','stop_failing','stop_failing_warning')
 		OR b.state!='error' AND notices.kind IN ('sandbox_error','forced_stop_warning')
 		OR NOT EXISTS (SELECT 1 FROM stops st WHERE st.id=b.stop_id AND st.status='failing') AND notices.kind IN ('stop_failing','stop_failing_warning')))`, id, id)
+}
+
+// awaitsNode: the disk of sb could not be saved yet: the node is away, or back
+// for less than an hour. No stop is forced meanwhile.
+func (s *Server) awaitsNode(sb *Sandbox) bool {
+	if !s.newerOnNode(sb) || s.nodeLost(sb) {
+		return false
+	}
+	c := s.nodes.get(sb.NodeID)
+	return c == nil || time.Since(c.connectedAt) < time.Hour
 }
 
 // reapHolds runs from the reaper.
@@ -90,17 +103,17 @@ func (s *Server) reapHolds() {
 		rows.Close()
 		for _, h := range list {
 			sb, err := s.SandboxByID(h.id)
-			if err != nil {
-				continue
+			if err != nil || s.nodeAway(sb) != nil || sb.Error == "node_offline" && s.awaitsNode(sb) {
+				continue // its node is away, or just back and about to report it
 			}
 			if h.since < endAt {
 				s.notifySandbox(sb, "forced_stop", "error", errorHold, "Sandbox stopped after 3 days in error",
-					"The sandbox "+sb.Name+" was in error for 3 days and was stopped to its last snapshot. Resume it with crowdvm resume "+sb.ID+".")
-				_, _ = s.requestStop(sb, true, "error_hold_expired")
+					"The sandbox "+sb.Name+" was in error for 3 days and was stopped. Resume it with crowdvm resume "+sb.ID+".")
+				_, _ = s.requestStop(sb, false, "error_hold_expired") // saves the disk of a failed machine
 				continue
 			}
 			s.notifySandbox(sb, "forced_stop_warning", "warning", errorHold, "Sandbox will be stopped in 1 day",
-				"The sandbox "+sb.Name+" is still in error. In 1 day it will be stopped to its last snapshot. Resume or recover it before then (crowdvm resume "+sb.ID+").")
+				"The sandbox "+sb.Name+" is still in error. In 1 day it will be stopped. Resume or recover it before then (crowdvm resume "+sb.ID+").")
 		}
 	}
 
@@ -128,6 +141,9 @@ func (s *Server) reapHolds() {
 			continue
 		}
 		switch {
+		case s.awaitsNode(sb):
+			s.notifySandbox(sb, "stop_failing", "warning", errorHold, "A stop waits for its node",
+				"The disk of "+sb.Name+" is on a node that is away. It is saved, and the stop ends, when the node is back. Nothing is billed meanwhile.")
 		case x.req < endAt && !x.forced:
 			s.notifySandbox(sb, "stop_forced", "error", errorHold, "Stop forced after 3 days of failed saves",
 				"Saving the disk of "+sb.Name+" failed for 3 days. The stop was forced; the sandbox keeps its last snapshot.")

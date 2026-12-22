@@ -35,7 +35,7 @@ func TestR14TicketRetryNeedsTheFirstNonce(t *testing.T) {
 	}
 }
 
-// bugs-r14-opus 4: after a server restart, rebuildLost counted the server's
+// bugs-r14-opus 4: after a server restart, the rebuild elsewhere counted the server's
 // own downtime as the node's: a node that dropped just before the restart
 // had its sandboxes rebuilt elsewhere (and its newer disk dropped) before it
 // could reconnect.
@@ -57,7 +57,7 @@ func TestR14RebuildLostWaitsAfterServerStart(t *testing.T) {
 	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.state", servertest.WaitTimeout, "error")
 	// It went offline long ago by the clock, but this server only just
 	// started: the node never had the grace to come back.
-	if _, err := env.S.DB.Exec(`UPDATE sandboxes SET degraded_since=?, updated_at=? WHERE id=?`, time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(-time.Hour).UnixMilli(), id); err != nil {
+	if _, err := env.S.DB.Exec(`UPDATE sandboxes SET degraded_since=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(-time.Hour).UnixMilli(), id); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Second)
@@ -67,7 +67,8 @@ func TestR14RebuildLostWaitsAfterServerStart(t *testing.T) {
 }
 
 // bugs-r14-opus 5: a resume after the machine failed booted the older head
-// while its node still uploaded a newer snapshot.
+// while its node still uploaded a newer snapshot. (With the machine still
+// there its disk is saved first: TestResumeOfFailedMachineKeepsItsWork.)
 func TestR14ResumeAfterFailureUsesNewerSnapshot(t *testing.T) {
 	env := servertest.New(t)
 	key := env.AdminKey
@@ -89,6 +90,7 @@ func TestR14ResumeAfterFailureUsesNewerSnapshot(t *testing.T) {
 	}
 	a.SetVMState(id, "error", false, "the machine crashed")
 	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.state", servertest.WaitTimeout, "error")
+	a.DropVM(id)
 	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status/100 != 2 {
 		t.Fatalf("resume: %s", r)
 	}

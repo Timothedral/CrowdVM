@@ -119,10 +119,13 @@ Server side of these contracts (`internal/server/lifecycle_*.go`, `feat_history.
   `CapacityWait` (15 min) for a node with room (`provisioning`/`cloning`, no
   node, `waitingForCapacity:true`). A resume during `archiving` cancels the stop
   if the machine still runs. Otherwise it boots again on the same node right
-  after the stop. A sandbox whose node is offline longer than `NodeLostGrace`
-  (3 min) is rebuilt on another node from its latest uploaded snapshot. Error
-  states and failing stops are force-stopped after 3 days, with a warning one
-  day before. Owner notices go to `GET /notices` (plus mail).
+  after the stop. A sandbox whose node is offline waits for it: the disk there is
+  newer than its last save, so only `stop --force` or the removal of
+  the node goes back to it (`newerOnNode`, `nodeLost`). One that never came up
+  there may start elsewhere after `NodeLostGrace` (3 min). Error states are
+  stopped (their disk is saved) and failing stops forced after 3 days, with a
+  warning one day before, but not while the node is away. Owner notices go to
+  `GET /notices` (plus mail).
 * **Refused stops and billing pauses** (`lifecycle_pause.go`). A non-forced
   stop of an answering guest first takes a live snapshot (pre-flight save);
   if it fails, nothing in the guest has changed: the sandbox goes back to

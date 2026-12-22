@@ -336,9 +336,8 @@ running processes end) and resumed on another node. Sandboxes created with
 warning. `crowdvm nodes evacuate <node> --cancel` stops an evacuation before its
 deadline.
 
-**Do not stop the node service to get your machine back.** Its sandboxes go offline,
-and after 3 minutes they are rebuilt elsewhere from their latest snapshot, losing up to
-about a minute of work.
+**Do not stop the node service to get your machine back.** Its sandboxes go offline and
+wait for your machine, and their owners cannot work until it is back. Evacuate it instead.
 
 ## Updating
 
@@ -406,11 +405,12 @@ The rule needs polkit 0.106 or newer (Ubuntu 22.04 and Debian 11 ship 0.105). On
 those, on a machine without polkit, or on a server that should never sleep, run
 `sudo systemctl mask sleep.target` instead.
 
-Sandboxes on a node that goes offline for more than 3 minutes are rebuilt on other
-nodes from their latest snapshot. A sandbox pinned to that node (`--node`, labels) is
-not: it waits for the node, and its owner gets a notice. `crowdvm resume <id> --node
-<other>` moves it from its latest snapshot. Data written after that snapshot (up to about a
-minute) is lost, so evacuate a node before you shut it down for long.
+Sandboxes on a node that goes offline wait for it and continue when it is back; their
+owners get a notice. An owner who doesn't want to wait runs `crowdvm stop --force <id>`,
+then `crowdvm resume <id>`: it starts on another node from its last save, without the
+work since. So evacuate a node before you shut it down for long. Removing an offline node
+that sandboxes wait for needs `--force`, and gives up that work: they start elsewhere from
+their last save.
 
 Removing a node that is online erases the snapshot copies it holds that the server
 no longer needs or also stores. Removing it while it is offline cannot erase

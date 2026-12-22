@@ -60,12 +60,12 @@ func TestR13EvacMoveWaitsForNewerSnapshotOfDeadNode(t *testing.T) {
 	if r := env.Do(key, "POST", "/api/v1/nodes/"+a.ID+"/evacuate", map[string]any{"graceSec": 0}); r.Status != 200 {
 		t.Fatalf("evacuate: %s", r)
 	}
-	// Settled: the forced stop parked the move for the newer snapshot; or
-	// the node-offline handling came first (error node_offline, the stop
-	// waits for the node); or, without the fix, the move booted on b.
-	env.Eventually("the stop gave up on the dead node", func() bool {
+	// Settled: the stop waits for the node (or, had the owner forced it, the
+	// move is parked for the newer snapshot); without the fix, the move booted
+	// on b.
+	env.Eventually("the stop waits for the dead node", func() bool {
 		sb, err := env.S.SandboxByID(id)
-		return err == nil && (sb.State == "error" && (strings.HasPrefix(sb.Error, "snapshot_unavailable") || sb.Error == "node_offline") || sb.NodeID == b.ID)
+		return err == nil && (sb.State == "archiving" || sb.State == "error" && (strings.HasPrefix(sb.Error, "snapshot_unavailable") || sb.Error == "node_offline") || sb.NodeID == b.ID)
 	})
 	time.Sleep(500 * time.Millisecond)
 	if sb, _ := env.S.SandboxByID(id); sb.NodeID == b.ID {

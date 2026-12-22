@@ -152,10 +152,10 @@ export default async function (ctx) {
     const done = () => { toast(`Removed ${n.name}`); detail.delete(n.id); load(); };
     try { await del(busy); done(); } catch (e) {
       // Snapshots only this node holds (not uploaded yet): wait, or lose them.
-      if (e.code !== 'node_holds_snapshots') return toastErr(e);
+      if (e.code !== 'node_holds_snapshots' && e.code !== 'node_busy') return toastErr(e);
       const k = e.details?.snapshots || 0;
       if (!(await confirmDialog({ title: `Remove ${n.name} anyway?`, danger: true, confirm: 'Remove anyway',
-        desc: `${k ? plural(k, 'snapshot', 'snapshots') : 'Some snapshots'} exist only on this node and are still uploading. Wait a few minutes and try again, or remove it now and lose them: their sandboxes go back to an older snapshot or can't be restored.` }))) return;
+        desc: e.code === 'node_busy' ? e.message : `${k ? plural(k, 'snapshot', 'snapshots') : 'Some snapshots'} exist only on this node and are still uploading. Wait a few minutes and try again, or remove it now and lose them: their sandboxes go back to an older snapshot or can't be restored.` }))) return;
       try { await del(true); done(); } catch (e2) { toastErr(e2); }
     }
   }

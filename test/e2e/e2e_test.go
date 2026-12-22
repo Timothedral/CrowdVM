@@ -39,6 +39,7 @@ var lanes = [][]group{
 		{"agent", testAgent},
 		{"saved-snapshots", testSavedSnapshots},
 		{"docker-resume", testDockerResume},
+		{"keep-work", testKeepWork},
 	},
 	{
 		{"nodes", testNodes},

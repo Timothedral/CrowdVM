@@ -300,9 +300,10 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 		return true
 	}
 	state := sb.State
-	if nf.offline && sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID == nf.node {
+	if nf.offline && sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID == nf.node && sb.Extra["neverUp"] != nil {
 		// The server noticed the node's death first: the boot never ran, so
-		// it is placed again rather than left in error.
+		// it is placed again rather than left in error. Not when only the
+		// answer got lost: the guest was up and may hold work.
 		state = api.StateProvisioning
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET error=NULL, health='ok', health_reason=NULL, degraded_since=NULL WHERE id=? AND state='error' AND error='node_offline'`, id)
 	} else if !sb.starting() {
@@ -417,7 +418,13 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 				if src.HeadSnapshotID == "" {
 					return fmt.Errorf("fork_failed: %v", err)
 				}
-				s.Log.Warn("live snapshot failed, forking from the last snapshot", "source", src.ID, "err", err)
+				if cur, err := s.SandboxByID(src.ID); err == nil { // it may have stopped meanwhile
+					src = cur
+					if err := s.oldHead(src); err != nil {
+						return fmt.Errorf("fork_failed: %v", err)
+					}
+				}
+				s.Log.Warn("live snapshot failed, forking from the last snapshot", "source", src.ID)
 				snap = src.HeadSnapshotID
 			}
 			parent = snap
@@ -656,8 +663,10 @@ func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string)
 	if ref.ID == "" {
 		ref.ID = id
 	}
-	s.recordSnapshot(sb, ref, node.ID, "live")
-	return ref.ID, nil
+	if err := s.recordParents(cctx, node, sb.ID, ref.ParentID); err != nil {
+		return "", err
+	}
+	return ref.ID, s.recordSnapshot(sb, ref, node.ID, "live")
 }
 
 // ---------------------------------------------------------------------------
@@ -731,10 +740,16 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 	if st.State == proto.VMRunning && !st.Hydrating && sb.Usable() && !sb.Hydrated {
 		s.markHydrated(sb, nodeID) // LIFE-013: a lazy chain is now local
 	}
+	if sb.State == api.StateError && sb.Error == "node_offline" && s.nodes.get(nodeID) == nil {
+		return // a late report of the connection that broke: it says nothing about now
+	}
 	now := store.Now()
 	switch st.State {
 	case proto.VMRunning:
 		if st.GuestReady {
+			if sb.Extra["neverUp"] != nil { // first: from here on somebody may write to it
+				_ = s.SetSandboxExtra(sb.ID, "neverUp", nil)
+			}
 			ok := map[string]any{"error": nil, "health": "ok", "health_reason": nil, "degraded_since": nil}
 			switch {
 			case sb.starting() && isSecuring(sb):
@@ -759,6 +774,7 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 			case sb.State == api.StateError && sb.Error == "node_offline":
 				// Boat: sandbox.ready "includes recovery from an error";
 				// sandbox.recovered: fully reachable again.
+				ok["first_boot_done"] = 1 // the node may have dropped during it
 				if _, done := s.transition(sb.ID, []string{api.StateError}, readyState(sb), ok, Event{Type: EvSandboxReady, Reason: "node_returned"}, Event{Type: EvSandboxRecovered}); done {
 					sb.NodeID = nodeID
 					_ = s.SetSandboxExtra(sb.ID, "billingPaused", nil)
@@ -792,18 +808,9 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 			s.confirmVMDown(nodeID, sb.ID, firstNonEmpty(st.Error, "machine_error"))
 		}
 		// Its node came back but the machine failed after all, rather than
-		// staying node_offline for good (bugs-r8-opus 2). A boot that never
-		// came up (a lazy boot whose chain reads broke while the node was
-		// down) holds nothing newer: boot it again, whether an event or a
-		// heartbeat says so first (restartLostMachine acts once). Any other
-		// failure keeps its disk for recover: just say what happened.
+		// staying node_offline for good (bugs-r8-opus 2).
 		if sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID == nodeID {
-			if strings.HasPrefix(st.Error, "boot timeout") {
-				s.restartLostMachine(sb.ID, nodeID)
-			} else {
-				_, _ = s.DB.Exec(`UPDATE sandboxes SET error=?, health_reason='machine_error' WHERE id=? AND state='error' AND error='node_offline'`,
-					"machine_error: "+firstNonEmpty(st.Error, "the machine stopped while its node was offline"), sb.ID)
-			}
+			s.failedWhileAway(sb, st.Error)
 		}
 	case proto.VMStopped:
 		// Not while starting: a booting machine does not stop cleanly (a crash
@@ -1012,6 +1019,11 @@ func (s *Server) stopJSON(o *stopOp, onSandbox bool) map[string]any {
 func (s *Server) requestStop(sb *Sandbox, force bool, reason string) (*stopOp, error) {
 	unlock := s.sbLocks.Lock(sb.ID)
 	defer unlock()
+	return s.requestStopLocked(sb, force, reason)
+}
+
+// requestStopLocked is requestStop for a caller that holds sbLocks.
+func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*stopOp, error) {
 	sb, err := s.SandboxByID(sb.ID)
 	if err != nil || sb.DeletedAt != nil {
 		return nil, errNotFound("Sandbox")
@@ -1065,21 +1077,24 @@ func (s *Server) requestStop(sb *Sandbox, force bool, reason string) (*stopOp, e
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET stop_id=? WHERE id=?`, id, sb.ID)
 		return s.stopByID(id)
 	}
-	// An errored machine cannot shut down cleanly: snapshot what is there, or
-	// keep the last snapshot. Not when only its node is offline: the machine
-	// may still run there with newer data, so the stop waits for the node
-	// up to NodeLostGrace (sonnet-21); --force, or removing the node, ends
-	// it at once.
-	if sb.State == api.StateError && sb.Error != "node_offline" {
+	// An errored machine cannot shut down cleanly: snapshot what is there. Not
+	// when only its node is offline: the machine may still run there. While the
+	// disk may hold work the stop is retried, and waits for the node (sonnet-21);
+	// --force, or removing the node, ends it at once with the last snapshot.
+	errored := sb.State == api.StateError && sb.Error != "node_offline"
+	if errored && !workOnNode(sb) {
 		force = true
 	}
 	if reason != "" {
 		s.Log.Info("stopping sandbox", "sandbox", sb.ID, "reason", reason)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO stops(id,sandbox_id,status,requested_at,forced) VALUES(?,?,?,?,?)`, id, sb.ID, "pending", now, boolInt(force)); err != nil {
+	// Its layer has its id from the start: when the drive is full by the time
+	// the node answers, the next attempt still knows what to ask for.
+	if _, err := s.DB.Exec(`INSERT INTO stops(id,sandbox_id,status,requested_at,forced,snapshot_id) VALUES(?,?,?,?,?,?)`, id, sb.ID, "pending", now, boolInt(force), api.NewID(api.PrefixSnapshot, 20)); err != nil {
 		return nil, err
 	}
 	_ = s.SetSandboxExtra(sb.ID, "stopReason", reason)
+	_ = s.SetSandboxExtra(sb.ID, "stopErrored", errored && !force) // do not ask its guest
 	// Guest answering at the request: the first attempt runs a pre-flight save.
 	_ = s.SetSandboxExtra(sb.ID, "stopPreflight", sb.Usable() && sb.Health != "degraded" && sb.SnapshotsEnabled)
 	if _, ok := s.transition(sb.ID, nil, api.StateArchiving, map[string]any{"stop_id": id, "archive_after": nil}); !ok {
@@ -1092,14 +1107,86 @@ func (s *Server) requestStop(sb *Sandbox, force bool, reason string) (*stopOp, e
 
 var stopRunning sync.Map // stop id -> struct{} while an attempt runs
 
-// nodeLost: node id was removed, or has been offline longer than
-// NodeLostGrace (when the server also rebuilds its sandboxes elsewhere).
-func (s *Server) nodeLost(id string) bool {
-	seen, ok := s.seenAt(id)
-	if !ok {
-		return true
+// nodeLost: the server gives up on the offline node of sb and goes back to its
+// last save. That save can be a day older than the disk on the node, however
+// long the node is away: only the user (stop --force) or the node's removal
+// decides that. Without newer work there it waits NodeLostGrace.
+func (s *Server) nodeLost(sb *Sandbox) bool {
+	seen, ok := s.seenAt(sb.NodeID)
+	return !ok || !s.newerOnNode(sb) && seen > 0 && store.Now()-seen > s.Cfg.NodeLostGrace.Milliseconds()
+}
+
+// newerOnNode: the node of sb holds a disk that the server does not have:
+// that of its machine, or the one a machine that never came up (also a new
+// fork) starts from.
+func (s *Server) newerOnNode(sb *Sandbox) bool {
+	return workOnNode(sb) || sb.NodeID != "" && sb.SnapshotsEnabled &&
+		sb.HeadSnapshotID != "" && !s.snapshotChainStored(sb.HeadSnapshotID)
+}
+
+// nodeAway: sb waits for its node, and says so instead of starting from an
+// older save (nil: it does not).
+func (s *Server) nodeAway(sb *Sandbox) *api.Error {
+	if sb.NodeID == "" || s.nodes.get(sb.NodeID) != nil || sb.State == api.StateArchived || sb.State == api.StateCancelled || s.nodeLost(sb) {
+		return nil
 	}
-	return seen > 0 && store.Now()-seen > s.Cfg.NodeLostGrace.Milliseconds()
+	since, name, then := "", sb.NodeID, "it continues"
+	if n, err := s.NodeByID(sb.NodeID); err == nil {
+		name = n.Name
+	}
+	if seen, _ := s.seenAt(sb.NodeID); seen > 0 {
+		since = " since " + clockDay(seen)
+	}
+	d := map[string]any{"retryable": !s.newerOnNode(sb), "node": name, "state": sb.State}
+	msg := "The node " + name + " of this sandbox is away" + since + ". "
+	if !s.newerOnNode(sb) {
+		return ErrD(409, "node_offline", msg+"Retry in a few minutes: crowdvm resume "+sb.ID, d)
+	}
+	if sb.State == api.StateArchiving {
+		then = "its stop ends"
+	}
+	msg += "The sandbox's work is safe there, and " + then + " by itself when the node is back. "
+	if at := s.savedAt(sb); at > 0 {
+		d["savedAt"] = ts(store.Time(at))
+		msg += "To give up the work since its last save (" + clockDay(at) + ") and go on without the node: crowdvm stop --force " + sb.ID + ", then crowdvm resume " + sb.ID
+	} else {
+		msg += "It was never saved, so there is nothing to go on from without the node. To give up all its work: crowdvm delete " + sb.ID
+	}
+	return ErrD(409, "node_offline", msg, d)
+}
+
+func clockDay(ms int64) string { return store.Time(ms).UTC().Format("2006-01-02 15:04") + " UTC" }
+
+// workOnNode: the disk of sb's machine can be newer than its last save.
+func workOnNode(sb *Sandbox) bool {
+	neverUp, _ := sb.Extra["neverUp"].(bool)
+	return sb.NodeID != "" && sb.SnapshotsEnabled && sb.FirstBootDone && !neverUp
+}
+
+// hasMachine: node still has sandbox id's machine, running or not (also when
+// it does not answer: then nothing may be thrown away).
+func (s *Server) hasMachine(ctx context.Context, node *NodeConn, id string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var ne *NodeError
+	return !(errors.As(node.Do(cctx, "GET", "/v1/vms/"+id, nil, nil), &ne) && ne.Status == 404)
+}
+
+// oldHead: why a save or fork of sb may not use its last save (nil: it may):
+// its machine's disk is newer, and the server has not given up on it.
+func (s *Server) oldHead(sb *Sandbox) error {
+	if err := s.nodeAway(sb); err != nil && s.newerOnNode(sb) {
+		return err
+	}
+	switch {
+	case !(sb.Usable() || sb.State == api.StateError || sb.State == api.StateArchiving) || !s.newerOnNode(sb) || s.nodes.get(sb.NodeID) == nil:
+		return nil
+	case sb.State == api.StateArchiving:
+		return ErrD(409, "sandbox_stopping", "The sandbox is stopping and its disk is not saved yet. Retry once it is stopped.", map[string]any{"retryable": true, "retryAfterSeconds": 5})
+	case sb.State == api.StateError:
+		return Err(409, "sandbox_error", "This sandbox's machine failed, and its newest data is only on that machine. Stop it first, that saves its disk: crowdvm stop "+sb.ID)
+	}
+	return ErrD(409, "snapshot_failed", "The sandbox's disk could not be saved right now. Retry.", map[string]any{"retryable": true, "retryAfterSeconds": 5})
 }
 
 // seenAt is when node id was last connected (0: never), but not before this
@@ -1107,8 +1194,8 @@ func (s *Server) nodeLost(id string) bool {
 // ok is false for a removed node.
 func (s *Server) seenAt(id string) (int64, bool) {
 	var seen sql.NullInt64
-	if s.DB.QueryRow(`SELECT last_seen_at FROM nodes WHERE id=?`, id).Scan(&seen) != nil {
-		return 0, false
+	if err := s.DB.QueryRow(`SELECT last_seen_at FROM nodes WHERE id=?`, id).Scan(&seen); err != nil {
+		return 0, !store.IsNoRows(err) // a failed read does not say that the node was removed
 	}
 	if !seen.Valid {
 		return 0, true
@@ -1217,6 +1304,10 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		return
 	}
 	op, err := s.stopByID(stopID)
+	if err == nil && op.Status == "completed" && !refused {
+		s.finishStop(sb, op, op.SnapshotID, false) // the server died halfway through it
+		return
+	}
 	if err != nil || op.Status == "completed" || op.Status == "superseded" || (refused && op.Status != "failing") {
 		return
 	}
@@ -1234,7 +1325,7 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		_, ok := s.transition(sb.ID, usableStates, api.StateArchiving, nil)
 		return ok
 	}
-	if node == nil && !op.Forced && sb.NodeID != "" && s.nodeLost(sb.NodeID) {
+	if node == nil && !op.Forced && sb.NodeID != "" && s.nodeLost(sb) {
 		op.Forced = true // the node is not coming back (soon): keep the last snapshot
 		_, _ = s.DB.Exec(`UPDATE stops SET forced=1 WHERE id=?`, op.ID)
 	}
@@ -1257,7 +1348,13 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 	preflight, _ := sb.Extra["stopPreflight"].(bool)
 	if sb.SnapshotsEnabled && !op.Forced && (refused || preflight) {
 		if err := s.preflightSave(cctx, node, sb); err != nil {
-			s.refuseStop(sb, op, "save_failed: "+err.Error())
+			// Usable again only when its machine runs: an earlier attempt may
+			// have stopped it, and this one lost the node.
+			if refused || s.machineRuns(cctx, node, sb.ID) {
+				s.refuseStop(sb, op, "save_failed: "+err.Error())
+			} else {
+				fail("save_failed: " + err.Error())
+			}
 			return
 		}
 	}
@@ -1281,16 +1378,17 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 	// a 404 the node stopped the VM for this stop exactly when it holds that
 	// layer (opus-22 B1/B2).
 	snapID := op.SnapshotID
-	if snapID == "" {
+	if snapID == "" { // a stop from before 0.1.5
 		snapID = api.NewID(api.PrefixSnapshot, 20)
 		_, _ = s.DB.Exec(`UPDATE stops SET snapshot_id=? WHERE id=?`, snapID, op.ID)
 	}
 	var ref proto.SnapshotRef
-	if !op.Forced {
+	errored, _ := sb.Extra["stopErrored"].(bool)
+	if !op.Forced && !errored {
 		s.historyFlush(cctx, sb)
 	}
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_at=?, last_snapshot_status='in_progress' WHERE id=?`, store.Now(), sbID)
-	err = node.Do(cctx, "POST", "/v1/vms/"+sb.ID+"/stop", proto.StopRequest{SnapshotID: snapID, Force: op.Forced}, &ref)
+	err = node.Do(cctx, "POST", "/v1/vms/"+sb.ID+"/stop", proto.StopRequest{SnapshotID: snapID, Force: op.Forced || errored}, &ref)
 	if err != nil {
 		var ne *NodeError
 		if errors.As(err, &ne) && ne.Status == 404 {
@@ -1298,13 +1396,21 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 			// answer never got here (a server restart mid-stop, the node
 			// restarted too), adopt that layer rather than fall back to an
 			// older one (opus-21 N1, sonnet-19).
-			if l, ok := s.nodeLayer(cctx, node, sb.ID, snapID); ok {
+			l, ok, err := s.nodeLayer(cctx, node, sb.ID, snapID)
+			if err != nil && !op.Forced {
+				fail(err.Error()) // it may well hold the layer: ask again
+				return
+			}
+			if ok {
 				_, _ = s.DB.Exec(`UPDATE snapshots SET deleted_at=NULL WHERE id=? AND purged_at IS NULL`, snapID)
-				ref := proto.SnapshotRef{ID: snapID, ParentID: l.ParentID, ImageID: l.ImageID, SizeBytes: l.SizeBytes, Supersedes: l.Supersedes}
-				if l.CreatedAt != nil {
-					ref.CreatedAt = *l.CreatedAt
+				if err := s.recordParents(cctx, node, sb.ID, l.ParentID); err != nil {
+					fail(err.Error())
+					return
 				}
-				s.recordSnapshot(sb, ref, node.ID, "stop")
+				if err := s.recordSnapshot(sb, layerRef(l), node.ID, "stop"); err != nil {
+					fail(err.Error())
+					return
+				}
 				s.finishStop(sb, op, snapID, false)
 				return
 			}
@@ -1331,28 +1437,68 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 	if ref.ID == "" {
 		ref.ID = snapID
 	}
-	s.recordSnapshot(sb, ref, node.ID, "stop")
+	if err := s.recordParents(cctx, node, sb.ID, ref.ParentID); err != nil {
+		fail(err.Error()) // the next attempt finds the layer on the node
+		return
+	}
+	if err := s.recordSnapshot(sb, ref, node.ID, "stop"); err != nil {
+		fail(err.Error())
+		return
+	}
 	s.finishStop(sb, op, ref.ID, false)
 }
 
+func layerRef(l proto.NodeSnapshot) proto.SnapshotRef {
+	ref := proto.SnapshotRef{ID: l.ID, SandboxID: l.SandboxID, ParentID: l.ParentID, ImageID: l.ImageID, SizeBytes: l.SizeBytes, Supersedes: l.Supersedes}
+	if l.CreatedAt != nil {
+		ref.CreatedAt = *l.CreatedAt
+	}
+	return ref
+}
+
+// recordParents records layer id of sandbox sbID and those below it that the
+// server never heard of (the answer to a save got lost). Before the layer on
+// top becomes the head: from the next boot on nobody could tell any more that
+// they belong to this disk (onDiskOf), and the sandbox could never start.
+func (s *Server) recordParents(ctx context.Context, node *NodeConn, sbID, id string) error {
+	var missing []proto.NodeSnapshot
+	for id != "" {
+		if _, err := s.SnapshotByID(id); err == nil {
+			break
+		}
+		l, ok, err := s.nodeLayer(ctx, node, sbID, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		missing, id = append(missing, l), l.ParentID
+	}
+	for _, l := range slices.Backward(missing) {
+		s.recordTaken(node.ID, layerRef(l))
+	}
+	return nil
+}
+
 // nodeLayer: layer id of sandbox sbID, when node holds it.
-func (s *Server) nodeLayer(ctx context.Context, node *NodeConn, sbID, id string) (proto.NodeSnapshot, bool) {
+func (s *Server) nodeLayer(ctx context.Context, node *NodeConn, sbID, id string) (proto.NodeSnapshot, bool, error) {
 	var list struct {
 		Snapshots []proto.NodeSnapshot `json:"snapshots"`
 	}
-	if node.Do(ctx, "GET", "/v1/snapshots", nil, &list) != nil {
-		return proto.NodeSnapshot{}, false
+	if err := node.Do(ctx, "GET", "/v1/snapshots", nil, &list); err != nil {
+		return proto.NodeSnapshot{}, false, err
 	}
 	for _, n := range list.Snapshots {
 		if n.ID == id && n.SandboxID == sbID {
 			var purged bool
 			if s.DB.QueryRow(`SELECT purged_at IS NOT NULL FROM snapshots WHERE id=?`, id).Scan(&purged) == nil && purged {
-				return proto.NodeSnapshot{}, false
+				return proto.NodeSnapshot{}, false, nil
 			}
-			return n, true
+			return n, true, nil
 		}
 	}
-	return proto.NodeSnapshot{}, false
+	return proto.NodeSnapshot{}, false, nil
 }
 
 func (s *Server) finishStop(sb *Sandbox, op *stopOp, snapID string, forced bool) {
@@ -1379,7 +1525,8 @@ func (s *Server) reaperLoop(ctx context.Context) {
 }
 
 func (s *Server) resumePendingStops() {
-	rows, err := s.DB.Query(`SELECT id,stop_id FROM sandboxes WHERE state='archiving' AND deleted_at IS NULL AND stop_id IS NOT NULL`)
+	rows, err := s.DB.Query(`SELECT id,stop_id FROM sandboxes WHERE deleted_at IS NULL AND stop_id IS NOT NULL
+		AND (state='archiving' OR (state='archived' AND json_extract(extra,'$.resumeAfterStop')))`)
 	if err != nil {
 		return
 	}
@@ -1394,7 +1541,10 @@ func (s *Server) resumePendingStops() {
 	rows.Close()
 	for _, x := range list {
 		x := x
-		s.Go(func(ctx context.Context) { s.runStop(ctx, x.sb, x.stop) })
+		s.Go(func(ctx context.Context) {
+			s.runStop(ctx, x.sb, x.stop)
+			s.afterStopResume(x.sb) // the server died between the two
+		})
 	}
 }
 
@@ -1430,7 +1580,7 @@ func (s *Server) Reap() {
 	}
 	// Retry failing stops with backoff.
 	rows, err = s.DB.Query(`SELECT s.id,st.id,st.attempts,COALESCE(st.last_attempt_at,0) FROM sandboxes s JOIN stops st ON st.id=s.stop_id WHERE s.deleted_at IS NULL
-AND ((s.state='archiving' AND st.status IN ('failing','pending')) OR (s.state IN ('ready','idle','running') AND st.status='failing'))`)
+AND ((s.state='archiving' AND st.status IN ('failing','pending','completed')) OR (s.state IN ('ready','idle','running') AND st.status='failing'))`)
 	if err == nil {
 		type r struct {
 			sb, stop string
@@ -1447,7 +1597,7 @@ AND ((s.state='archiving' AND st.status IN ('failing','pending')) OR (s.state IN
 		rows.Close()
 		for _, x := range list {
 			backoff := int64(2000) << min(x.n, 5)
-			if x.last == 0 || now-x.last < backoff {
+			if now-x.last < backoff {
 				continue
 			}
 			x := x
@@ -1497,13 +1647,22 @@ func (s *Server) handleStop(c *Ctx) error {
 			return Err(403, "owner_only", "Only the creator (or the organization owner) can run a stop that deletes data.")
 		}
 	}
+	if req.Force && s.savedAt(sb) == 0 { // nothing to resume from afterwards
+		if err := s.nodeAway(sb); err != nil {
+			return err
+		}
+	}
 	op, err := s.requestStop(sb, req.Force, "") // clears an evacuation's move: it stays stopped
 	if err != nil {
 		return err
 	}
 	sb, _ = s.SandboxByID(sb.ID)
 	status := sb.State
-	return c.OK(202, "sandbox.stopping", map[string]any{"id": sb.ID, "status": status, "stop": s.stopJSON(op, false), "sandbox": s.SandboxJSON(sb, c.P)})
+	out := map[string]any{"id": sb.ID, "status": status, "stop": s.stopJSON(op, false), "sandbox": s.SandboxJSON(sb, c.P)}
+	if err := s.nodeAway(sb); err != nil && !req.Force {
+		out["message"] = err.Message
+	}
+	return c.OK(202, "sandbox.stopping", out)
 }
 
 func (s *Server) handleGetStop(c *Ctx) error {
@@ -1600,20 +1759,31 @@ func (s *Server) handleResume(c *Ctx) error {
 	case sb.starting():
 		return Err(409, "sandbox_resuming", "The sandbox is already starting.")
 	}
-	// Its node only just went away: the machine may still run there with
-	// newer data than the last snapshot. Booting it elsewhere now would
-	// discard that when the node returns (bugs-r9-opus 1). Wait like stop
-	// and the rebuild do, unless the user forces the stop first.
-	if sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID != "" && s.nodes.get(sb.NodeID) == nil && !s.nodeLost(sb.NodeID) {
-		wait := s.Cfg.NodeLostGrace.Milliseconds()
-		if seen, _ := s.seenAt(sb.NodeID); seen > 0 {
-			wait -= store.Now() - seen
-		}
-		return ErrD(409, "node_offline", "The node running this sandbox went offline moments ago; its machine may hold newer data than the last snapshot. Retry once the node is back (or after "+fmt.Sprint(max(wait/1000, 1))+" s, when it is given up), or run `crowdvm stop --force "+sb.ID+"` first to resume from the last snapshot now.",
-			map[string]any{"retryable": true, "retryAfterSeconds": max(wait/1000, 1)})
+	// The machine may still run on its node with newer data than the last
+	// snapshot. Booting it elsewhere would discard that when the node returns
+	// (bugs-r9-opus 1), so it waits, unless the user forces a stop first.
+	if err := s.nodeAway(sb); err != nil {
+		return err
 	}
 	if !sb.SnapshotsEnabled && sb.FirstBootDone {
 		return Err(409, "snapshots_disabled", "This sandbox has snapshots off; its disk was not kept.")
+	}
+	// The disk of a machine that failed is newer than the last snapshot: save
+	// it (a stop does), then start from that.
+	if sb.State == api.StateError && workOnNode(sb) {
+		if node := s.nodes.get(sb.NodeID); node != nil && s.hasMachine(c.R.Context(), node, sb.ID) {
+			if changes {
+				return Err(409, "sandbox_running_stop_first", "The sandbox's machine failed; its disk is still there. Stop it (crowdvm stop "+sb.ID+") to save the disk, then resume it with the new size, environment or placement.")
+			}
+			if err := s.resumeStartChecks(sb); err != nil {
+				return err
+			}
+			if _, err := s.requestStopLocked(sb, false, "save_failed_machine"); err != nil {
+				return err
+			}
+			sb, _ = s.SandboxByID(sb.ID)
+			return s.resumeDuringStop(c, sb, req.TTLSeconds)
+		}
 	}
 	// A machine that failed (a crash, an unannounced reboot) may have left
 	// a snapshot newer than the head that its node still uploads: boot from
@@ -1733,6 +1903,9 @@ func (s *Server) handleResume(c *Ctx) error {
 	waiting := false
 	sreq.Resume = kind == proto.BootResume
 	if _, err := s.placeSandbox(sb.ID, api.StateProvisioning, sreq); err != nil {
+		if errors.Is(err, errInUse) {
+			return ErrD(409, "sandbox_resuming", "The sandbox just came back with its machine.", map[string]any{"retryable": true})
+		}
 		if req.FailFast {
 			return ErrD(503, "no_ready_machine", "No machine is ready right now; the sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
 		}
@@ -1814,6 +1987,11 @@ func (s *Server) handleFork(c *Ctx) error {
 	live := src.Usable() && src.NodeID != "" && s.nodes.get(src.NodeID) != nil
 	if !live { // a running source gets a live snapshot of its own
 		if err := s.copyRekeyErr(src.HeadSnapshotID); err != nil {
+			return err
+		}
+	}
+	if !live {
+		if err := s.oldHead(src); err != nil {
 			return err
 		}
 	}
@@ -2001,6 +2179,9 @@ func (s *Server) handleRecover(c *Ctx) error {
 		return ErrD(409, "too_soon", fmt.Sprintf("A recover started less than 10 minutes ago. Give it %d more minute(s).", left), map[string]any{"retryable": true, "retryAfterSeconds": left * 60})
 	}
 	node := s.nodes.get(sb.NodeID)
+	if err := s.nodeAway(sb); err != nil {
+		return err
+	}
 	if node == nil {
 		return Err(409, "recover_unsupported", "The node hosting this sandbox is offline, so its machine cannot be power-cycled. Wait for the node, or stop it with force and resume it from its last snapshot.")
 	}

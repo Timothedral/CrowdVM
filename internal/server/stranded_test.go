@@ -225,8 +225,8 @@ func TestStopWaitsForOfflineNode(t *testing.T) {
 	}
 }
 
-// A stop waiting for an offline node gives up after NodeLostGrace, like the
-// rebuild elsewhere: forced, on the last snapshot.
+// A stop waiting for an offline node that holds no work of the sandbox (its
+// machine never came up there) gives up after NodeLostGrace.
 func TestStopGivesUpOnLostNode(t *testing.T) {
 	env := servertest.New(t, func(c *server.Config) { c.NodeLostGrace = 300 * time.Millisecond })
 	node := env.StartNode(servertest.NodeOptions{})
@@ -235,6 +235,7 @@ func TestStopGivesUpOnLostNode(t *testing.T) {
 	env.WaitState(key, id, "ready")
 	node.Disconnect()
 	env.WaitState(key, id, "error")
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	time.Sleep(400 * time.Millisecond)
 	_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)

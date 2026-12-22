@@ -178,6 +178,7 @@ func (s *Server) tryPlace(id string) bool {
 		}
 		return false
 	}
+	_ = s.SetSandboxExtra(id, "bootParent", pb.Parent) // keeps the layer from the GC until boot does
 	_ = s.SetSandboxExtra(id, "pendingBoot", nil)
 	sb, err = s.SandboxByID(id)
 	if err != nil {
@@ -302,7 +303,16 @@ func (s *Server) resumeDuringStop(c *Ctx, sb *Sandbox, ttl OptInt) error {
 	_ = s.updateSandbox(sb.ID, sets)
 	sb, _ = s.SandboxByID(sb.ID)
 	if op, err := s.stopByID(sb.StopID); err == nil {
-		_, inFlight := stopRunning.Load(op.ID)
+		// No attempt of the stop begins while its node is asked: it would take
+		// down the machine that this resume keeps.
+		_, inFlight := stopRunning.LoadOrStore(op.ID, struct{}{})
+		if !inFlight {
+			id := sb.ID
+			defer func() {
+				stopRunning.Delete(op.ID)
+				s.Go(func(ctx context.Context) { s.runStop(ctx, id, op.ID) }) // does nothing once cancelled
+			}()
+		}
 		if node := s.nodes.get(sb.NodeID); node != nil && !inFlight && op.Status != "completed" {
 			cctx, cancel := context.WithTimeout(c.R.Context(), 10*time.Second)
 			var st proto.VMStatus
@@ -324,13 +334,19 @@ func (s *Server) resumeDuringStop(c *Ctx, sb *Sandbox, ttl OptInt) error {
 		}
 	}
 	_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", true)
+	s.afterStopResume(sb.ID) // the stop may have ended just before
 	sb, _ = s.SandboxByID(sb.ID)
-	return c.OK(202, "sandbox.resuming", map[string]any{"id": sb.ID, "status": "resuming", "sandbox": s.SandboxJSON(sb, c.P),
-		"message": "The sandbox is saving its disk; it starts again on the same machine right after."})
+	msg := "The sandbox is saving its disk; it starts again on the same machine right after."
+	if err := s.nodeAway(sb); err != nil {
+		msg = "It starts again once its disk is saved. " + err.Message
+	}
+	return c.OK(202, "sandbox.resuming", map[string]any{"id": sb.ID, "status": "resuming", "sandbox": s.SandboxJSON(sb, c.P), "message": msg})
 }
 
 // afterStopResume runs from finishStop: a resume requested while stopping.
 func (s *Server) afterStopResume(id string) {
+	unlock := s.sbLocks.Lock("resume:" + id)
+	defer unlock()
 	sb, err := s.SandboxByID(id)
 	if err != nil || sb.DeletedAt != nil || sb.State != api.StateArchived {
 		return
@@ -346,7 +362,7 @@ func (s *Server) afterStopResume(id string) {
 	if !again && from == "" {
 		return
 	}
-	_ = s.SetSandboxExtra(id, "resumeAfterStop", nil)
+	defer s.SetSandboxExtra(id, "resumeAfterStop", nil) // last: SandboxJSON hides "archived" until then
 	if !sb.SnapshotsEnabled {
 		return // nothing was kept; the resume cannot happen
 	}
@@ -374,7 +390,8 @@ func (s *Server) afterStopResume(id string) {
 // ---------------------------------------------------------------------------
 
 // rebuildLost reschedules node_offline sandboxes whose latest snapshot (and
-// its whole chain) is on the server.
+// its whole chain) is on the server, and whose node was removed or holds
+// nothing newer.
 func (s *Server) rebuildLost() {
 	// The grace counts from this server's start at the earliest: while it
 	// was down the node could not reconnect (bugs-r14-opus 4).
@@ -397,8 +414,8 @@ AND head_snapshot_id IS NOT NULL AND COALESCE(degraded_since,updated_at)<?`, cut
 	rows.Close()
 	for _, id := range ids {
 		sb, err := s.SandboxByID(id)
-		if err != nil || s.nodes.get(sb.NodeID) != nil {
-			continue // node is back: afterNodeConnect recovers it
+		if err != nil || s.nodes.get(sb.NodeID) != nil || !s.nodeLost(sb) {
+			continue // node is back: afterNodeConnect recovers it; or it holds newer work: that is waited for
 		}
 		uploaded := true
 		for _, sn := range s.snapshotChain(sb.HeadSnapshotID) {

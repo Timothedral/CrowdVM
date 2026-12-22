@@ -56,9 +56,9 @@ func TestNodeDisconnectAndRecover(t *testing.T) {
 		return d && rec
 	})
 
-	// A VM that died while the node was away stays in error. It never
-	// completed a snapshot, so a resume (an empty disk) is refused and
-	// recover power-cycles it on its node instead.
+	// A VM that died while the node was away stays in error; recover
+	// power-cycles it on its node. (A resume saves its disk and goes on from
+	// that: TestResumeOfFailedMachineKeepsItsWork.)
 	node.Disconnect()
 	env.WaitState(key, id, "error")
 	node.SetVMState(id, proto.VMStopped, false, "") // no session: dropped
@@ -68,9 +68,6 @@ func TestNodeDisconnectAndRecover(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if r := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.state") != "error" {
 		t.Fatalf("dead VM should stay error: %s", r)
-	}
-	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 409 || r.Code() != "resume_failed" {
-		t.Fatalf("resume from error without a snapshot: %s", r)
 	}
 	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/recover", nil); r.Status != 200 {
 		t.Fatalf("recover from error: %s", r)

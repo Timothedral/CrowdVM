@@ -26,13 +26,13 @@ func TestMigrationsAndBlobs(t *testing.T) {
 	}
 
 	b := &Blobs{Dir: filepath.Join(dir, "blobs")}
-	if _, err := b.Put(BlobSnapshot, "../evil", strings.NewReader("x"), ""); err == nil {
+	if _, err := b.Put(BlobSnapshot, "../evil", strings.NewReader("x"), "", nil); err == nil {
 		t.Fatal("path traversal accepted")
 	}
-	if _, err := b.Put(BlobSnapshot, "s1", strings.NewReader("data"), "00"); !errors.Is(err, ErrChecksum) {
+	if _, err := b.Put(BlobSnapshot, "s1", strings.NewReader("data"), "00", nil); !errors.Is(err, ErrChecksum) {
 		t.Fatalf("checksum: %v", err)
 	}
-	bi, err := b.Put(BlobSnapshot, "s1", strings.NewReader("data"), "")
+	bi, err := b.Put(BlobSnapshot, "s1", strings.NewReader("data"), "", nil)
 	if err != nil || bi.Size != 4 || len(bi.SHA256) != 64 {
 		t.Fatalf("put: %+v %v", bi, err)
 	}

@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -128,6 +130,7 @@ func nodePut(t *testing.T, env *servertest.Env, node *servertest.FakeNode, id st
 	t.Helper()
 	req, _ := http.NewRequest("PUT", env.URL+"/node/v1/blobs/snapshot/"+id, strings.NewReader("data-"+id))
 	req.Header.Set("Authorization", "Bearer "+node.Token)
+	req.Header.Set("X-Crowdvm-Sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("data-"+id))))
 	if ref.ID != "" {
 		req.Header.Set("X-Crowdvm-Snapshot", string(mustJSON(t, ref)))
 	}
@@ -193,7 +196,7 @@ func TestOrphanSweeps(t *testing.T) {
 	env.WaitFor(key, "/api/v1/deletion-operations/"+op, "operation.status", 5*time.Second, "completed")
 
 	// Server: a blob with no row.
-	if _, err := env.S.Blobs.Put("snapshot", "snap_orphan", strings.NewReader("x"), ""); err != nil {
+	if _, err := env.S.Blobs.Put("snapshot", "snap_orphan", strings.NewReader("x"), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	env.S.SweepOrphanBlobsNow()
@@ -234,7 +237,7 @@ func TestNodeRemoveAndRetention(t *testing.T) {
 	env.WaitState(key, id, "archived")
 	var stopSnap string
 	_ = env.S.DB.QueryRow(`SELECT id FROM snapshots WHERE sandbox_id=? AND kind='stop'`, id).Scan(&stopSnap)
-	env.Eventually("stop layer stored", func() bool { _, err := env.S.Blobs.Stat("snapshot", stopSnap); return err == nil })
+	waitStored(env, id)
 	r := env.Do(key, "DELETE", "/api/v1/nodes/"+a.ID, nil)
 	if r.Status != 200 || r.Get("snapshotCopiesLeft") != float64(0) || a.HasSnapshot(stopSnap) {
 		t.Fatalf("online removal: %s (node holds %s: %v)", r, stopSnap, a.HasSnapshot(stopSnap))
@@ -248,11 +251,7 @@ func TestNodeRemoveAndRetention(t *testing.T) {
 	env.WaitState(key, id2, "ready")
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id2+"/stop", nil)
 	env.WaitState(key, id2, "archived")
-	env.Eventually("stop layer stored", func() bool {
-		var n int
-		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM snapshots WHERE sandbox_id=? AND uploaded_at IS NOT NULL`, id2).Scan(&n)
-		return n > 0
-	})
+	waitStored(env, id2)
 	b.Disconnect()
 	env.Eventually("b offline", func() bool { return env.S.NodeConn(b.ID) == nil })
 	if r := env.Do(key, "DELETE", "/api/v1/nodes/"+b.ID, nil); r.Status != 200 || r.Get("snapshotCopiesLeft") == float64(0) {
@@ -264,6 +263,16 @@ func TestNodeRemoveAndRetention(t *testing.T) {
 	if !strings.Contains(r.Str("operation.lastError"), "node_removed") {
 		t.Fatalf("blocked op does not say why: %s", r)
 	}
+}
+
+// waitStored waits until the server has recorded the upload of every layer of
+// sandbox id (a stop makes two); the file is there a moment earlier.
+func waitStored(env *servertest.Env, id string) {
+	env.Eventually("every layer stored", func() bool {
+		var n, up int
+		_ = env.S.DB.QueryRow(`SELECT COUNT(*), COUNT(uploaded_at) FROM snapshots WHERE sandbox_id=?`, id).Scan(&n, &up)
+		return n > 0 && up == n
+	})
 }
 
 func mustJSON(t *testing.T, v any) []byte {

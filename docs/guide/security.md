@@ -38,7 +38,7 @@ CrowdVM does not use it yet. What CrowdVM does is make the attempts visible:
 - When a sandbox reboots, it tells the server first, and its node gets a new ticket. A
   sandbox that goes down without that (a kernel panic, `sysrq`, or a node that kills it
   to get a ticket of its own) stays down, and its owner gets a notice ("Stopped after an
-  unexpected restart"). `crowdvm recover` starts it again with its disk as it was (`crowdvm resume` would go back to its last snapshot).
+  unexpected restart"). `crowdvm recover` starts it again with its disk as it was; `crowdvm resume` does too, after it saved the disk.
 
 Sandboxes from images before v4 (`ubuntu-24.04-crowdvm-v3` and older) keep an
 unencrypted disk. A snapshot of an encrypted sandbox can be resumed or forked only on
@@ -251,10 +251,9 @@ See [Node owner guide](node-owners.md#taking-the-machine-back).
 - `crowdvm nodes evacuate <node>` gets the machine back without losing anyone's disk:
   after a grace period (10 minutes by default) its sandboxes are stopped, their disks
   saved, and resumed on other nodes.
-- Stopping the node daemon takes its sandboxes offline. After 3 minutes the server
-  rebuilds them on other nodes from their latest snapshots. A `stop` of such a sandbox
-  waits those 3 minutes for the node, so a node that comes back in time saves its
-  newest disk; `stop --force` keeps the last stored snapshot at once.
+- Stopping the node daemon takes its sandboxes offline. They wait for the node, and so
+  does a `stop`, so their newest disk is never given up without asking.
+  `stop --force` ends the wait and keeps the last stored snapshot.
 
 ## For the server operator
 

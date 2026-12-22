@@ -41,7 +41,7 @@ desktop app are left for later.
 | Drain | server DB `nodes.disabled` | No new sandboxes; requests never wait for this node. The node owner (`canManageNode`) or an admin sets it from `crowdvm nodes drain` or the dashboard. The node sees it as the heartbeat's `Drained`. |
 | Capacity | node config `cpus`, `memory`, `disk`, `max-sandboxes` | Takes effect after a daemon restart. |
 | Service | systemd user unit (`Restart=always`, `KillMode=process`); Windows SCM service (restarts on failure) or a logon task | VMs survive daemon restarts, and `adoptVMs` takes them back. |
-| Node loss | server `NodeLostGrace` = 3 min | Sandboxes are rebuilt elsewhere from their latest snapshot, so up to about a minute of data is lost. |
+| Node loss | server `NodeLostGrace` = 3 min | Sandboxes wait for the node and continue when it is back. Only those that never came up there may start elsewhere after this time. |
 | Local page | `internal/node/ui.go`, `ui.html` | Shows status and has a pause toggle. Writes need the `X-Crowdvm-Ui` header and a localhost or IP `Host`. There is no other authentication. |
 | Dashboard | `web/js/pages/nodes.js` | Add a machine (join command), drain/resume, remove, labels. |
 
@@ -107,7 +107,7 @@ under the owner's login. The local page shows that state and links to it.
 | `cpus`, `memory`, `disk`, `max-sandboxes` | owner: local page, `config set` | node config | Applied live (new). |
 | `disabled` (drain) | owner or admin: dashboard, `crowdvm nodes drain` | server DB | No new sandboxes, and requests never wait for this node. |
 | evacuation | owner or admin: dashboard, `crowdvm nodes evacuate` (new) | server DB | Sets drain, then stops and moves the sandboxes. |
-| daemon running | service manager | systemd / SCM | Down for more than 3 min means sandboxes are rebuilt elsewhere. |
+| daemon running | service manager | systemd / SCM | While it is down, its sandboxes wait for it. |
 
 **Effective pause**, which the daemon computes and sends as `NodeInfo.Paused` plus a
 new `PauseReason`:
@@ -148,10 +148,10 @@ one of them, and the dashboard row shows the same one.
 | Stop offering for good | **Drain** | None, and no request waits for this node | Keep running | Kept |
 | Get the machine back now | **Evacuate** (grace: now / 10 min / 1 h) | None (drained) | Stopped after the grace period, then resumed on other nodes | Disk kept; running processes lost |
 | Leave the pool | **Leave checklist**: drain, evacuate, remove, uninstall | None | Moved off first | Kept |
-| (never offered as a button) | Stop the daemon | None | Go offline. After 3 min they are rebuilt elsewhere. | Up to ~1 min lost |
+| (never offered as a button) | Stop the daemon | None | Go offline and wait for the node. | Kept, but out of reach |
 
 The UI never offers "stop the service" as a way to stop offering. Stopping the
-service is the only path above that can lose data.
+service is the only path above that leaves the sandboxes out of reach.
 
 ### Evacuate (new, on the server)
 
@@ -167,7 +167,7 @@ and the dashboard has an "Evacuate…" button.
    pre-stop hook, saves the disk as a snapshot and powers the VM off. A failed save
    refuses the stop, the same as today, so no sandbox is forced before its disk is saved.
 4. Queue a resume elsewhere with `pendingBoot{Kind: BootResume, Exclude: node,
-   Reason: "evacuated"}`. This is the same mechanism `rebuildLost` uses. If no other
+   Reason: "evacuated"}`. If no other
    node fits, the sandbox stays stopped and its owner gets a notice. Sandboxes pinned
    with `--node` end up stopped for the same reason.
 5. While a sandbox is being moved, its user is not charged (a new `billingPaused`
@@ -183,8 +183,7 @@ Special cases:
 - **`--no-snapshots`**: the user asked for the disk never to leave the node, and
   stopping such a sandbox erases it. Evacuate erases these sandboxes at the deadline.
   It never snapshots them against the user's choice, and it never lets them block the
-  owner. This is kinder than today: when a node is lost, `rebuildLost` only rebuilds
-  sandboxes with snapshots enabled, so these are already gone without warning. Their
+  owner. Their
   notice says so: "The machine hosting *X* leaves at 14:32. This sandbox has snapshots
   off, so it can't be moved and will be erased then. Copy out anything you need now."
   The evacuate dialog tells the owner how many sandboxes this affects.

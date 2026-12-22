@@ -229,7 +229,7 @@ func (s *Server) notifyOutdated() {
 				fmt.Sprintf("Your node %s runs crowdvm-node %s, which misses a required update. It gets no new sandboxes until it is updated, and sandboxes still on it move to other nodes from %s on. Update it on the machine with: %s",
 					n.Name, firstNonEmpty(n.Info.Version, "(unknown)"), at, s.nodeUpdateCommand(n.Info.Gen)))
 		}
-		for _, sb := range s.sandboxesOn(d.id, "") {
+		for _, sb := range s.sandboxesOn(d.id, onNodeStates) {
 			if sb.SnapshotsEnabled {
 				s.notifySandbox(sb, "node_evacuation", "warning", 0, "Sandbox may move to another node",
 					"The machine hosting "+sb.Name+" misses a required update. Unless its owner updates it, "+sb.Name+" is stopped at "+at+" and resumed on another node. Stop it before then to choose the moment.")

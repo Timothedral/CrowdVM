@@ -547,11 +547,23 @@ func (s *store) gcOrphans(orphans bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	keep := s.kept(parents, nil)
+	// A stop that was cut off leaves its layer's file as the machine's disk too.
+	shared := map[string]bool{}
+	for _, d := range disks {
+		shared[d] = true
+	}
+	for id, m := range s.snaps {
+		if !m.Deleted || keep[id] {
+			shared[m.File] = true
+		}
+	}
 	for id, m := range s.snaps {
 		if m.Deleted && !keep[id] {
-			if err := removeFile(s.abs(m.File)); err != nil && !os.IsNotExist(err) {
-				s.logf("qemu: remove snapshot %s (%s): %v; retrying on the next GC", id, m.File, err)
-				continue
+			if !shared[m.File] {
+				if err := removeFile(s.abs(m.File)); err != nil && !os.IsNotExist(err) {
+					s.logf("qemu: remove snapshot %s (%s): %v; retrying on the next GC", id, m.File, err)
+					continue
+				}
 			}
 			if err := os.Remove(filepath.Join(s.dir, "snapshots", id+".json")); err != nil && !os.IsNotExist(err) {
 				s.logf("qemu: remove snapshot record %s: %v; retrying on the next GC", id, err)

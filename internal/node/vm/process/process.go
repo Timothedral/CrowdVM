@@ -266,15 +266,21 @@ func (d *Driver) Stop(ctx context.Context, id, snapID string, force bool) (proto
 		if err := checkID(snapID); err != nil {
 			return proto.SnapshotRef{}, err
 		}
-		if d.st.HasSnapshot(snapID) {
-			return proto.SnapshotRef{}, fmt.Errorf("snapshot %s already exists", snapID)
-		}
 	}
 	s, err := d.lock(id)
 	if err != nil {
 		return proto.SnapshotRef{}, err
 	}
 	defer s.op.Unlock()
+	if ref, ok := d.st.SnapshotRef(snapID); ok {
+		// The node died after an earlier attempt had recorded the layer.
+		if _, err := os.Stat(d.home(id)); !os.IsNotExist(err) {
+			return proto.SnapshotRef{}, fmt.Errorf("snapshot %s already exists", snapID)
+		}
+		d.remove(s)
+		d.setState(s, proto.VMStopped, "")
+		return ref, nil
+	}
 	d.mu.Lock()
 	r, ready := s.run, s.st.GuestReady
 	d.mu.Unlock()
@@ -457,8 +463,8 @@ func (d *Driver) Wait(ctx context.Context, id string) error {
 	}
 }
 
-// adoptAll picks up sandboxes of a previous node process: still-healthy
-// guests are adopted; others become error with their home kept.
+// adoptAll picks up sandboxes of a previous node process: guests that still
+// run are adopted; others become error with their home kept.
 func (d *Driver) adoptAll() {
 	ents, _ := os.ReadDir(filepath.Join(d.opt.DataDir, "vms"))
 	for _, e := range ents {
@@ -473,14 +479,14 @@ func (d *Driver) adoptAll() {
 		}
 		s := &sandbox{id: rec.Spec.SandboxID, rec: rec, st: proto.VMStatus{SandboxID: rec.Spec.SandboxID, StartedAt: rec.StartedAt}}
 		d.vms[s.id] = s
-		ctx, cancel := context.WithTimeout(d.ctx, 3*time.Second)
-		healthy := d.guest(s).Healthy(ctx)
-		cancel()
-		proc, perr := os.FindProcess(rec.PID)
-		if !healthy || perr != nil {
-			if perr == nil && pidIsOurs(rec.PID, d.dir(s.id)) { // hung; never kill a reused pid
-				killGroup(proc)
-			}
+		runs := pidIsOurs(rec.PID, d.dir(s.id)) // a slow guest gets the time a boot gets (watch), as with qemu
+		if !runs {
+			ctx, cancel := context.WithTimeout(d.ctx, 3*time.Second)
+			runs = d.guest(s).Healthy(ctx)
+			cancel()
+		}
+		proc, err := os.FindProcess(rec.PID)
+		if !runs || err != nil {
 			s.st.State, s.st.Error = proto.VMError, "guest not running after node restart"
 			continue
 		}
