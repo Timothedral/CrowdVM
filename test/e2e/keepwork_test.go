@@ -29,6 +29,7 @@ func testKeepWork(t *testing.T, c *cluster) {
 		c.nodeCmd(t, n, 30*time.Second, "config", "set", "server", c.url)
 		c.startNode(t, n)
 	})
+	t.Run("away", func(t *testing.T) { c.nodeAwayForLong(t, n, link) })
 	t.Run("boot-timeout", func(t *testing.T) { c.bootTimeoutWhileAway(t, n, link) })
 	t.Run("stop-cut", func(t *testing.T) { c.stopCutAfterItsLayer(t, n, false) })
 	t.Run("stop-cut-crashed", func(t *testing.T) { c.stopCutAfterItsLayer(t, n, true) })
@@ -37,6 +38,59 @@ func testKeepWork(t *testing.T, c *cluster) {
 // runNode starts n without waiting for it to be online.
 func (c *cluster) runNode(t *testing.T, n *node) {
 	n.proc = c.start(t, n.name, c.nodeBin(), "run", "--data-dir", n.dir)
+}
+
+// nodeAwayForLong: the link of a node is down for longer than the server waits
+// for a node without work (3 minutes), and its machines work on. One sandbox is
+// asked to start, to stop and to start again; the owner of the other gives its
+// newer work up. (The node has room for two.)
+func (c *cluster) nodeAwayForLong(t *testing.T, n *node, link *nodeLink) {
+	num := func(id string) (k int) {
+		_, _ = fmt.Sscan(c.sh(t, id, "tail -n1 ~/lines"), &k)
+		return k
+	}
+	ids := map[string]string{}
+	for _, name := range []string{"stop", "force"} {
+		id := c.newSandbox(t, "--name", "keep-away-"+name, "--node", n.name)
+		ids[name] = id
+		c.sh(t, id, "echo 1 > ~/lines && sync")
+		c.cliT(t, 5*time.Minute, "snapshot", id, "keep-away-"+name).ok(t)
+		t.Cleanup(func() { c.cli(t, "snapshot", "rm", "keep-away-"+name) })
+		c.sh(t, id, `sudo systemd-run -q --uid=$(id -u) sh -c "i=1; while sleep 1; do i=\$((i+1)); echo \$i >> $HOME/lines; sync; done"`)
+	}
+	time.Sleep(3 * time.Second)
+	at := num(ids["stop"])
+	expect(t, at > 1, "nothing is written")
+	link.cut(true)
+	cut := time.Now()
+	waitFor(t, 2*time.Minute, time.Second, "the node counts as away", func() (bool, string) { return c.state(t, ids["stop"]) == "error", c.state(t, ids["stop"]) })
+	r := c.cliT(t, time.Minute, "resume", ids["stop"], "--no-wait")
+	t.Logf("resume: %v", r)
+	expect(t, r.code != 0 && strings.Contains(r.out+r.err, "stop --force "+ids["stop"]), "the way out is not named: %v", r)
+	r = c.cliT(t, time.Minute, "stop", ids["stop"])
+	r.ok(t)
+	t.Logf("stop: %v", r)
+	time.Sleep(time.Until(cut.Add(3*time.Minute + 15*time.Second)))
+	r = c.cliT(t, time.Minute, "resume", ids["stop"], "--no-wait")
+	t.Logf("resume of the one that waits to stop: %v", r)
+	expect(t, r.code == 0 && strings.Contains(r.out+r.err, "stop --force "+ids["stop"]), "the way out is not named: %v", r)
+
+	c.cliT(t, 2*time.Minute, "stop", ids["force"], "--force", "--wait").ok(t)
+	c.cliT(t, 5*time.Minute, "resume", ids["force"], "--node", c.nodes[1].name).ok(t)
+	expect(t, num(ids["force"]) == 1, "the one that gave up its work does not start from its save")
+
+	away := int(time.Since(cut).Seconds())
+	link.cut(false)
+	waitFor(t, 3*time.Minute, time.Second, "it works again", func() (bool, string) {
+		st := c.state(t, ids["stop"])
+		return st == "ready" || st == "idle" || st == "running", st
+	})
+	got := num(ids["stop"])
+	t.Logf("line %d at the cut, %d s away, now line %d", at, away, got)
+	expect(t, got > at+away*8/10, "went back to line %d", got)
+	for _, id := range ids {
+		c.deleteSandbox(t, id)
+	}
 }
 
 // bootTimeoutWhileAway: the node's link is down, its daemon restarts and takes
