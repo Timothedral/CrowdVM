@@ -51,3 +51,36 @@ func TestUploadRecordsItsLayer(t *testing.T) {
 		}
 	}
 }
+
+func TestStopRecordsLayersItNeverHeardOf(t *testing.T) {
+	env, a, b, id, save := awayEnv(t, servertest.NodeOptions{NoSnapshotReport: true})
+	key := env.AdminKey
+	a.HoldUploads()
+	unheard, err := a.PeriodicSnapshot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := stopUntilArchived(t, env, key, id)
+	if p, _, _, _ := snapRow(t, env, unheard); p != save {
+		t.Fatalf("parent of the unheard layer: %q, want %s", p, save)
+	}
+	a.ReleaseUploads()
+	env.Eventually("the stop is stored", func() bool { _, up, _, _ := snapRow(t, env, stop); return up })
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", map[string]any{"placement": map[string]any{"node": "b"}})
+	env.WaitState(key, id, "ready")
+	if !b.HasSnapshot(unheard) {
+		t.Fatal("booted without the unheard layer")
+	}
+}
+
+func TestHalfFinishedStopIsFinished(t *testing.T) {
+	env, _, _, id, _ := awayEnv(t, servertest.NodeOptions{})
+	key := env.AdminKey
+	stop := stopUntilArchived(t, env, key, id)
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET state='archiving' WHERE id=?`, id)
+	env.S.ResumePendingStops()
+	env.WaitState(key, id, "archived")
+	if head(env, id) != stop {
+		t.Fatal("the stop's layer is not the head")
+	}
+}

@@ -85,6 +85,9 @@ func (s *Server) preflightSave(ctx context.Context, node *NodeConn, sb *Sandbox)
 	if ref.ID == "" {
 		ref.ID = id
 	}
+	if err := s.recordParents(ctx, node, sb.ID, ref.ParentID); err != nil {
+		return err
+	}
 	s.recordSnapshot(sb, ref, node.ID, "live")
 	return nil
 }

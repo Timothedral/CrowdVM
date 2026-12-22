@@ -36,3 +36,6 @@ func SetEgressStall(d time.Duration) func() {
 	egressStall = d
 	return func() { egressStall = old }
 }
+
+// ResumePendingStops: what the server does with unfinished stops at its start.
+func (s *Server) ResumePendingStops() { s.resumePendingStops() }

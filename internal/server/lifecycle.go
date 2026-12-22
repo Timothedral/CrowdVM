@@ -640,6 +640,9 @@ func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string)
 	if ref.ID == "" {
 		ref.ID = id
 	}
+	if err := s.recordParents(cctx, node, sb.ID, ref.ParentID); err != nil {
+		return "", err
+	}
 	s.recordSnapshot(sb, ref, node.ID, "live")
 	return ref.ID, nil
 }
@@ -1201,6 +1204,10 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		return
 	}
 	op, err := s.stopByID(stopID)
+	if err == nil && op.Status == "completed" && !refused {
+		s.finishStop(sb, op, op.SnapshotID, false) // the server died halfway through it
+		return
+	}
 	if err != nil || op.Status == "completed" || op.Status == "superseded" || (refused && op.Status != "failing") {
 		return
 	}
@@ -1282,13 +1289,18 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 			// answer never got here (a server restart mid-stop, the node
 			// restarted too), adopt that layer rather than fall back to an
 			// older one (opus-21 N1, sonnet-19).
-			if l, ok := s.nodeLayer(cctx, node, sb.ID, snapID); ok {
+			l, ok, err := s.nodeLayer(cctx, node, sb.ID, snapID)
+			if err != nil && !op.Forced {
+				fail(err.Error()) // it may well hold the layer: ask again
+				return
+			}
+			if ok {
 				_, _ = s.DB.Exec(`UPDATE snapshots SET deleted_at=NULL WHERE id=? AND purged_at IS NULL`, snapID)
-				ref := proto.SnapshotRef{ID: snapID, ParentID: l.ParentID, ImageID: l.ImageID, SizeBytes: l.SizeBytes, Supersedes: l.Supersedes}
-				if l.CreatedAt != nil {
-					ref.CreatedAt = *l.CreatedAt
+				if err := s.recordParents(cctx, node, sb.ID, l.ParentID); err != nil {
+					fail(err.Error())
+					return
 				}
-				s.recordSnapshot(sb, ref, node.ID, "stop")
+				s.recordSnapshot(sb, layerRef(l), node.ID, "stop")
 				s.finishStop(sb, op, snapID, false)
 				return
 			}
@@ -1315,28 +1327,65 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 	if ref.ID == "" {
 		ref.ID = snapID
 	}
+	if err := s.recordParents(cctx, node, sb.ID, ref.ParentID); err != nil {
+		fail(err.Error()) // the next attempt finds the layer on the node
+		return
+	}
 	s.recordSnapshot(sb, ref, node.ID, "stop")
 	s.finishStop(sb, op, ref.ID, false)
 }
 
+func layerRef(l proto.NodeSnapshot) proto.SnapshotRef {
+	ref := proto.SnapshotRef{ID: l.ID, SandboxID: l.SandboxID, ParentID: l.ParentID, ImageID: l.ImageID, SizeBytes: l.SizeBytes, Supersedes: l.Supersedes}
+	if l.CreatedAt != nil {
+		ref.CreatedAt = *l.CreatedAt
+	}
+	return ref
+}
+
+// recordParents records layer id of sandbox sbID and those below it that the
+// server never heard of (the answer to a save got lost). Before the layer on
+// top becomes the head: from the next boot on nobody could tell any more that
+// they belong to this disk (onDiskOf), and the sandbox could never start.
+func (s *Server) recordParents(ctx context.Context, node *NodeConn, sbID, id string) error {
+	var missing []proto.NodeSnapshot
+	for id != "" {
+		if _, err := s.SnapshotByID(id); err == nil {
+			break
+		}
+		l, ok, err := s.nodeLayer(ctx, node, sbID, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		missing, id = append(missing, l), l.ParentID
+	}
+	for _, l := range slices.Backward(missing) {
+		s.recordTaken(node.ID, layerRef(l))
+	}
+	return nil
+}
+
 // nodeLayer: layer id of sandbox sbID, when node holds it.
-func (s *Server) nodeLayer(ctx context.Context, node *NodeConn, sbID, id string) (proto.NodeSnapshot, bool) {
+func (s *Server) nodeLayer(ctx context.Context, node *NodeConn, sbID, id string) (proto.NodeSnapshot, bool, error) {
 	var list struct {
 		Snapshots []proto.NodeSnapshot `json:"snapshots"`
 	}
-	if node.Do(ctx, "GET", "/v1/snapshots", nil, &list) != nil {
-		return proto.NodeSnapshot{}, false
+	if err := node.Do(ctx, "GET", "/v1/snapshots", nil, &list); err != nil {
+		return proto.NodeSnapshot{}, false, err
 	}
 	for _, n := range list.Snapshots {
 		if n.ID == id && n.SandboxID == sbID {
 			var purged bool
 			if s.DB.QueryRow(`SELECT purged_at IS NOT NULL FROM snapshots WHERE id=?`, id).Scan(&purged) == nil && purged {
-				return proto.NodeSnapshot{}, false
+				return proto.NodeSnapshot{}, false, nil
 			}
-			return n, true
+			return n, true, nil
 		}
 	}
-	return proto.NodeSnapshot{}, false
+	return proto.NodeSnapshot{}, false, nil
 }
 
 func (s *Server) finishStop(sb *Sandbox, op *stopOp, snapID string, forced bool) {
