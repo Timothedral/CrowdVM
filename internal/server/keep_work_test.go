@@ -52,6 +52,38 @@ func TestUploadRecordsItsLayer(t *testing.T) {
 	}
 }
 
+// The database refuses the write that marks a layer as stored: no panic (in a
+// background task it ends the server), and the node's next try marks it.
+func TestFailedWriteOfAStoredLayer(t *testing.T) {
+	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{})
+	ref := proto.SnapshotRef{ID: "snap_refused", SandboxID: id, ParentID: save, CreatedAt: time.Now().UTC()}
+	refuse := func(on bool) {
+		q := `DROP TRIGGER refuse`
+		if on {
+			q = `CREATE TRIGGER refuse BEFORE UPDATE OF uploaded_at ON snapshots BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`
+		}
+		if _, err := env.S.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuse(true)
+	for range 2 { // the upload, and a retry that finds the blob
+		if st := nodePut(t, env, a, ref.ID, ref); st != 500 {
+			t.Fatalf("PUT with a failing database: %d", st)
+		}
+	}
+	refuse(false)
+	if st := nodePut(t, env, a, ref.ID, ref); st != 200 {
+		t.Fatalf("PUT: %d", st)
+	}
+	if _, up, _, _ := snapRow(t, env, ref.ID); !up || head(env, id) != ref.ID {
+		t.Fatal("the retried upload did not mark the layer as stored")
+	}
+	refuse(true)
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", map[string]any{})
+	env.WaitState(env.AdminKey, id, "archived")
+}
+
 func TestStopRecordsLayersItNeverHeardOf(t *testing.T) {
 	env, a, b, id, save := awayEnv(t, servertest.NodeOptions{NoSnapshotReport: true})
 	key := env.AdminKey

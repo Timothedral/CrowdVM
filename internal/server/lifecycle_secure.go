@@ -303,7 +303,10 @@ func (s *Server) vmHydrating(sb *Sandbox) bool {
 // markHydrated: a lazily booted chain is complete on nodeID. Its layers
 // become locations of that node and sandbox.hydrated fires.
 func (s *Server) markHydrated(sb *Sandbox, nodeID string) {
-	res, _ := s.DB.Exec(`UPDATE sandboxes SET hydrated=1, hydrated_at=? WHERE id=? AND hydrated=0`, store.Now(), sb.ID)
+	res, err := s.DB.Exec(`UPDATE sandboxes SET hydrated=1, hydrated_at=? WHERE id=? AND hydrated=0`, store.Now(), sb.ID)
+	if err != nil {
+		return // the node's next report does it
+	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return
 	}

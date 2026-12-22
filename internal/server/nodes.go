@@ -788,11 +788,18 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 	// The upload names its layer: a layer the server does not know yet (it or
 	// the link died before the answer or the event that reports it) is recorded
 	// with it. Unrecorded, no chain could use it and GC would erase it.
-	record := func() {
-		if _, err := s.SnapshotByID(id); err != nil && kind == store.BlobSnapshot && ref.SandboxID != "" {
-			ref.ID = id
-			s.onSnapshotUploaded(nodeFrom(r).ID, ref.SandboxID, ref)
+	record := func(bi store.BlobInfo) {
+		if kind == store.BlobSnapshot {
+			if _, err := s.SnapshotByID(id); err != nil && ref.SandboxID != "" {
+				ref.ID = id
+				s.onSnapshotUploaded(nodeFrom(r).ID, ref.SandboxID, ref)
+			}
+			if err := s.markStored(id, blobSHA(r), bi); err != nil { // the node tries again
+				writeRawJSON(w, 500, map[string]any{"ok": false, "error": "could not record the upload"})
+				return
+			}
 		}
+		writeRawJSON(w, 200, bi)
 	}
 	// A blob without a checksum: an older server crashed as it stored it.
 	if old, err := s.Blobs.Stat(kind, id); err == nil && old.SHA256 != "" {
@@ -800,8 +807,7 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 			writeRawJSON(w, 409, map[string]any{"ok": false, "error": "blob_exists: a stored " + kind + " is never replaced"})
 			return
 		}
-		record()
-		writeRawJSON(w, 200, old) // a retry of the same upload
+		record(old) // a retry of the same upload
 		return
 	}
 	size := r.ContentLength
@@ -823,26 +829,15 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	now := store.Now()
 	if kind == store.BlobImage {
 		_, _ = s.DB.Exec(`INSERT INTO images(id,size_bytes,sha256,uploaded_by,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes, sha256=excluded.sha256, uploaded_by=excluded.uploaded_by, created_at=excluded.created_at`,
-			id, bi.Size, bi.SHA256, nodeFrom(r).ID, now)
-	} else {
-		if s.snapshotGone(id, ref.SandboxID) {
-			_ = s.Blobs.Delete(kind, id)
-			writeRawJSON(w, 410, map[string]any{"ok": false, "error": "snapshot_deleted"})
-			return
-		}
-		res, _ := s.DB.Exec(`UPDATE snapshots SET uploaded_at=?, sha256=?, size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=? AND uploaded_at IS NULL`, now, bi.SHA256, bi.Size, id)
-		if blobSHA(r) != "" { // Put checked the node's checksum (SNAP-002)
-			_, _ = s.DB.Exec(`UPDATE snapshots SET verified_at=COALESCE(verified_at,?) WHERE id=?`, now, id)
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			s.afterSnapshotStored(id)
-		}
-		record()
+			id, bi.Size, bi.SHA256, nodeFrom(r).ID, store.Now())
+	} else if s.snapshotGone(id, ref.SandboxID) {
+		_ = s.Blobs.Delete(kind, id)
+		writeRawJSON(w, 410, map[string]any{"ok": false, "error": "snapshot_deleted"})
+		return
 	}
-	writeRawJSON(w, 200, bi)
+	record(bi)
 }
 
 func blobErrStatus(err error) int {

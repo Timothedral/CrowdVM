@@ -106,8 +106,8 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 	defer s.retireSuperseded(sb.ID, "", ref) // after the head moved
 	// The sandbox was deleted while the node took it (e.g. a stop racing a
 	// delete): the snapshot is deleted from the start, so GC erases it.
-	if r, _ := s.DB.Exec(`UPDATE snapshots SET deleted_at=(SELECT deleted_at FROM sandboxes WHERE id=?) WHERE id=? AND deleted_at IS NULL
-		AND EXISTS (SELECT 1 FROM sandboxes WHERE id=? AND deleted_at IS NOT NULL)`, sb.ID, ref.ID, sb.ID); r != nil {
+	if r, err := s.DB.Exec(`UPDATE snapshots SET deleted_at=(SELECT deleted_at FROM sandboxes WHERE id=?) WHERE id=? AND deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM sandboxes WHERE id=? AND deleted_at IS NOT NULL)`, sb.ID, ref.ID, sb.ID); err == nil {
 		if n, _ := r.RowsAffected(); n > 0 {
 			s.kickDeletions()
 		}
@@ -126,14 +126,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 	}
 	// The node may have uploaded the blob before we recorded the row.
 	if bi, err := s.Blobs.Stat(store.BlobSnapshot, ref.ID); err == nil {
-		if ref.SHA256 != "" && strings.EqualFold(ref.SHA256, bi.SHA256) {
-			_, _ = s.DB.Exec(`UPDATE snapshots SET verified_at=COALESCE(verified_at,?) WHERE id=?`, now, ref.ID)
-		}
-		r2, _ := s.DB.Exec(`UPDATE snapshots SET uploaded_at=?, sha256=?, size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=? AND uploaded_at IS NULL`, now, bi.SHA256, bi.Size, ref.ID)
-		if n, _ := r2.RowsAffected(); n > 0 {
-			s.afterSnapshotStored(ref.ID)
-			return
-		}
+		_ = s.markStored(ref.ID, ref.SHA256, bi) // failed: snapshot.uploaded does it
 	}
 	// The upload event got here first (and stored it): this attempt is
 	// complete already.
@@ -316,17 +309,28 @@ func (s *Server) onSnapshotUploaded(nodeID, sbID string, ref proto.SnapshotRef) 
 		s.kickDeletions() // deleted while it uploaded: erase it now
 	}
 	if bi, err := s.Blobs.Stat(store.BlobSnapshot, ref.ID); err == nil {
-		res, _ := s.DB.Exec(`UPDATE snapshots SET uploaded_at=?, sha256=? WHERE id=? AND uploaded_at IS NULL AND purged_at IS NULL`, store.Now(), bi.SHA256, ref.ID)
-		// SNAP-002: verified = the stored copy has the checksum the node computed.
-		if ref.SHA256 != "" && strings.EqualFold(ref.SHA256, bi.SHA256) {
-			_, _ = s.DB.Exec(`UPDATE snapshots SET verified_at=COALESCE(verified_at,?) WHERE id=?`, store.Now(), ref.ID)
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			s.afterSnapshotStored(ref.ID)
-		}
+		_ = s.markStored(ref.ID, ref.SHA256, bi)
 	} else {
 		s.Log.Warn("snapshot.uploaded but no blob on the server", "snapshot", ref.ID, "node", nodeID)
 	}
+}
+
+// markStored records that the blob of a snapshot is on the server (once), and
+// as verified (SNAP-002) when it has the checksum sha that the node computed.
+func (s *Server) markStored(id, sha string, bi store.BlobInfo) error {
+	now := store.Now()
+	res, err := s.DB.Exec(`UPDATE snapshots SET uploaded_at=?, sha256=?, size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=? AND uploaded_at IS NULL AND purged_at IS NULL`, now, bi.SHA256, bi.Size, id)
+	if err != nil {
+		s.Log.Error("could not record a stored snapshot", "snapshot", id, "err", err)
+		return err
+	}
+	if sha != "" && strings.EqualFold(sha, bi.SHA256) {
+		_, _ = s.DB.Exec(`UPDATE snapshots SET verified_at=COALESCE(verified_at,?) WHERE id=?`, now, id)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		s.afterSnapshotStored(id)
+	}
+	return nil
 }
 
 // afterSnapshotStored runs once a snapshot's blob is on the server.
@@ -346,10 +350,14 @@ func (s *Server) afterSnapshotStored(snapID string) {
 		if err != nil || slices.Contains(s.snapshotChain(sb.HeadSnapshotID), snapID) || s.abandonedLayer(sb, sn) {
 			break
 		}
-		res, _ := s.DB.Exec(`UPDATE sandboxes SET head_snapshot_id=?, last_snapshot_at=? WHERE id=? AND deleted_at IS NULL AND COALESCE(head_snapshot_id,'')=? AND (?='' OR node_id=?)
+		res, err := s.DB.Exec(`UPDATE sandboxes SET head_snapshot_id=?, last_snapshot_at=? WHERE id=? AND deleted_at IS NULL AND COALESCE(head_snapshot_id,'')=? AND (?='' OR node_id=?)
 			AND (head_snapshot_id IS NULL OR head_snapshot_id=? OR NOT EXISTS (SELECT 1 FROM snapshots h WHERE h.id=sandboxes.head_snapshot_id AND h.sandbox_id=sandboxes.id
 				AND (h.created_at>? OR (h.created_at=? AND h.parent_id=?))))`, // never back to the head's own parent (same-millisecond tie)
 			snapID, store.Now(), sn.SandboxID, sb.HeadSnapshotID, sn.NodeID, sn.NodeID, sn.ParentID, store.T(sn.CreatedAt), store.T(sn.CreatedAt), snapID)
+		if err != nil {
+			s.Log.Error("could not move the head to a stored snapshot", "snapshot", snapID, "err", err)
+			break
+		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			break
 		}
