@@ -712,6 +712,13 @@ func (s *Server) handleNodeEvent(nodeID string, ev proto.Event) {
 		}
 		_ = json.Unmarshal(ev.Data, &d)
 		s.Log.Warn("snapshot failed on node", "node", nodeID, "sandbox", ev.SandboxID, "snapshot", d.SnapshotID, "err", d.Error)
+		if strings.Contains(d.Error, store.ErrBlobStoreFull.Error()) {
+			// Not failed: the layer waits on its node, and uploadStranded asks
+			// for it until there is room.
+			s.serverDriveFull()
+			_, _ = s.DB.Exec(`UPDATE saved_snapshots SET error='waiting: the drive of the server is full; it is stored once there is room' WHERE pending_snapshot_id=? AND status='saving'`, d.SnapshotID)
+			return
+		}
 		// Only the node that runs the sandbox, or holds the layer, reports
 		// its failure (bugs-r8-sonnet 4).
 		if ev.SandboxID != "" {

@@ -21,8 +21,10 @@ import (
 // proto.DiskSizesPerGiB times the space still left, so fewer start as they
 // grow. Past the limit nothing is stopped or deleted; only new sandboxes stay
 // out. A resume whose layers are all here needs no new space and only has to
-// fit above `disk-reserve` (Capacity.ResumeDiskGiB). A VM that fills the drive
-// anyway is paused by QEMU (ENOSPC), not corrupted.
+// fit above `disk-reserve` (Capacity.ResumeDiskGiB). With little room left the
+// server erases copies here that it stores itself (Capacity.DiskShortGiB).
+// Should the drive get full all the same, because its owner fills it, the
+// driver pauses the VMs that write until there is room (vm/qemu/diskguard.go).
 
 const (
 	defaultDiskReserveGiB = 10
@@ -30,6 +32,7 @@ const (
 	minNewGiB             = 13      // ... and a new sandbox: the smallest disk, 51 GiB, / DiskSizesPerGiB
 	anyDiskGiB            = 1 << 20 // more than all sandbox sizes together
 	diskStateTTL          = 10 * time.Second
+	maxGuardGiB           = 40 // of disk-reserve that the driver's pauses go by
 )
 
 // DiskState is the node's real disk accounting (status UI, admission).
@@ -41,6 +44,7 @@ type DiskState struct {
 	HeadroomBytes int64 `json:"headroomBytes"` // real space left below the limit
 	// Full: why no new sandbox fits ("" while one does).
 	Full string `json:"full,omitempty"`
+	err  error  // the drive did not say how much is free
 }
 
 // leftGiB is the space left below the limit in the whole GiB everybody sees:
@@ -70,7 +74,10 @@ func (n *Node) Disk() DiskState {
 		go func() {
 			ds := MeasureDisk(n.config())
 			n.diskMu.Lock()
-			n.disk, n.diskAt, n.diskBusy = ds, time.Now(), false
+			if ds.err == nil { // else the last answer is the better one
+				n.disk = ds
+			}
+			n.diskAt, n.diskBusy = time.Now(), false
 			n.diskMu.Unlock()
 		}()
 	}
@@ -80,8 +87,8 @@ func (n *Node) Disk() DiskState {
 // MeasureDisk works out the disk accounting for c. It walks the data dir.
 func MeasureDisk(c Config) DiskState {
 	used := dirSize(c.DataDir)
-	free, _ := dataDirFree(c.DataDir)
-	ds := DiskState{UsedBytes: used, FreeBytes: int64(free), ReserveGiB: c.DiskReserve()}
+	free, err := dataDirFree(c.DataDir)
+	ds := DiskState{UsedBytes: used, FreeBytes: int64(free), ReserveGiB: c.DiskReserve(), err: err}
 	limit := int64(c.DiskGiB) << 30
 	if limit <= 0 {
 		limit = (ds.FreeBytes + used) / 2
@@ -106,6 +113,9 @@ func (n *Node) capacity() (proto.Capacity, DiskState) {
 	cp.DiskGiB = max(1000, int(ds.LimitBytes>>30)*proto.DiskSizesPerGiB)
 	if ds.room() >= minDiskHeadroom {
 		cp.ResumeDiskGiB = anyDiskGiB
+	}
+	if left := min(ds.LimitBytes-ds.UsedBytes, ds.room()); left < minDiskHeadroom && ds.err == nil {
+		cp.DiskShortGiB = int((2*minDiskHeadroom - left + 1<<30 - 1) >> 30) // room again, and then some
 	}
 	return cp, ds
 }

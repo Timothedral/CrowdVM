@@ -360,6 +360,9 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 		m["securing"] = true // removing a previous owner's credentials before ready
 	}
 	waitingJSON(sb, m)
+	if sb.pausedReason() != "" {
+		m["statusMessage"] = s.pausedText(sb)
+	}
 	hydrationJSON(sb, m)
 	for _, h := range s.Hooks.SandboxJSON {
 		h(sb, m)

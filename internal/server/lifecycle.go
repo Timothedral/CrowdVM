@@ -787,6 +787,10 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 	if sb.State == api.StateError && sb.Error == "node_offline" && s.nodes.get(nodeID) == nil {
 		return // a late report of the connection that broke: it says nothing about now
 	}
+	if st.Paused != "" {
+		s.pausedByNode(sb, st.Paused)
+		return
+	}
 	now := store.Now()
 	switch st.State {
 	case proto.VMRunning:
@@ -1439,13 +1443,15 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		s.finishStop(sb, op, "", false)
 		return
 	}
-	// One layer id per stop, kept across attempts and server restarts: after
-	// a 404 the node stopped the VM for this stop exactly when it holds that
-	// layer (opus-22 B1/B2).
+	// After a 404 the node stopped the VM for this stop exactly when it holds
+	// that layer (opus-22 B1/B2).
 	snapID := op.SnapshotID
 	if snapID == "" { // a stop from before 0.1.5
 		snapID = api.NewID(api.PrefixSnapshot, 20)
-		_, _ = s.DB.Exec(`UPDATE stops SET snapshot_id=? WHERE id=?`, snapID, op.ID)
+		if _, err := s.DB.Exec(`UPDATE stops SET snapshot_id=? WHERE id=?`, snapID, op.ID); err != nil {
+			fail(err.Error())
+			return
+		}
 	}
 	var ref proto.SnapshotRef
 	errored, _ := sb.Extra["stopErrored"].(bool)
@@ -1510,7 +1516,7 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		return
 	}
 	if err := s.recordSnapshot(sb, ref, node.ID, "stop"); err != nil {
-		fail(err.Error())
+		fail(err.Error()) // likewise: finished now, the next start would take the older save
 		return
 	}
 	s.finishStop(sb, op, ref.ID, false)
@@ -1679,7 +1685,7 @@ AND ((s.state='archiving' AND st.status IN ('failing','pending','completed')) OR
 	s.rebuildLost()
 	s.reapHolds()
 	// Boot timeout (boots waiting for capacity have their own deadline).
-	rows, err = s.DB.Query(`SELECT id FROM sandboxes WHERE deleted_at IS NULL AND node_id IS NOT NULL AND state IN ('provisioning','provisioned','cloning') AND updated_at<?`, now-int64(20*time.Minute/time.Millisecond))
+	rows, err = s.DB.Query(`SELECT id FROM sandboxes WHERE deleted_at IS NULL AND node_id IS NOT NULL AND state IN ('provisioning','provisioned','cloning') AND updated_at<? AND COALESCE(health_reason,'')<>?`, now-int64(20*time.Minute/time.Millisecond), proto.PausedDiskFull)
 	if err == nil {
 		var ids []string
 		for rows.Next() {

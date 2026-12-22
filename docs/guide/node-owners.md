@@ -127,11 +127,18 @@ The limit keeps new sandboxes out; it never stops or deletes one. A sandbox star
 and grows as it writes, so fewer start as the space runs out: the disk sizes of running
 sandboxes may add up to 4 times the space still left. If all of them fill their disks,
 CrowdVM can pass its limit. A stopped sandbox whose disk is still on your node may resume
-there even over the limit, because that takes no new space.
+there even over the limit, because that takes no new space. With less than 2 GiB left,
+disks of stopped sandboxes that the server also has are erased from your drive, the
+longest stopped first.
 
 CrowdVM also starts and downloads nothing that would leave less than `disk-reserve`
 (default 10G) free on the drive. When that is less than your limit allows, the shown
 limit drops to what the drive can give.
+
+Should your drive get full all the same, CrowdVM stops filling it. Below half of
+`disk-reserve` (of 40G when it is larger) the node pauses the sandboxes that keep writing,
+below a quarter every one that writes. You get a notice, and they go on by themselves,
+where they were, once three quarters of it are free again.
 
 Sandboxes give back the space they free. Their agent runs `fstrim` about once an hour,
 and QEMU then releases those blocks in the sandbox's disk file. Your drive learns that

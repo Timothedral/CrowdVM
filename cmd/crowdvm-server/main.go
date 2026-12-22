@@ -185,6 +185,7 @@ func serve(args []string) error {
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 30 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go srv.DB.KeepRoom(ctx, log.Warn)
 	errc := make(chan error, 1)
 	go func() {
 		ln, err := mux.Listen(ctx, *listen)

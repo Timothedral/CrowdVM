@@ -156,6 +156,8 @@ func (s *Server) guestReady(ctx context.Context, sb *Sandbox) (*Sandbox, error) 
 		return nil, err
 	}
 	switch {
+	case sb.pausedReason() != "" && (sb.Usable() || sb.starting()):
+		return nil, s.pausedErr(sb)
 	case sb.Usable():
 		if err := s.checkGuestVersion(sb); err != nil {
 			return nil, err
@@ -188,7 +190,7 @@ func (s *Server) handleGuest(c *Ctx, rest string) error {
 	}
 	// History, processes and agent events of a sandbox that does not run
 	// come from the coordinator's copy (feat_history.go).
-	if (c.R.Method == http.MethodGet || c.R.Method == http.MethodHead) && !sb.Usable() && storedRoute(rest) {
+	if (c.R.Method == http.MethodGet || c.R.Method == http.MethodHead) && (!sb.Usable() || sb.pausedReason() != "") && storedRoute(rest) {
 		return s.serveStored(c, sb, rest)
 	}
 	// Teammates read command history from the server's copy, which knows

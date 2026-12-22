@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ type fakeGuest struct {
 	cloning bool   // /v1/health says reposCloning
 	adopted string // sandbox id after POST /v1/internal/adopt (warm pool)
 	bodies  map[string]string
+	noStop  atomic.Bool // prepare-stop fails
 }
 
 func newFakeGuest(t *testing.T) *fakeGuest {
@@ -71,7 +73,11 @@ func newFakeGuest(t *testing.T) *fakeGuest {
 		<-r.Context().Done()
 	}))
 	m.HandleFunc("POST /v1/internal/sync", auth(func(w http.ResponseWriter, r *http.Request) {}))
-	m.HandleFunc("POST /v1/internal/prepare-stop", auth(func(w http.ResponseWriter, r *http.Request) {}))
+	m.HandleFunc("POST /v1/internal/prepare-stop", auth(func(w http.ResponseWriter, r *http.Request) {
+		if g.noStop.Load() {
+			http.Error(w, "no room", 500)
+		}
+	}))
 	m.HandleFunc("PUT /v1/internal/firewall", auth(func(w http.ResponseWriter, r *http.Request) {}))
 	m.HandleFunc("POST /v1/internal/adopt", auth(func(w http.ResponseWriter, r *http.Request) {
 		var cfg proto.GuestConfig
@@ -149,6 +155,8 @@ type fakeDriver struct {
 	mu        sync.Mutex
 	vms       map[string]*fakeVM
 	starts    []proto.VMSpec
+
+	paused, once atomic.Bool // a full drive paused its VMs; Unpause was called
 }
 
 func newFakeDriver(t *testing.T, g *fakeGuest) *fakeDriver {
@@ -156,6 +164,15 @@ func newFakeDriver(t *testing.T, g *fakeGuest) *fakeDriver {
 }
 
 func (d *fakeDriver) Name() string { return "fake" }
+
+// Unpause, SetKeepFree: vm.DiskPauser. paused: a full drive paused its VMs.
+func (d *fakeDriver) Unpause(_ context.Context, _ string, on bool) bool {
+	if on {
+		d.once.Store(true)
+	}
+	return d.paused.Load()
+}
+func (d *fakeDriver) SetKeepFree(func() int64) {}
 
 // Lazy chains (LIFE-013): enabled with lazy; StartLazy reads the first
 // bytes of every remote layer through its URL.
@@ -288,7 +305,11 @@ func (d *fakeDriver) Status(id string) (proto.VMStatus, bool) {
 	if !ok {
 		return proto.VMStatus{}, false
 	}
-	return v.status, true
+	st := v.status
+	if d.paused.Load() {
+		st.Paused, st.GuestReady = proto.PausedDiskFull, false
+	}
+	return st, true
 }
 
 func (d *fakeDriver) List() []proto.VMStatus { return nil }

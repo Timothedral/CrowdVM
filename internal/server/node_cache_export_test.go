@@ -9,6 +9,9 @@ import (
 // EvictStoppedCopies runs the node cache eviction pass (tests).
 func (s *Server) EvictStoppedCopies() { s.evictStoppedCopies(context.Background()) }
 
+// EvictForSpace runs the clean-up for nodes with a nearly full drive (tests).
+func (s *Server) EvictForSpace() { s.evictForSpace(context.Background()) }
+
 // ExpireBootGrants simulates the expiry of a boot's layer protection (tests).
 func (s *Server) ExpireBootGrants(nodeID, head string) {
 	for _, id := range s.snapshotChain(head) {

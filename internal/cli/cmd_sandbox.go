@@ -372,7 +372,7 @@ func (a *App) listCmd() *cobra.Command {
 				if s.Visibility != "" && s.Team != nil {
 					vis = s.Visibility
 				}
-				row := []string{s.ID, displayState(s.State), s.Type, s.Name, ago(s.CreatedAt)}
+				row := []string{s.ID, stateAndHealth(s), s.Type, s.Name, ago(s.CreatedAt)}
 				if showLabels {
 					row = append(row, formatLabels(s.Labels))
 				}
@@ -447,6 +447,17 @@ func arg0(args []string) string {
 	return ""
 }
 
+// stateAndHealth is the sandbox's state and, when something is wrong, what.
+func stateAndHealth(s client.Sandbox) string {
+	switch {
+	case strings.HasPrefix(s.HealthReason, "node_disk_"):
+		return "paused (" + s.HealthReason + ")"
+	case s.Health == "degraded":
+		return displayState(s.State) + " (degraded: " + s.HealthReason + ")"
+	}
+	return displayState(s.State)
+}
+
 func (a *App) printSandbox(s *client.Sandbox) {
 	line := func(k string, v any) {
 		if str := fmt.Sprint(v); str != "" && str != "<nil>" {
@@ -455,11 +466,7 @@ func (a *App) printSandbox(s *client.Sandbox) {
 	}
 	line("id", s.ID)
 	line("name", s.Name)
-	st := displayState(s.State)
-	if s.Health == "degraded" {
-		st += " (degraded: " + s.HealthReason + ")"
-	}
-	line("state", st)
+	line("state", stateAndHealth(*s))
 	if s.WaitingForCapacity {
 		line("waiting", "for capacity (waitingForCapacity: true)")
 	}

@@ -1,0 +1,156 @@
+package server_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crowdvm/crowdvm/internal/proto"
+	"github.com/crowdvm/crowdvm/internal/server/servertest"
+)
+
+// A sandbox that its node paused for a full drive says so everywhere, calls into
+// it are answered at once, and it recovers by itself.
+func TestPausedSandboxSaysWhy(t *testing.T) {
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{Name: "attic"})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	n.SetPaused(id, proto.PausedDiskFull)
+	r := env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.healthReason", 5*time.Second, proto.PausedDiskFull)
+	if m := r.Str("sandbox.statusMessage"); r.Str("sandbox.state") != "ready" || !strings.Contains(m, "attic is nearly full") {
+		t.Fatalf("sandbox: %s", r)
+	}
+	start := time.Now()
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/commands", map[string]any{"command": "true"}); r.Status != 409 || r.Code() != "sandbox_paused" ||
+		!strings.Contains(r.Str("error.message"), "attic is nearly full") || time.Since(start) > 2*time.Second {
+		t.Fatalf("exec: %s", r)
+	}
+	for _, kind := range []string{proto.PausedDiskFull, "node_drive_full"} { // for the sandbox's owner and for the node's
+		var k int
+		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM notices WHERE kind=? AND message LIKE '%attic%'`, kind).Scan(&k)
+		if k != 1 {
+			t.Errorf("%d notices of kind %s", k, kind)
+		}
+	}
+	n.SetPaused(id, "")
+	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.health", 5*time.Second, "ok")
+	env.Eventually("calls get through again", func() bool { // a heartbeat from before may still say paused
+		return env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/commands", map[string]any{"command": "true"}).Code() != "sandbox_paused"
+	})
+}
+
+// The database refuses one write of a stop (a full drive): the stop is tried
+// again and ends with the newest disk, never with an older save.
+func TestStopSurvivesFailedWrites(t *testing.T) {
+	for name, writes := range map[string][]string{
+		"layer": {`INSERT ON snapshots`},
+		"head":  {`UPDATE OF head_snapshot_id ON sandboxes`},
+		"end":   {`UPDATE OF stopped_at ON sandboxes`},
+		"all":   {`UPDATE ON stops`, `INSERT ON snapshots`, `UPDATE ON sandboxes`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, a, _, id, save := awayEnv(t, servertest.NodeOptions{})
+			env.Eventually("degraded", func() bool { // no save before the stop, which would be refused first
+				a.SetVMState(id, proto.VMRunning, false, "")
+				return env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.health") == "degraded"
+			})
+			exec := func(sql string) {
+				t.Helper()
+				if _, err := env.S.DB.Exec(sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, w := range writes {
+				// Once the stop is on its way: a request that cannot be stored is an error to its caller.
+				exec(fmt.Sprintf(`CREATE TRIGGER refuse%d BEFORE %s WHEN EXISTS (SELECT 1 FROM sandboxes WHERE state='archiving') BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`, i, w))
+			}
+			if r := env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", nil); r.Status != 202 {
+				t.Fatalf("stop: %s", r)
+			}
+			env.Eventually("the node stopped it", func() bool { _, ok := a.VM(id); return !ok })
+			time.Sleep(300 * time.Millisecond)
+			if r := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.state") == "archived" {
+				t.Fatalf("stopped although the database does not know its newest disk: %s", r)
+			}
+			for i := range writes {
+				exec(fmt.Sprintf(`DROP TRIGGER refuse%d`, i))
+			}
+			env.WaitFor(env.AdminKey, "/api/v1/sandboxes/"+id, "sandbox.state", 15*time.Second, "archived")
+			h := head(env, id)
+			var kind string
+			_ = env.S.DB.QueryRow(`SELECT kind FROM snapshots WHERE id=?`, h).Scan(&kind)
+			if h == save || kind != "stop" {
+				t.Fatalf("the stop ended with %s (%s), the older save is %s", h, kind, save)
+			}
+		})
+	}
+}
+
+// Under a full drive a node's copies of stopped sandboxes go before their time,
+// the longest stopped first and no more than needed; other nodes keep theirs.
+func TestEvictForSpace(t *testing.T) {
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{Name: "n1"})
+	key := env.AdminKey
+	// Whatever the fake node reports: a layer holds 3 GiB.
+	if _, err := env.S.DB.Exec(`CREATE TRIGGER size AFTER UPDATE OF size_bytes ON snapshots WHEN NEW.size_bytes<>3<<30 BEGIN UPDATE snapshots SET size_bytes=3<<30 WHERE id=NEW.id; END`); err != nil {
+		t.Fatal(err)
+	}
+	var heads []string
+	for i := range 2 {
+		id := createSandbox(t, env, key, map[string]any{"noEnv": true})
+		env.WaitState(key, id, "ready")
+		env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+		env.WaitState(key, id, "archived")
+		env.Eventually("stored", func() bool {
+			var ok bool
+			_ = env.S.DB.QueryRow(`SELECT verified_at IS NOT NULL FROM snapshots WHERE id=?`, head(env, id)).Scan(&ok)
+			return ok
+		})
+		if _, err := env.S.DB.Exec(`UPDATE snapshots SET size_bytes=1 WHERE id=?`, head(env, id)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.S.DB.Exec(`UPDATE sandboxes SET stopped_at=stopped_at-? WHERE id=?`, 60000*(1-i), id); err != nil {
+			t.Fatal(err)
+		}
+		env.S.ExpireBootGrants(n.ID, head(env, id))
+		heads = append(heads, head(env, id))
+	}
+	env.S.EvictForSpace()
+	if !n.HasSnapshot(heads[0]) {
+		t.Fatal("erased although the drive has room")
+	}
+	c := proto.Capacity{VCPU: 8, MemoryMiB: 16384, DiskGiB: 0, MaxSandboxes: 8, DiskShortGiB: 2}
+	n.SetCapacity(c)
+	env.Eventually("the server knows", func() bool {
+		r, err := env.S.NodeByID(n.ID)
+		return err == nil && r.Info.Capacity.DiskShortGiB == 2
+	})
+	env.S.EvictForSpace()
+	if n.HasSnapshot(heads[0]) || !n.HasSnapshot(heads[1]) {
+		t.Fatalf("copies left: older %v (want none), newer %v (want kept)", n.HasSnapshot(heads[0]), n.HasSnapshot(heads[1]))
+	}
+}
+
+// The server has no room for a save: it waits, it does not fail.
+func TestSaveWaitsForRoomOnTheServer(t *testing.T) {
+	env := servertest.New(t)
+	env.StartNode(servertest.NodeOptions{NoUpload: true, SnapshotUploadError: "upload snapshot x: http 507: server blob store is full: 0.50 GiB free"})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	if r := env.Do(key, "POST", "/api/v1/saved-snapshots", map[string]any{"sandboxId": id, "name": "big"}); r.Status != 202 {
+		t.Fatalf("save: %s", r)
+	}
+	env.Eventually("the administrator is told", func() bool {
+		var k int
+		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM notices WHERE kind='server_drive_full'`).Scan(&k)
+		return k == 1
+	})
+	if r := env.Do(key, "GET", "/api/v1/saved-snapshots/big", nil); r.Str("snapshot.status") != "saving" {
+		t.Fatalf("save: %s", r)
+	}
+}

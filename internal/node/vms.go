@@ -124,9 +124,9 @@ func (n *Node) setState(r *vmRec, mut func(s *proto.VMStatus)) {
 	r.status.GPU = gpuOf(r.spec)
 	st := r.status
 	n.mu.Unlock()
-	if old.State != st.State || old.GuestReady != st.GuestReady || old.Error != st.Error ||
+	if old.State != st.State || old.Paused != st.Paused || old.GuestReady != st.GuestReady || old.Error != st.Error ||
 		old.GuestVersion != st.GuestVersion || old.Hydrating != st.Hydrating || !maps.Equal(old.Direct, st.Direct) {
-		n.log.Info("vm state", "sandbox", r.id, "state", st.State, "ready", st.GuestReady, "err", st.Error)
+		n.log.Info("vm state", "sandbox", r.id, "state", st.State, "ready", st.GuestReady, "paused", st.Paused, "err", st.Error)
 		n.emit(r.id, proto.EvVMState, st)
 	}
 }
@@ -461,7 +461,16 @@ func (n *Node) onDriverStatus(st proto.VMStatus) {
 			}
 			ready = false
 		}
-		s.State, s.GuestReady, s.Error = st.State, ready, st.Error
+		if st.Paused == proto.PausedDiskError && s.Paused != st.Paused && !r.spec.NoSnapshots {
+			// The drive refuses a spot of the disk file. A layer on top gives
+			// the disk a new file, and the repeated write goes there.
+			go func() {
+				if _, err := n.SnapshotVM(vm.WithoutQuiesce(n.ctx), r.id, ""); err != nil {
+					n.log.Warn("no new disk file for a sandbox whose writes fail", "sandbox", r.id, "err", err)
+				}
+			}()
+		}
+		s.State, s.GuestReady, s.Error, s.Paused = st.State, ready, st.Error, st.Paused
 		if !st.StartedAt.IsZero() {
 			s.StartedAt = st.StartedAt
 		}
@@ -564,10 +573,21 @@ func (n *Node) StopVM(ctx context.Context, id string, req proto.StopRequest) (pr
 		req.SnapshotID = api.NewID(api.PrefixSnapshot, 20)
 	}
 	n.setState(r, func(s *proto.VMStatus) { s.State = proto.VMStopping })
+	// Paused for a full drive: what its guest had not written yet would be
+	// lost, so it runs once more to save it. Without room for that the stop
+	// fails and is tried again; force does without.
+	dp, _ := n.drv.(vm.DiskPauser)
+	paused := dp != nil && dp.Unpause(ctx, id, true)
+	if dp != nil {
+		defer dp.Unpause(context.Background(), id, false)
+	}
 	// Boat stop: pre-stop hook, docker stop, cleanup, sync, freeze; the
 	// guest's last events (command output flush) are forwarded before the
 	// VM halts. The driver then halts it without an OS shutdown.
-	n.prepareStop(ctx, r, req.Force)
+	if ok := n.prepareStop(ctx, r, req.Force || paused); !ok && paused && !req.Force {
+		n.setState(r, func(s *proto.VMStatus) { s.State, s.GuestReady = proto.VMRunning, false })
+		return proto.SnapshotRef{}, errDrivePaused
+	}
 	n.stopWatch(r)
 	ref, err := n.drv.Stop(ctx, id, req.SnapshotID, true)
 	if err != nil {
@@ -603,14 +623,18 @@ var (
 	eventDrainMax            = 3 * time.Second
 )
 
+// errDrivePaused: a stop, save or restart of a sandbox that is paused because
+// the drive is nearly full.
+var errDrivePaused = errors.New("this node's drive is nearly full and the sandbox is paused; it goes on by itself once there is room")
+
 // prepareStop runs the guest's prepare-stop and then waits until its event
-// stream has gone quiet. A guest that is not known to answer (degraded,
+// stream has gone quiet; false: the guest did not do it. A guest that is not known to answer (degraded,
 // still booting) gets a short forced prepare-stop: no hook and no Docker
 // stop, but its filesystems are still cleaned, synced and frozen.
-func (n *Node) prepareStop(ctx context.Context, r *vmRec, force bool) {
+func (n *Node) prepareStop(ctx context.Context, r *vmRec, force bool) bool {
 	addr, err := n.drv.GuestAddr(r.id)
 	if err != nil {
-		return
+		return false
 	}
 	n.mu.Lock()
 	healthy := !r.unhealthy
@@ -619,7 +643,7 @@ func (n *Node) prepareStop(ctx context.Context, r *vmRec, force bool) {
 	timeout := prepareStopTimeout
 	if !healthy || st.State != proto.VMRunning || !st.GuestReady {
 		if _, ok := n.probeGuest(ctx, r, unreadyProbeTimeout); !ok {
-			return // hung or not booted: nothing would answer
+			return false // hung or not booted: nothing would answer
 		}
 		force = true
 	}
@@ -634,8 +658,9 @@ func (n *Node) prepareStop(ctx context.Context, r *vmRec, force bool) {
 	t0 := time.Now()
 	resp, err := doReq(cctx, &http.Client{Transport: n.guestHTTP}, "POST", "http://"+addr+"/v1/internal/prepare-stop", jsonBody(body), hdr)
 	cancel()
+	done := err == nil
 	if err != nil {
-		n.log.Warn("guest prepare-stop failed; stopping anyway", "sandbox", r.id, "err", err)
+		n.log.Warn("guest prepare-stop failed", "sandbox", r.id, "err", err)
 	} else {
 		resp.Body.Close()
 		n.log.Info("guest prepared for stop", "sandbox", r.id, "took", time.Since(t0).Round(time.Millisecond))
@@ -648,9 +673,10 @@ func (n *Node) prepareStop(ctx context.Context, r *vmRec, force bool) {
 		idle := time.Since(r.lastEvent)
 		n.mu.Unlock()
 		if idle >= eventDrainIdle || !sleepCtx(ctx, 50*time.Millisecond) {
-			return
+			break
 		}
 	}
+	return done
 }
 
 // SnapshotVM takes a live snapshot and uploads it in the background.
@@ -661,6 +687,12 @@ func (n *Node) SnapshotVM(ctx context.Context, id, snapID string) (proto.Snapsho
 	}
 	r.op.Lock()
 	defer r.op.Unlock()
+	n.mu.Lock()
+	full := r.status.Paused == proto.PausedDiskFull
+	n.mu.Unlock()
+	if full { // the guest could not sync: the copy would lack its newest writes
+		return proto.SnapshotRef{}, errDrivePaused
+	}
 	periodic := snapID == "" // the server records the others itself
 	if periodic {
 		snapID = api.NewID(api.PrefixSnapshot, 20)
@@ -702,6 +734,12 @@ func (n *Node) RestartVM(ctx context.Context, id string) (proto.VMStatus, error)
 	}
 	r.op.Lock()
 	defer r.op.Unlock()
+	n.mu.Lock()
+	full := r.status.Paused == proto.PausedDiskFull
+	n.mu.Unlock()
+	if full { // it would lose what the guest had not written, for nothing
+		return proto.VMStatus{}, errDrivePaused
+	}
 	if err := n.drv.Restart(ctx, id); err != nil {
 		return proto.VMStatus{}, err
 	}

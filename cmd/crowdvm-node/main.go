@@ -633,7 +633,9 @@ func printStatus(w io.Writer, s node.Status, running bool, ui string) {
 		fmt.Fprintln(tw, "\nSANDBOX\tSTATE\tSIZE\tWRITTEN\tDIRECT")
 		for _, v := range s.VMs {
 			st := v.State
-			if v.Error != "" {
+			if v.Paused != "" {
+				st = "paused (" + v.Paused + ")"
+			} else if v.Error != "" {
 				st += " (" + v.Error + ")"
 			}
 			written := "-"

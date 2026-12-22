@@ -208,6 +208,18 @@ per-command cgroups under the delegated transient unit
    (`Capacity.ResumeDiskGiB`; 0 from older nodes). Downloads that would eat into
    the reserve fail. `Capacity.DiskGiB` is only read from nodes, and by servers,
    before 0.1.6.
+   With less than 2 GiB left below the limit the server erases copies of stopped
+   sandboxes on the node that it stores itself (`Capacity.DiskShortGiB`), longest
+   stopped first.
+   **A drive that gets full** (R = `disk-reserve`, at most 40 GiB): below R/2 free
+   the driver pauses a VM that wrote R/32 since, below R/4 any VM that writes;
+   they go on by themselves at 3/4 R (`vm/qemu/diskguard.go`). `VMStatus.Paused`
+   carries the reason; the sandbox shows `degraded` with `node_disk_full`, and
+   calls into it answer `409 sandbox_paused`. A stop of a paused VM lets its
+   guest write what it holds first and is tried again when that has no room.
+   QEMU pauses at a write that fails all the same (`werror=stop` on Windows,
+   where a full drive is no ENOSPC); if it keeps failing with room on the drive,
+   the reason is `node_disk_error` and a snapshot gives the disk a new file.
 
 ### Disks, snapshots, forks
 

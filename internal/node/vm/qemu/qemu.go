@@ -133,7 +133,9 @@ type Driver struct {
 	changed  chan struct{} // closed and replaced on every state change
 	notify   func(proto.VMStatus)
 	ticket   func(ctx context.Context, id string) (*proto.GuestChannel, error)
-	fds      *fdStore // nil: path sockets (no systemd fd store)
+	keep     func() int64 // free space the owner wants kept (diskguard.go)
+	fds      *fdStore     // nil: path sockets (no systemd fd store)
+	guards   sync.WaitGroup
 }
 
 var (
@@ -147,6 +149,7 @@ var (
 	_ vm.Renamer       = (*Driver)(nil)
 	_ vm.Reticketer    = (*Driver)(nil)
 	_ vm.PIDer         = (*Driver)(nil)
+	_ vm.DiskPauser    = (*Driver)(nil)
 )
 
 // vmRecord is persisted as vms/<id>/vm.json (0600: holds the guest token).
@@ -202,6 +205,8 @@ type run struct {
 	waitErr    error             // set before exited closes
 	net        *netstack.Network // nil with slirp
 	mergeAfter time.Time         // no live merge before this (machine.op held)
+	pausedAt   atomic.Int64      // when guardDisk last found it paused (unix ms)
+	saving     atomic.Bool       // its stop is flushing the guest (Unpause)
 }
 
 func (r *run) closeNet() {
@@ -316,11 +321,13 @@ func (d *Driver) SetReticket(fn func(context.Context, string) (*proto.GuestChann
 	d.ticket = fn
 	d.mu.Unlock()
 }
+func (d *Driver) SetKeepFree(fn func() int64) { d.mu.Lock(); d.keep = fn; d.mu.Unlock() }
 
 // Close releases QMP connections. VMs keep running; a new Driver adopts them.
 func (d *Driver) Close() error {
 	d.closed.Store(true)
 	d.cancel()
+	d.guards.Wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, m := range d.vms {
@@ -614,14 +621,15 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 	defer m.op.Unlock()
 	d.mu.Lock()
 	r, ready, rec := m.run, m.st.GuestReady, m.rec
+	paused := m.st.Paused != ""
 	d.mu.Unlock()
 	if r == nil || !r.alive() {
 		return proto.SnapshotRef{}, fmt.Errorf("%s: %w", id, vm.ErrNotRunning)
 	}
 	// Compaction first (block-stream runs while the guest keeps working);
-	// not across a lazy graph.
+	// not across a lazy graph, nor onto a drive that refuses writes.
 	step := mergeStep{parent: rec.Parent}
-	if !rec.LazyGraph {
+	if !rec.LazyGraph && !paused {
 		if step, err = d.planMerge(rec.Parent, rec.ImageID); err != nil {
 			return proto.SnapshotRef{}, err
 		}
@@ -652,7 +660,7 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 			d.opt.Logf("qemu: %s sync before snapshot: %v", id, err)
 		}
 	}
-	wr, wrOK := d.writeOps(ctx, r)
+	wr, _, wrOK := d.writes(ctx, r)
 	newRel := "disks/" + id + "-" + randHex(4) + ".qcow2"
 	mode := "absolute-paths"
 	if rec.LazyGraph {
@@ -734,7 +742,7 @@ func (d *Driver) mergeLive(ctx context.Context, r *run, id string, step mergeSte
 // absorbs (they go only after the merge).
 func (d *Driver) mergeFits(step mergeStep) error {
 	free, err := dataDirFree(d.opt.DataDir)
-	if err == nil && uint64(step.bytes)+ioErrorFree > free {
+	if err == nil && uint64(step.bytes)+max(d.keepFree(), ioErrorFree) > free {
 		return fmt.Errorf("they hold %d MiB and the disk has only %d MiB free", step.bytes>>20, free>>20)
 	}
 	return nil
@@ -742,26 +750,28 @@ func (d *Driver) mergeFits(step mergeStep) error {
 
 var dataDirFree = bench.DataDirFree // replaced in tests
 
-// writeOps returns the guest's write+discard request count on its disk.
-func (d *Driver) writeOps(ctx context.Context, r *run) (int64, bool) {
+// writes returns the guest's write+discard request count on its disk, and the
+// bytes written.
+func (d *Driver) writes(ctx context.Context, r *run) (ops, bytes int64, ok bool) {
 	var stats []struct {
 		Device string `json:"device"`
 		Stats  struct {
 			Wr    int64 `json:"wr_operations"`
 			Unmap int64 `json:"unmap_operations"`
+			Bytes int64 `json:"wr_bytes"`
 		} `json:"stats"`
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if r.q.cmd(ctx, "query-blockstats", nil, &stats) != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	for _, s := range stats {
 		if s.Device == "disk0" {
-			return s.Stats.Wr + s.Stats.Unmap, true
+			return s.Stats.Wr + s.Stats.Unmap, s.Stats.Bytes, true
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 // DiskChanged reports whether the guest wrote to its disk since the last
@@ -781,7 +791,7 @@ func (d *Driver) DiskChanged(id string) (bool, error) {
 	if r == nil || !r.alive() || last < 0 {
 		return true, nil
 	}
-	wr, ok := d.writeOps(d.ctx, r)
+	wr, _, ok := d.writes(d.ctx, r)
 	return !ok || wr != last, nil
 }
 
@@ -1106,9 +1116,19 @@ func (d *Driver) saveRec(m *machine) {
 }
 
 func (d *Driver) setState(m *machine, state, msg string) {
+	d.update(m, func() {
+		m.st.State, m.st.Error = state, msg
+		if state == proto.VMError || state == proto.VMStopped {
+			m.st.Paused = "" // it is gone, not waiting for room
+		}
+	})
+}
+
+// update changes m.st (Driver.mu held in change) and reports it.
+func (d *Driver) update(m *machine, change func()) {
 	d.mu.Lock()
-	m.st.State, m.st.Error = state, msg
-	m.st.GuestReady = state == proto.VMRunning
+	change()
+	m.st.GuestReady = m.st.State == proto.VMRunning && m.st.Paused == ""
 	m.st.StartedAt = m.rec.StartedAt
 	st, fn := m.st, d.notify
 	close(d.changed)
@@ -1328,6 +1348,7 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	m.rec.StartedAt = time.Now().UTC()
 	m.run = r
 	m.snapWr = -1
+	m.st.Paused = ""
 	d.mu.Unlock()
 	d.saveRec(m)
 	d.setState(m, proto.VMStarting, "")
@@ -1487,7 +1508,7 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		nic += fmt.Sprintf(",mac=%s,host_mtu=%d", netstack.GuestMAC, netstack.DefaultMTU)
 	}
 	throttle := d.throttle(rec.Spec.Size.VCPU)
-	drive := "file=" + esc(d.store.abs(rec.Disk)) + ",if=none,id=disk0,format=qcow2,discard=unmap,detect-zeroes=unmap" + d.disk.drive() + throttle
+	drive := "file=" + esc(d.store.abs(rec.Disk)) + ",if=none,id=disk0,format=qcow2,discard=unmap,detect-zeroes=unmap" + werrorArg + d.disk.drive() + throttle
 	dev := "virtio-blk-pci,drive=disk0,bootindex=1"
 	if d.iothread {
 		// A dedicated iothread: disk I/O no longer queues behind QMP and the
@@ -1602,41 +1623,8 @@ func (d *Driver) watch(m *machine, r *run) {
 		}
 	}()
 	go d.waitBoot(m, r)
-	go d.resumeOnSpace(m, r)
+	d.guards.Go(func() { d.guardDisk(m, r) })
 }
-
-// resumeOnSpace continues a VM that qemu paused on a write error (werror
-// defaults to "enospc": a full host disk stops the VM instead of failing
-// the guest's writes) once the data dir has room again. Without it the VM
-// stayed paused until a power-cycle, and its sandbox looked hung.
-func (d *Driver) resumeOnSpace(m *machine, r *run) {
-	t := time.NewTicker(ioErrorPoll)
-	defer t.Stop()
-	for {
-		select {
-		case <-r.exited:
-			return
-		case <-t.C:
-		}
-		var st struct{ Status string }
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := r.q.cmd(ctx, "query-status", nil, &st)
-		if err == nil && st.Status == "io-error" {
-			if free, ferr := dataDirFree(d.opt.DataDir); ferr == nil && free >= ioErrorFree {
-				if err = r.q.cmd(ctx, "cont", nil, nil); err == nil {
-					d.opt.Logf("qemu: %s: continued after a disk write error (%d MiB free)", m.id, free>>20)
-				}
-			}
-		}
-		cancel()
-	}
-}
-
-// Poll interval and free space needed to continue a VM paused on ENOSPC.
-var (
-	ioErrorPoll        = 15 * time.Second
-	ioErrorFree uint64 = 2 << 30
-)
 
 // checkFDVMs refuses to start without the fd store while VMs started under it
 // still run: their sockets are only in the store, and adopting them is
@@ -1750,6 +1738,9 @@ func (d *Driver) waitBoot(m *machine, r *run) {
 		ctx, cancel := context.WithTimeout(d.ctx, d.opt.BootTimeout)
 		err = d.guest(m).WaitHealthy(ctx, r.exited)
 		cancel()
+		if err != nil && r.alive() && d.ctx.Err() == nil && time.Since(time.UnixMilli(r.pausedAt.Load())) < d.opt.BootTimeout {
+			continue // paused (guardDisk): it cannot answer, and killing it loses its work
+		}
 		// A copy re-encrypting its disk to its own key before the agent
 		// starts takes minutes per 10 GB: while the console shows it
 		// progressing, the boot gets more time (bugs-r18-opus 3).
@@ -1848,7 +1839,18 @@ func (d *Driver) adoptAll() {
 		r := &run{q: q, proc: proc, exited: make(chan struct{}), launched: time.Now(), log: filepath.Join(dir, "qemu.log")}
 		go func() { <-q.done; close(r.exited) }()
 		if rec.Net == NetNetstack {
-			if err := d.adoptNet(m, r); err != nil {
+			err := d.adoptNet(m, r)
+			if err != nil && r.q.paused(d.ctx) {
+				// qemu notices that the last node is gone, and takes a new one, only
+				// while the VM runs: a few ms are enough.
+				_ = r.q.cmd(d.ctx, "cont", nil, nil)
+				for end := time.Now().Add(5 * time.Second); err != nil && time.Now().Before(end); {
+					time.Sleep(20 * time.Millisecond)
+					err = d.adoptNet(m, r)
+				}
+				_ = r.q.cmd(d.ctx, "stop", nil, nil) // guardDisk lets it go on
+			}
+			if err != nil {
 				d.kill(r)
 				d.forgetFDs(rec.PID) // bugs-r16-sonnet 9
 				m.st.State, m.st.Error = proto.VMError, "guest network not reattached after node restart: "+err.Error()

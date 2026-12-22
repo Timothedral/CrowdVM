@@ -183,6 +183,16 @@ type ChangeTracker interface {
 	DiskChanged(sandboxID string) (bool, error)
 }
 
+// DiskPauser is optionally implemented by drivers that pause VMs while the
+// node's drive is nearly full (VMStatus.Paused). Unpause lets such a VM write
+// again until it is called with on = false, so that its guest can flush before
+// a stop; it reports whether the VM was paused.
+type DiskPauser interface {
+	Unpause(ctx context.Context, sandboxID string, on bool) bool
+	// SetKeepFree: fn returns the free space (bytes) the owner wants kept.
+	SetKeepFree(fn func() int64)
+}
+
 // PIDer is optionally implemented by drivers that run each VM as a host
 // process: PID returns the running VM's process id (0 = none), whose I/O
 // counters the node reports per sandbox.

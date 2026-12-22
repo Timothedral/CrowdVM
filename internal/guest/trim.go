@@ -67,10 +67,10 @@ func (t *trimmer) loop(a *Agent, stop <-chan struct{}) {
 	}
 }
 
-// run trims once unless held.
+// run trims once unless held or already running.
 func (t *trimmer) run() error {
 	t.mu.Lock()
-	if t.held {
+	if t.held || t.proc != nil {
 		t.mu.Unlock()
 		return nil
 	}

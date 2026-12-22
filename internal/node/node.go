@@ -171,6 +171,9 @@ func New(cfg *Config, drv vm.Driver, log *slog.Logger) *Node {
 			}
 		}()
 	}
+	if p, ok := drv.(vm.DiskPauser); ok {
+		p.SetKeepFree(func() int64 { return int64(min(n.config().DiskReserve(), maxGuardGiB)) << 30 })
+	}
 	if rt, ok := drv.(vm.Reticketer); ok {
 		rt.SetReticket(n.reticket)
 	}

@@ -419,6 +419,15 @@ func (n *FakeNode) SetVMState(id, state string, guestReady bool, errMsg string) 
 	}
 }
 
+// SetPaused reports that the node paused a VM (proto.PausedDiskFull) or, with
+// why "", that it goes on.
+func (n *FakeNode) SetPaused(id, why string) {
+	n.mu.Lock()
+	n.vms[id].status.Paused = why
+	n.mu.Unlock()
+	n.SetVMState(id, proto.VMRunning, why == "", "")
+}
+
 // FinishHydration downloads the lazily booted VM's chain and reports
 // hydrating:false (LIFE-013).
 func (n *FakeNode) FinishHydration(id string) error {

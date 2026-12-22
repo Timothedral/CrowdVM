@@ -20,6 +20,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/api"
@@ -148,6 +149,82 @@ func (s *Server) onSandboxUsed(sb *Sandbox) {
 	if billingPause(sb) == pauseStopRefused {
 		if r, _ := sb.Extra["stopReason"].(string); r == "auto_stop" {
 			s.resumeBilling(sb.ID, pauseStopRefused)
+		}
+	}
+}
+
+// pausedReason: why sb's node paused its machine ("" = it did not).
+func (sb *Sandbox) pausedReason() string {
+	if r := sb.HealthReason; r == proto.PausedDiskFull || r == proto.PausedDiskError {
+		return r
+	}
+	return ""
+}
+
+// pausedText says so to people and agents.
+func (s *Server) pausedText(sb *Sandbox) string {
+	name := sb.NodeID
+	if n, err := s.NodeByID(sb.NodeID); err == nil {
+		name = n.Name
+	}
+	why, then := "is nearly full", "It goes on by itself, where it was, as soon as there is room."
+	if sb.pausedReason() == proto.PausedDiskError {
+		why, then = "refuses to write", "CrowdVM keeps trying, and the sandbox goes on once a write works."
+	}
+	return "Paused: the drive of its node " + name + " " + why + ". Nothing is lost. " + then +
+		" To go on now on another node: crowdvm stop " + sb.ID + ", then crowdvm resume " + sb.ID + "."
+}
+
+// pausedErr answers calls into a paused sandbox at once, instead of letting
+// them hang. Not a 503: clients would repeat that silently.
+func (s *Server) pausedErr(sb *Sandbox) error {
+	return ErrD(409, "sandbox_paused", s.pausedText(sb)+" The call did not run.",
+		map[string]any{"retryable": true, "retryAfterSeconds": 60, "reason": sb.pausedReason()})
+}
+
+var driveMu sync.Mutex // two reports at once (an event, a heartbeat) make one notice
+
+// pausedByNode: sb's node paused its machine because of the drive. The sandbox
+// keeps its state, is not metered, and says why; it recovers like one that did
+// not answer (reconcileVM).
+func (s *Server) pausedByNode(sb *Sandbox, why string) {
+	if sb.HealthReason == why {
+		return
+	}
+	driveMu.Lock()
+	defer driveMu.Unlock()
+	sb, err := s.SandboxByID(sb.ID)
+	if err != nil || sb.HealthReason == why || !sb.starting() && !sb.Usable() {
+		return
+	}
+	cur, done := s.transition(sb.ID, []string{sb.State}, sb.State, map[string]any{"health": "degraded", "health_reason": why, "degraded_since": store.Now()},
+		Event{Type: EvSandboxDegraded, Reason: why})
+	if !done {
+		return
+	}
+	s.pauseBilling(sb.ID, pauseNotAnswering)
+	s.notifySandbox(cur, why, "warning", 6*time.Hour, "Sandbox paused: its node's drive is full", cur.Name+": "+s.pausedText(cur))
+	if n, err := s.NodeByID(sb.NodeID); err == nil && n.OwnerID != "" && s.newNotice(n.OwnerID, "node_drive_full", n.Name, 6*time.Hour) {
+		s.walletNotify(n.OwnerID, n.OwnerID, "node_drive_full", "The drive of "+n.Name+" is nearly full",
+			"CrowdVM paused sandboxes on "+n.Name+" so that they do not fill its drive. Free some space there; they go on by themselves. What CrowdVM itself stores: crowdvm-node status.")
+	}
+}
+
+// newNotice reports whether user got no notice of kind naming subject within window.
+func (s *Server) newNotice(user, kind, subject string, window time.Duration) bool {
+	var n int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM notices WHERE user_id=? AND kind=? AND instr(title,?)>0 AND created_at>?`, user, kind, subject, store.Now()-window.Milliseconds()).Scan(&n)
+	return n == 0
+}
+
+// serverDriveFull tells the administrators that uploads wait for room.
+func (s *Server) serverDriveFull() {
+	driveMu.Lock()
+	defer driveMu.Unlock()
+	for _, id := range s.walletIDs(`SELECT id FROM users WHERE is_admin=1 AND disabled=0`) {
+		if s.newNotice(id, "server_drive_full", "server", 6*time.Hour) {
+			s.walletNotify(id, id, "server_drive_full", "The drive of the CrowdVM server is full",
+				"New snapshots do not fit on the CrowdVM server. They wait on their nodes and are uploaded once there is room; until then a node that is lost takes them with it. Free some space on the server.")
 		}
 	}
 }

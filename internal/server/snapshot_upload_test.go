@@ -20,7 +20,7 @@ func TestFailedNamedSnapshot(t *testing.T) {
 			env := servertest.New(t)
 			opts := servertest.NodeOptions{NoUpload: true}
 			if early {
-				opts.SnapshotUploadError = "server blob store is full"
+				opts.SnapshotUploadError = "sha256 mismatch"
 			}
 			n := env.StartNode(opts)
 			key := env.AdminKey
@@ -34,17 +34,17 @@ func TestFailedNamedSnapshot(t *testing.T) {
 					_, err := env.S.SnapshotByID(pendingOf(env, "broken"))
 					return err == nil
 				})
-				d, _ := json.Marshal(map[string]string{"snapshotId": pendingOf(env, "broken"), "error": "server blob store is full"})
+				d, _ := json.Marshal(map[string]string{"snapshotId": pendingOf(env, "broken"), "error": "sha256 mismatch"})
 				r8NodeEvent(t, env, n, proto.Event{SandboxID: id, Type: proto.EvSnapshotFailed, Data: d})
 			}
 			r := env.WaitFor(key, "/api/v1/saved-snapshots/broken", "snapshot.status", 5*time.Second, "failed")
-			if r.Str("snapshot.available") != "false" || !strings.Contains(r.Str("snapshot.error"), "server blob store is full") {
+			if r.Str("snapshot.available") != "false" || !strings.Contains(r.Str("snapshot.error"), "sha256 mismatch") {
 				t.Fatalf("failed save: %s", r)
 			}
 			if r := env.Do(key, "GET", "/api/v1/saved-snapshots", nil); len(r.Get("snapshots").([]any)) != 0 || r.Str("allowance.used") != "0" {
 				t.Fatalf("failed save listed or charged: %s", r)
 			}
-			if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"from": "broken"}); r.Status != 409 || r.Code() != "snapshot_failed" || !strings.Contains(r.Str("error.message"), "server blob store is full") {
+			if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"from": "broken"}); r.Status != 409 || r.Code() != "snapshot_failed" || !strings.Contains(r.Str("error.message"), "sha256 mismatch") {
 				t.Fatalf("create from failed save: %s", r)
 			}
 		})
@@ -78,7 +78,7 @@ func TestSavedSnapshotRequiresUploadedChain(t *testing.T) {
 	}
 
 	// A failed replacement keeps the last successfully uploaded disk usable.
-	b := env.StartNode(servertest.NodeOptions{SnapshotUploadError: "server blob store is full"})
+	b := env.StartNode(servertest.NodeOptions{SnapshotUploadError: "sha256 mismatch"})
 	replacement := createSandbox(t, env, key, map[string]any{"placement": map[string]any{"node": b.ID}})
 	env.WaitState(key, replacement, "ready")
 	if r := env.Do(key, "POST", "/api/v1/saved-snapshots", map[string]any{"sandboxId": replacement, "name": "template"}); r.Status != 202 {

@@ -80,6 +80,8 @@ const snapDiskCols = `COALESCE((SELECT data_key FROM sandboxes WHERE id=?),''),C
 // for its upload). A live layer (save, fork, pre-flight) becomes the head
 // once stored (afterSnapshotStored), like a periodic one, so a node lost
 // mid-upload leaves the head on stored data.
+// An error means that it is not recorded (the database could not be written):
+// try again, with the same ref.
 func (s *Server) recordSnapshot(sb *Sandbox, ref proto.SnapshotRef, nodeID, kind string) error {
 	now := store.Now()
 	created := store.T(ref.CreatedAt)

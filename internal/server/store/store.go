@@ -158,7 +158,8 @@ func (d *DB) Migrate(ctx context.Context, feature string, ms ...Migration) error
 	return nil
 }
 
-// Tx runs fn in a transaction (committed when fn returns nil).
+// Tx runs fn in a transaction (committed when fn returns nil). fn is not run
+// twice: on a full drive the caller tries again.
 func (d *DB) Tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -166,9 +167,15 @@ func (d *DB) Tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	}
 	if err := fn(tx); err != nil {
 		_ = tx.Rollback()
+		if isFull(err) {
+			d.dropBallast() // for the next try
+		}
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil && isFull(err) {
+		d.dropBallast()
+	}
+	return err
 }
 
 // IsNoRows reports sql.ErrNoRows.

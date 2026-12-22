@@ -460,8 +460,9 @@ func (s *Server) maintenanceLoop(ctx context.Context) {
 		if time.Since(lastSweep) > 10*time.Minute {
 			lastSweep = time.Now()
 			s.sweepOrphanBlobs()
-			s.kickEviction()
+			s.kickEviction(true)
 		}
+		s.kickEviction(false)
 		s.nodes.expireStale(s)
 		s.cleanupAuth()
 	})
