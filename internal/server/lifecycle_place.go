@@ -126,7 +126,7 @@ func (s *Server) queueBoot(id string, pb pendingBoot) { s.queueBootFrom(id, "", 
 // queueBootFrom is queueBoot for a boot that node did not take ("" = always).
 // It does nothing when the sandbox came up or left that node meanwhile: a node
 // that returns may report the machine of the boot at this moment.
-func (s *Server) queueBootFrom(id, node string, pb pendingBoot) {
+func (s *Server) queueBootFrom(id, node string, pb pendingBoot) bool {
 	now := store.Now()
 	if pb.Since == 0 {
 		pb.Since = now
@@ -139,12 +139,17 @@ func (s *Server) queueBootFrom(id, node string, pb pendingBoot) {
 	}
 	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra, '$.pendingBoot', json(?)), node_id=NULL, state=?, error=NULL, updated_at=? WHERE id=?
 		AND (?='' OR node_id=? AND state IN ('provisioning','provisioned','cloning','error'))`, mustJSON(pb), pb.State, now, id, node, node)
-	if err == nil && node != "" {
-		if n, _ := res.RowsAffected(); n > 0 {
-			s.closeRun(id) // provisioned: it was metered, and has no machine while it waits
-		}
+	if err != nil {
+		return false
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false
+	}
+	if node != "" {
+		s.closeRun(id) // provisioned: it was metered, and has no machine while it waits
 	}
 	s.Go(func(ctx context.Context) { s.tryPlace(id) })
+	return true
 }
 
 // tryPlace places a waiting sandbox and starts its boot. It reports
@@ -492,7 +497,9 @@ AND head_snapshot_id IS NOT NULL AND COALESCE(degraded_since,updated_at)<?`, cut
 		if _, ok := s.transition(id, []string{api.StateError}, api.StateProvisioning, map[string]any{"error": nil, "health": "degraded", "health_reason": "rebuilding"}); !ok {
 			continue
 		}
-		s.queueBoot(id, pendingBoot{Kind: proto.BootResume, Parent: sb.HeadSnapshotID, Exclude: lost, Cleanup: lost, Reason: "node_lost"})
+		if !s.queueBootFrom(id, lost, pendingBoot{Kind: proto.BootResume, Parent: sb.HeadSnapshotID, Exclude: lost, Cleanup: lost, Reason: "node_lost"}) {
+			continue // its node came back this moment, with its machine
+		}
 		s.notifySandbox(sb, "rebuilt", "info", time.Minute, "Sandbox rebuilt on another node",
 			"The node hosting "+sb.Name+" went offline. CrowdVM is rebuilding it on another node from its latest snapshot; changes made after that snapshot are lost.")
 		s.Log.Info("rebuilding sandbox after node loss", "sandbox", id, "lost", lost)
