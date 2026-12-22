@@ -40,6 +40,7 @@ var lanes = [][]group{
 		{"saved-snapshots", testSavedSnapshots},
 		{"docker-resume", testDockerResume},
 		{"keep-work", testKeepWork},
+		{"disk-limit", testDiskLimit},
 	},
 	{
 		{"nodes", testNodes},

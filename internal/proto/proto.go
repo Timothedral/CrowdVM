@@ -613,6 +613,14 @@ type PrepareStopRequest struct {
 	FreezeTimeoutSeconds int  `json:"freezeTimeoutSeconds,omitempty"`
 }
 
+// RoomRequest is the body of guest POST /v1/internal/room: the disk space the
+// node has left for the sandbox. The node repeats it every few seconds. The
+// answer says how much the sandbox holds (usedBytes). Guests before 0.1.6
+// answer 404 and see their whole disk.
+type RoomRequest struct {
+	Bytes int64 `json:"bytes"` // below 0: the node is past its limit
+}
+
 // FreezeRequest is the optional body of guest POST /v1/internal/freeze
 // (live snapshots: sync + freeze, QMP snapshot, POST /v1/internal/thaw).
 // The guest auto-thaws after TimeoutSeconds (default 60).

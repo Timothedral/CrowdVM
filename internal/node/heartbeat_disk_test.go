@@ -81,12 +81,16 @@ func TestHeartbeatDoesNotWalkTheDataDir(t *testing.T) {
 	})
 	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30, HeadroomBytes: 50 << 30}, time.Now().Add(-time.Minute)
 
-	heartbeatWithin(t, n, 3*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { n.roomLoop(ctx); close(done) }()
+	t.Cleanup(func() { unblock(); cancel(); <-done })
 	select {
-	case <-entered: // the stale value was refreshed in the background
+	case <-entered: // measured in the background
 	case <-time.After(3 * time.Second):
 		t.Fatal("a stale disk value was not refreshed")
 	}
+	heartbeatWithin(t, n, 3*time.Second)
 	unblock()
 	waitFor(t, "refreshed", func() bool {
 		n.diskMu.Lock()

@@ -36,6 +36,7 @@ type vmRec struct {
 	direct   *directPort            // ssh on DirectHost
 	ports    map[string]*directPort // user ports ("tcp/3000") on DirectHost (URL-012)
 	lastSnap time.Time
+	diskUsed int64 // on its disk, as its guest says (Node.mu); 0: not known
 	// bugs-r11-opus 7: snapBusy: a periodic snapshot of this VM is queued or
 	// running; noQuiesceUntil: its guest did not answer sync, so periodic
 	// snapshots skip sync and freeze until then (Node.mu).

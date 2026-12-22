@@ -53,6 +53,7 @@ func (a *Agent) routes() {
 	m.HandleFunc("GET /v1/tunnel", a.handleTunnel)
 	m.HandleFunc("POST /v1/internal/prepare-stop", a.handlePrepareStop)
 	m.HandleFunc("POST /v1/internal/sync", a.handleSync)
+	m.HandleFunc("POST /v1/internal/room", a.handleRoom)
 	m.HandleFunc("GET /v1/internal/events/stream", a.handleEventsStream)
 	m.HandleFunc("GET /v1/internal/setup-status", a.handleSetupStatus)
 	m.HandleFunc("POST /v1/internal/freeze", a.handleFreeze)
@@ -131,6 +132,9 @@ func (a *Agent) handlePrepareStop(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.trim.hold() // its own fstrim follows; thaw releases after a failed stop
+	if !a.unpriv {
+		a.room.release() // the hook and the containers may save what they hold
+	}
 	res := map[string]any{"preStop": nil, "dockerStopped": 0}
 	if !req.Force && !a.inspect() {
 		if hr := a.runPreStop(r.Context()); hr != nil {

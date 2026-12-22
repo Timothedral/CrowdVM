@@ -39,7 +39,8 @@ type fakeGuest struct {
 	cloning bool   // /v1/health says reposCloning
 	adopted string // sandbox id after POST /v1/internal/adopt (warm pool)
 	bodies  map[string]string
-	noStop  atomic.Bool // prepare-stop fails
+	noStop  atomic.Bool                                      // prepare-stop fails
+	room    func(w http.ResponseWriter, r proto.RoomRequest) // nil: a guest before 0.1.6
 }
 
 func newFakeGuest(t *testing.T) *fakeGuest {
@@ -77,6 +78,15 @@ func newFakeGuest(t *testing.T) *fakeGuest {
 		if g.noStop.Load() {
 			http.Error(w, "no room", 500)
 		}
+	}))
+	m.HandleFunc("POST /v1/internal/room", auth(func(w http.ResponseWriter, r *http.Request) {
+		if g.room == nil {
+			http.NotFound(w, r)
+			return
+		}
+		var req proto.RoomRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		g.room(w, req)
 	}))
 	m.HandleFunc("PUT /v1/internal/firewall", auth(func(w http.ResponseWriter, r *http.Request) {}))
 	m.HandleFunc("POST /v1/internal/adopt", auth(func(w http.ResponseWriter, r *http.Request) {

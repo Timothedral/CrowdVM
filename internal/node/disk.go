@@ -1,9 +1,14 @@
 package node
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/node/bench"
@@ -20,19 +25,22 @@ import (
 // it wrote. The sizes of running sandboxes may add up to
 // proto.DiskSizesPerGiB times the space still left, so fewer start as they
 // grow. Past the limit nothing is stopped or deleted; only new sandboxes stay
-// out. A resume whose layers are all here needs no new space and only has to
-// fit above `disk-reserve` (Capacity.ResumeDiskGiB). With little room left the
-// server erases copies here that it stores itself (Capacity.DiskShortGiB).
+// out, and the running ones see that their disk has no free space left
+// (shareRoom). A resume whose layers are all here needs no new space and only
+// has to fit above `disk-reserve` (Capacity.ResumeDiskGiB). With little room
+// left the server erases copies here that it stores itself
+// (Capacity.DiskShortGiB).
 // Should the drive get full all the same, because its owner fills it, the
 // driver pauses the VMs that write until there is room (vm/qemu/diskguard.go).
 
 const (
 	defaultDiskReserveGiB = 10
-	minDiskHeadroom       = 2 << 30 // real space a resume needs at least
+	minDiskHeadroom       = 2 << 30 // real space a resume needs at least, and each running sandbox
 	minNewGiB             = 13      // ... and a new sandbox: the smallest disk, 51 GiB, / DiskSizesPerGiB
 	anyDiskGiB            = 1 << 20 // more than all sandbox sizes together
 	diskStateTTL          = 10 * time.Second
-	maxGuardGiB           = 40 // of disk-reserve that the driver's pauses go by
+	littleRoom            = 20 << 30 // per sandbox: a fast drive takes that in diskStateTTL
+	maxGuardGiB           = 40       // of disk-reserve that the driver's pauses go by
 )
 
 // DiskState is the node's real disk accounting (status UI, admission).
@@ -61,27 +69,104 @@ func (ds DiskState) String() string {
 // room is the free space on the host above the owner's reserve.
 func (ds DiskState) room() int64 { return ds.FreeBytes - int64(ds.ReserveGiB)<<30 }
 
-// Disk returns the current disk accounting. A value older than
-// diskStateTTL is returned as is and refreshed in the background: the
-// heartbeat reads it, and walking the data dir stalls with the disk.
+// Disk returns the latest measurement (roomLoop repeats it): heartbeats and
+// CreateVM do not wait for the drive.
 func (n *Node) Disk() DiskState {
 	n.diskMu.Lock()
-	defer n.diskMu.Unlock()
-	if n.diskAt.IsZero() { // nothing measured yet
-		n.disk, n.diskAt = MeasureDisk(n.config()), time.Now()
-	} else if time.Since(n.diskAt) >= diskStateTTL && !n.diskBusy {
-		n.diskBusy = true
-		go func() {
-			ds := MeasureDisk(n.config())
-			n.diskMu.Lock()
-			if ds.err == nil { // else the last answer is the better one
-				n.disk = ds
-			}
-			n.diskAt, n.diskBusy = time.Now(), false
-			n.diskMu.Unlock()
-		}()
+	ds, measured := n.disk, !n.diskAt.IsZero()
+	n.diskMu.Unlock()
+	if !measured {
+		return n.refreshDisk()
 	}
-	return n.disk
+	return ds
+}
+
+func (n *Node) refreshDisk() DiskState {
+	ds := MeasureDisk(n.config())
+	n.diskMu.Lock()
+	defer n.diskMu.Unlock()
+	if ds.err == nil || n.diskAt.IsZero() { // else the last answer is the better one
+		n.disk = ds
+	}
+	n.diskAt = time.Now()
+	return ds
+}
+
+// roomLoop measures the disk and tells the running sandboxes how much room
+// there is for them.
+func (n *Node) roomLoop(ctx context.Context) {
+	for wait := time.Duration(0); sleepCtx(ctx, wait); {
+		wait = n.shareRoom(ctx)
+	}
+}
+
+// shareRoom splits the space left below the limit evenly among the running
+// sandboxes: each can use its share without asking and all of them together
+// keep to the limit. One that writes a lot gets a new share of the rest every
+// time; the last minDiskHeadroom per sandbox is only for those that do not hold
+// more than the average, so a sandbox that fills the node does not stop the
+// others. It returns when to do it again.
+//
+// A guest holds back the rest of its disk (guest/room.go). One started by an
+// older node does not know the call and keeps its whole disk, as before.
+func (n *Node) shareRoom(ctx context.Context) time.Duration {
+	ds := n.refreshDisk()
+	var tell []*vmRec
+	var holds []int64
+	running, all, known := int64(0), int64(0), int64(0)
+	n.mu.Lock()
+	for _, r := range n.vms {
+		if active(r.status.State) {
+			running++
+		}
+		if r.status.State == proto.VMRunning && !r.unhealthy {
+			tell, holds = append(tell, r), append(holds, r.diskUsed)
+			if r.diskUsed > 0 {
+				all += r.diskUsed
+				known++
+			}
+		}
+	}
+	n.mu.Unlock()
+	if ds.err != nil || running == 0 {
+		return diskStateTTL
+	}
+	share := (ds.LimitBytes - ds.UsedBytes) / running
+	var wg sync.WaitGroup
+	for i, r := range tell {
+		room := share
+		if share < minDiskHeadroom && known > 1 && holds[i] > all/known {
+			room = min(share, 0)
+		}
+		wg.Go(func() { n.tellRoom(ctx, r, room) })
+	}
+	wg.Wait()
+	if share < littleRoom {
+		return diskStateTTL / 5
+	}
+	return diskStateTTL
+}
+
+func (n *Node) tellRoom(ctx context.Context, r *vmRec, room int64) {
+	addr, err := n.drv.GuestAddr(r.id)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	resp, err := doReq(ctx, &http.Client{Transport: n.guestHTTP}, "POST", "http://"+addr+"/v1/internal/room",
+		jsonBody(proto.RoomRequest{Bytes: room}), http.Header{"Authorization": {"Bearer " + r.spec.Guest.Token}})
+	if err != nil {
+		n.log.Debug("sandbox not told its room", "sandbox", r.id, "err", err)
+		return
+	}
+	defer resp.Body.Close()
+	var got struct{ UsedBytes int64 }
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&got) == nil && got.UsedBytes > 0 { // else what it said before
+		n.mu.Lock()
+		r.diskUsed = got.UsedBytes
+		n.mu.Unlock()
+	}
 }
 
 // MeasureDisk works out the disk accounting for c. It walks the data dir.
@@ -114,8 +199,9 @@ func (n *Node) capacity() (proto.Capacity, DiskState) {
 	if ds.room() >= minDiskHeadroom {
 		cp.ResumeDiskGiB = anyDiskGiB
 	}
-	if left := min(ds.LimitBytes-ds.UsedBytes, ds.room()); left < minDiskHeadroom && ds.err == nil {
-		cp.DiskShortGiB = int((2*minDiskHeadroom - left + 1<<30 - 1) >> 30) // room again, and then some
+	need := minDiskHeadroom * int64(max(1, n.Usage().VMs))
+	if left := min(ds.LimitBytes-ds.UsedBytes, ds.room()); left < need && ds.err == nil {
+		cp.DiskShortGiB = int((2*need - left + 1<<30 - 1) >> 30) // room again, and then some
 	}
 	return cp, ds
 }

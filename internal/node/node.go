@@ -105,7 +105,6 @@ type Node struct {
 	diskMu    sync.Mutex // Disk() cache (disk.go)
 	disk      DiskState
 	diskAt    time.Time
-	diskBusy  bool              // a refresh is running
 	lastCap   proto.Capacity    // capacity last sent to the server
 	lastPause PauseState        // effective pause last sent to the server
 	load      bench.LoadSampler // host load for the heartbeat
@@ -300,7 +299,8 @@ func (n *Node) Run(ctx context.Context) error {
 	}
 	n.adoptVMs()
 	removePartFiles(n.cfg.DataDir) // a node stopped mid-download or mid-test leaves these behind
-	n.Disk()                       // measured here, then refreshed off the heartbeat path
+	n.Disk()                       // measured here, then in roomLoop, off the heartbeat path
+	go n.roomLoop(ctx)
 	go n.flushEventsLoop(ctx)
 	go n.snapshotLoop(ctx)
 	go n.warmLoop(ctx)

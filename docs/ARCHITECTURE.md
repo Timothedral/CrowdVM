@@ -83,7 +83,8 @@ snapshot, auto-thaw) and `POST /v1/internal/thaw` (after a failed stop it also
 starts the containers prepare-stop stopped), `PUT /v1/internal/firewall`
 (`{open:["8000/tcp"]}`: ufw rules for published direct ports, URL-012),
 `POST /v1/internal/sync` (fsfreeze-free sync, fallback for older guests and
-the periodic change check), `POST /v1/internal/desktop/start` (ensure the VNC
+the periodic change check), `POST /v1/internal/room` (disk space the node has
+left, §6), `POST /v1/internal/desktop/start` (ensure the VNC
 desktop session runs; returns its port), `GET /v1/internal/events/stream`
 (NDJSON `proto.GuestEvent`), `GET /v1/internal/setup-status` (incl. `blocking`:
 a `setupBlocking` repo is not done, so agent prompts wait), `GET /v1/internal/scrub`
@@ -208,9 +209,23 @@ per-command cgroups under the delegated transient unit
    (`Capacity.ResumeDiskGiB`; 0 from older nodes). Downloads that would eat into
    the reserve fail. `Capacity.DiskGiB` is only read from nodes, and by servers,
    before 0.1.6.
-   With less than 2 GiB left below the limit the server erases copies of stopped
+   With less than 2 GiB left per running sandbox the server erases copies of stopped
    sandboxes on the node that it stores itself (`Capacity.DiskShortGiB`), longest
    stopped first.
+   **Running sandboxes at the limit.** The node splits the space left evenly among
+   them and tells each guest its share (`POST /v1/internal/room`, every 10 s, every
+   2 s below 20 GiB each; `node/disk.go` `shareRoom`). The guest holds back the rest of
+   its ext4 (`reserved_clusters` in sysfs), so `df` shows what can really be written
+   and a write past it fails with "No space left on device" (`guest/room.go`). What
+   it deletes it may write again at once, although the node has that space back only
+   after a trim, or, when a save holds it, after the layers are merged; so the limit can
+   be passed by that much, once: a node past it takes that off. The last 2 GiB per sandbox
+   go only to those that hold no more than the average, so one that fills the node does
+   not stop the others. Root keeps the 1 % ext4 reserves for it, once. A stop lifts the
+   hold, a boot starts without one, and a guest that hears nothing for 5 minutes lifts
+   it: rather over the limit than stuck. Guests before 0.1.6 have no hold. Writes the
+   guest cannot count may pass the limit too: saved blocks that are written again, and
+   merges.
    **A drive that gets full** (R = `disk-reserve`, at most 40 GiB): below R/2 free
    the driver pauses a VM that wrote R/32 since, below R/4 any VM that writes;
    they go on by themselves at 3/4 R (`vm/qemu/diskguard.go`). `VMStatus.Paused`

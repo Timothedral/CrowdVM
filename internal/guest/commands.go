@@ -94,7 +94,11 @@ func (a *Agent) startCommand(req commandRequest, cwdReal, cwdVirt, mode string) 
 		CommandID: newCommandID(), SandboxID: a.cfg.SandboxID, Command: text, Cwd: ptr(cwdVirt),
 		Mode: mode, Status: "running", StartedAt: time.Now().UTC(),
 	}, BootID: a.bootID, StartKey: req.StartKey}
-	if err := a.hist.create(m); err != nil {
+	err := a.hist.create(m)
+	if errors.Is(err, syscall.ENOSPC) && a.room.lend() {
+		err = a.hist.create(m)
+	}
+	if err != nil {
 		return nil, err
 	}
 	fail := func(err error) (*proc, error) {
@@ -103,7 +107,11 @@ func (a *Agent) startCommand(req commandRequest, cwdReal, cwdVirt, mode string) 
 	}
 	// O_APPEND, so output stays at the end when capOutput truncates the file.
 	create := func(stream string) (*os.File, error) {
-		return os.OpenFile(a.hist.path(m.CommandID, stream), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND, 0o666)
+		f, err := os.OpenFile(a.hist.path(m.CommandID, stream), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND, 0o666)
+		if err == nil {
+			a.room.logRoom(f)
+		}
+		return f, err
 	}
 	stdout, err := create("stdout")
 	if err != nil {

@@ -95,6 +95,7 @@ type Agent struct {
 	channel    *Channel
 	frz        freezer
 	trim       trimmer
+	room       room
 	fw         firewallState // direct-port rules (URL-012)
 	browser    browserView
 	stopCh     chan struct{} // closed when Run ends
@@ -314,6 +315,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			go a.tracer.run(a.stopCh)
 		}
 		if !a.unpriv {
+			a.room.release() // an agent before this one may have left some
 			go a.trim.loop(a, a.stopCh)
 		}
 	}

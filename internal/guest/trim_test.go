@@ -112,8 +112,8 @@ func TestTrimDelaySpread(t *testing.T) {
 // Space freed inside goes back to the host soon, not up to 90 minutes later;
 // less than trimFreed waits for the hourly trim.
 func TestTrimAfterFreeing(t *testing.T) {
-	defer func(d time.Duration) { trimTick = d }(trimTick)
-	trimTick = 5 * time.Millisecond
+	defer func(tick, settle time.Duration) { trimTick, trimSettle = tick, settle }(trimTick, trimSettle)
+	trimTick, trimSettle = 5*time.Millisecond, 20*time.Millisecond
 	dir := t.TempDir()
 	var used atomic.Int64
 	used.Store(30 << 30)
@@ -140,5 +140,34 @@ func TestTrimAfterFreeing(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n := trims(); n != 1 {
 		t.Fatalf("%d trims for 1 GiB freed, want 1", n)
+	}
+}
+
+// With little room on the node less is enough, and the trim still waits until
+// ext4 let go of the blocks.
+func TestTrimWithLittleRoom(t *testing.T) {
+	defer func(d time.Duration) { trimSettle = d }(trimSettle)
+	trimSettle = 30 * time.Millisecond
+	mark := filepath.Join(t.TempDir(), "trimmed")
+	used := int64(30 << 30)
+	tr := trimmer{used: func() int64 { return used }, argv: []string{"touch", mark}}
+	a := &Agent{}
+	trimmed := func() bool { _, err := os.Stat(mark); return err == nil }
+	tr.look(a, true)
+	used -= 100 << 20
+	tr.look(a, true)
+	if trimmed() {
+		t.Fatal("trimmed before ext4 let go of the blocks")
+	}
+	time.Sleep(trimSettle)
+	tr.look(a, false)
+	if trimmed() {
+		t.Fatal("trimmed for 100 MiB with plenty of room")
+	}
+	tr.look(a, true)
+	time.Sleep(trimSettle)
+	tr.look(a, true)
+	if !trimmed() {
+		t.Fatal("not trimmed for 100 MiB with little room")
 	}
 }

@@ -467,6 +467,7 @@ var opsPaths = map[string]bool{
 	"GET /v1/health":                    true,
 	"POST /v1/internal/prepare-stop":    true,
 	"POST /v1/internal/sync":            true,
+	"POST /v1/internal/room":            true,
 	"POST /v1/internal/freeze":          true,
 	"POST /v1/internal/thaw":            true,
 	"POST /v1/internal/playbook/finish": true,

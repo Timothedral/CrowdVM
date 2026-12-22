@@ -66,6 +66,18 @@ func (s *Server) onDiskUsage(sbID string, used, total int64) {
 		"The disk of "+sb.Name+" is "+level+"% full. Free space (docker system prune, apt clean, old build output) or resume it with a larger --type.")
 }
 
+// onNodeRoomGone: the node of sbID has reached its disk limit, so writes fail
+// in the sandbox although its own disk has room.
+func (s *Server) onNodeRoomGone(sbID string) {
+	sb, err := s.SandboxByID(sbID)
+	if err != nil || !sb.Usable() {
+		return
+	}
+	s.notifySandbox(sb, "node_disk_limit", "warning", 24*time.Hour, "No disk space left for a sandbox",
+		"The node of "+sb.Name+" has reached the disk space its owner lends, so writes in the sandbox fail with \"No space left on device\". "+
+			"Delete files in it, or go on elsewhere: crowdvm stop "+sb.ID+", then crowdvm resume "+sb.ID+" --node <another node>.")
+}
+
 // diskUsedBytes is the last disk usage the guest reported (0 = unknown).
 func diskUsedBytes(sb *Sandbox) int64 {
 	m, _ := sb.Extra["disk"].(map[string]any)

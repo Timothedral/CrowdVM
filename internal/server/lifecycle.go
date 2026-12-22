@@ -982,6 +982,9 @@ func (s *Server) onGuestEvent(nodeID, sbID string, ge proto.GuestEvent) {
 		used, _ := data["usedBytes"].(float64)
 		total, _ := data["totalBytes"].(float64)
 		s.onDiskUsage(sbID, int64(used), int64(total))
+		if level, _ := data["level"].(float64); data["nodeRoom"] == true && level >= 95 {
+			s.onNodeRoomGone(sbID)
+		}
 	case "boot.previous":
 		// How the previous boot of this machine ended (LIFE-026). A boot the
 		// server started (create/resume/fork) is not a reboot unless the

@@ -118,7 +118,7 @@ func (s *sampler) tick(now time.Time) {
 	}
 	s.last = &sm
 	s.mu.Unlock()
-	s.diskAlert(now, used, total)
+	s.diskAlert(now, used, total, a.nodeRoom(used))
 }
 
 // pending returns up to n unacked samples, oldest first.
@@ -143,12 +143,17 @@ func (s *sampler) ack(seq int64) {
 
 // diskAlert emits disk.usage at 85 % / 95 % (again at most hourly per
 // level; the server sends at most one notification per level per day) and
-// at 95 % cleans the apt cache, the journal and unused Docker images.
-func (s *sampler) diskAlert(now time.Time, used, total int64) {
+// at 95 % cleans the apt cache, the journal and unused Docker images. room is
+// the disk the node lets the sandbox have (0: all of it): what counts is how
+// much of that is used, as df shows it.
+func (s *sampler) diskAlert(now time.Time, used, total, room int64) {
 	if total <= 0 {
 		return
 	}
 	pct := float64(used) / float64(total) * 100
+	if room > 0 {
+		pct = float64(used) / float64(room) * 100
+	}
 	level := 0
 	switch {
 	case pct >= 95:
@@ -168,7 +173,7 @@ func (s *sampler) diskAlert(now time.Time, used, total int64) {
 	}
 	s.mu.Unlock()
 	if fire {
-		s.a.Emit(EvDiskUsage, map[string]any{"level": level, "percent": pct, "usedBytes": used, "totalBytes": total})
+		s.a.Emit(EvDiskUsage, map[string]any{"level": level, "percent": pct, "usedBytes": used, "totalBytes": total, "nodeRoom": room > 0})
 	}
 	if clean && !s.a.unpriv {
 		go s.a.freeDiskSpace()
@@ -187,6 +192,19 @@ func (a *Agent) freeDiskSpace() {
 	if len(errs) > 0 {
 		a.log.Printf("disk cleanup: %s", strings.Join(errs, "; "))
 	}
+}
+
+// nodeRoom is used plus what the node still lets the sandbox write, 0 while
+// the sandbox's own disk is the smaller limit.
+func (a *Agent) nodeRoom(used int64) int64 {
+	if a.unpriv || !a.room.isTight() {
+		return 0
+	}
+	d, err := diskSpaceOf(a.diskRoot())
+	if err != nil {
+		return 0
+	}
+	return used + d.avail*d.size
 }
 
 func (a *Agent) diskRoot() string {

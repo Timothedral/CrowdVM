@@ -513,6 +513,12 @@ func TestTypeTooSmallAndDiskAlert(t *testing.T) {
 	env.Eventually("notice", func() bool {
 		return strings.Contains(string(env.Do(key, "GET", "/api/v1/notices", nil).Body), "disk_usage_95")
 	})
+	// Its node is at its limit: another reason, another way out.
+	node.SendGuestEvent(id, "disk.usage", map[string]any{"level": 95, "percent": 99, "usedBytes": int64(10) << 30, "totalBytes": int64(104) << 30, "nodeRoom": true})
+	env.Eventually("notice of the node's limit", func() bool {
+		return strings.Contains(string(env.Do(key, "GET", "/api/v1/notices", nil).Body), "node_disk_limit")
+	})
+	node.SendGuestEvent(id, "disk.usage", map[string]any{"level": 95, "percent": 96, "usedBytes": int64(100) << 30, "totalBytes": int64(104) << 30})
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	env.WaitState(key, id, "archived")
 	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", map[string]any{"type": "small"}); r.Status != 409 || r.Code() != "type_too_small" {

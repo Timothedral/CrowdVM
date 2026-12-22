@@ -125,11 +125,20 @@ and `crowdvm nodes` all show the same three numbers: used, limit and free on the
 
 The limit keeps new sandboxes out; it never stops or deletes one. A sandbox starts small
 and grows as it writes, so fewer start as the space runs out: the disk sizes of running
-sandboxes may add up to 4 times the space still left. If all of them fill their disks,
-CrowdVM can pass its limit. A stopped sandbox whose disk is still on your node may resume
-there even over the limit, because that takes no new space. With less than 2 GiB left,
-disks of stopped sandboxes that the server also has are erased from your drive, the
-longest stopped first.
+sandboxes may add up to 4 times the space still left. A stopped sandbox whose disk is
+still on your node may resume there even over the limit, because that takes no new space.
+
+Running sandboxes share the space that is left. Each sees its part as the free space of its
+disk, and at the limit its writes fail with "No space left on device" while the others work
+on. CrowdVM can pass the limit for a while in two cases:
+
+- A sandbox may use again what it deleted, but the minute saves keep the old data until they
+  are merged. That takes minutes, for old data hours.
+- Sandboxes started before your node was updated to 0.1.6 do not know the limit until their
+  next stop.
+
+With less than 2 GiB left per running sandbox, disks of stopped sandboxes that the server
+also has are erased from your drive, the longest stopped first.
 
 CrowdVM also starts and downloads nothing that would leave less than `disk-reserve`
 (default 10G) free on the drive. When that is less than your limit allows, the shown
@@ -140,10 +149,14 @@ Should your drive get full all the same, CrowdVM stops filling it. Below half of
 below a quarter every one that writes. You get a notice, and they go on by themselves,
 where they were, once three quarters of it are free again.
 
-Sandboxes give back the space they free. Their agent runs `fstrim` about once an hour,
-and QEMU then releases those blocks in the sandbox's disk file. Your drive learns that
-the space is free only when the host filesystem under the data directory trims too.
-Without that, an SSD keeps treating the space as used, which slows writes and wears it
+Sandboxes give back the space they free. Their agent runs `fstrim` within a minute after
+1 GiB was freed, sooner when little is left, and about once an hour for the rest. QEMU then
+releases those blocks in the sandbox's disk file. On Windows the file keeps its size, and
+the sandbox uses the space again.
+
+Your drive learns that the space is free only when the host filesystem under the data
+directory trims too. Without that, an SSD keeps treating the space as used, which slows
+writes and wears it
 faster (QLC drives the most). Most Linux distributions run `fstrim.timer` weekly; check
 with `systemctl status fstrim.timer` and turn it on with
 `sudo systemctl enable --now fstrim.timer`. Windows and macOS trim by default.

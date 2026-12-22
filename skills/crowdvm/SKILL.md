@@ -225,6 +225,9 @@ crowdvm stop self                  # stop yourself (your session ends)
   `new --from`. That covers every home, folders you create at `/`, your changes in
   `/etc`, `/usr`, `/opt` and `/var` (packages, systemd units, databases), Docker
   volumes, containers and the images they use.
+- **"No space left on device" with a half-empty disk.** The node has no more disk space to
+  lend; `df -h` shows what is left. Delete files (the space is free at once), or stop the
+  sandbox and resume it on another node (`crowdvm resume ID --node NAME`).
 - **What a stop drops.** Running programs, memory and open ports, `/tmp` and
   `~/.cache`, paths matched by a `.crowdvmignore` file (gitignore syntax), the Docker
   build cache and unused images, ufw rules.

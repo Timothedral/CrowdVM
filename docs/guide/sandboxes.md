@@ -209,7 +209,8 @@ also allows any custom shape up to 8 vCPU and 16 GB. CI labels take shapes too: 
 
 Each size also has a disk size; `GET /api/v1/server` lists the sizes this server
 offers. Change the size of a stopped sandbox with `crowdvm resume ID --type large`. A
-larger size grows the disk; a smaller one keeps the larger disk.
+larger size grows the disk; a smaller one keeps the larger disk. `df -h` in the sandbox shows
+what it can still write: less than its size when its node has little space left.
 
 ## Watching a sandbox
 
