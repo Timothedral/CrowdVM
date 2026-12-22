@@ -501,11 +501,9 @@ type NetPolicy struct {
 	UDP []string `json:"udp,omitempty"`
 }
 
-// Why a VM is paused (VMStatus.Paused, and the sandbox's healthReason).
-const (
-	PausedDiskFull  = "node_disk_full"  // the drive of its node is nearly full
-	PausedDiskError = "node_disk_error" // the drive refuses its writes, with room left
-)
+// PausedDiskFull: why a VM is paused (VMStatus.Paused, and the sandbox's
+// healthReason): the drive of its node is nearly full.
+const PausedDiskFull = "node_disk_full"
 
 type VMStatus struct {
 	SandboxID  string    `json:"sandboxId"`
@@ -513,9 +511,9 @@ type VMStatus struct {
 	Error      string    `json:"error,omitempty"`
 	StartedAt  time.Time `json:"startedAt,omitempty"`
 	GuestReady bool      `json:"guestReady"`
-	// Paused: the node halted the running VM (PausedDiskFull,
-	// PausedDiskError); nothing is lost and it goes on by itself. GuestReady
-	// is false meanwhile, which is all that older servers look at.
+	// Paused: the node halted the running VM (PausedDiskFull);
+	// nothing is lost and it goes on by itself. GuestReady is false meanwhile,
+	// which is all that older servers look at.
 	Paused string `json:"paused,omitempty"`
 	// Direct: LAN-reachable endpoints published by the node, e.g.
 	// {"ssh":"192.168.1.5:40122","tcp/3000":"192.168.1.5:3000","udp/5353":"192.168.1.5:41000"}.

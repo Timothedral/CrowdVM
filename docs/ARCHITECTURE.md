@@ -235,8 +235,7 @@ per-command cgroups under the delegated transient unit
    calls into it answer `409 sandbox_paused`. A stop of a paused VM lets its
    guest write what it holds first and is tried again when that has no room.
    QEMU pauses at a write that fails all the same (`werror=stop` on Windows,
-   where a full drive is no ENOSPC); if it keeps failing with room on the drive,
-   the reason is `node_disk_error` and a snapshot gives the disk a new file.
+   where a full drive is no ENOSPC) and repeats it when the VM goes on.
 
 ### Disks, snapshots, forks
 

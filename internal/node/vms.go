@@ -462,15 +462,6 @@ func (n *Node) onDriverStatus(st proto.VMStatus) {
 			}
 			ready = false
 		}
-		if st.Paused == proto.PausedDiskError && s.Paused != st.Paused && !r.spec.NoSnapshots {
-			// The drive refuses a spot of the disk file. A layer on top gives
-			// the disk a new file, and the repeated write goes there.
-			go func() {
-				if _, err := n.SnapshotVM(vm.WithoutQuiesce(n.ctx), r.id, ""); err != nil {
-					n.log.Warn("no new disk file for a sandbox whose writes fail", "sandbox", r.id, "err", err)
-				}
-			}()
-		}
 		s.State, s.GuestReady, s.Error, s.Paused = st.State, ready, st.Error, st.Paused
 		if !st.StartedAt.IsZero() {
 			s.StartedAt = st.StartedAt

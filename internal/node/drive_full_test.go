@@ -77,20 +77,6 @@ func TestStopOfAPausedSandboxLosesNothing(t *testing.T) {
 	}
 }
 
-// A drive that refuses writes although it has room: the disk gets a new file.
-func TestBadDriveGetsANewDiskFile(t *testing.T) {
-	h := start(t, nil)
-	h.srv.putImage("img1", []byte("base"))
-	if resp, body := call(t, h.sess, "POST", "/v1/vms", spec("bx_1")); resp.StatusCode != 202 {
-		t.Fatalf("create: %d %s", resp.StatusCode, body)
-	}
-	h.waitState(t, "bx_1", proto.VMRunning)
-	for range 3 { // repeated reports: one snapshot
-		h.node.onDriverStatus(proto.VMStatus{SandboxID: "bx_1", State: proto.VMRunning, Paused: proto.PausedDiskError})
-	}
-	waitFor(t, "a snapshot", func() bool { return len(h.drv.store.Snapshots()) == 1 })
-}
-
 // The drive gets full while the guest of a running sandbox saves what it holds
 // for a stop: the machine must not be halted with the rest unwritten.
 func TestStopPausedOnTheWayLosesNothing(t *testing.T) {

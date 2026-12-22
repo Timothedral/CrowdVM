@@ -29,10 +29,6 @@ var diskPoll = time.Second
 // ioErrorFree is the least free space with which a paused VM goes on.
 var ioErrorFree uint64 = 2 << 30
 
-// badWrites is how many repeats of a write may fail with room on the drive
-// before that is called a defect of the drive (proto.PausedDiskError).
-const badWrites = 5
-
 // werror is the -drive option for failed writes. QEMU pauses a VM on ENOSPC by
 // itself; on Windows a full drive arrives as another error, so there every
 // failed write pauses. On Linux other errors stay the guest's, as on a PC.
@@ -62,7 +58,6 @@ func (d *Driver) goOnFree() uint64 { return max(d.keepFree()/4*3, ioErrorFree) }
 // the driver closes.
 func (d *Driver) guardDisk(m *machine, r *run) {
 	wrote := int64(-1) // its counter at the last look above the first line
-	repeats := 0       // of a write that failed with room on the drive
 	for wait := diskPoll; ; {
 		select {
 		case <-r.exited:
@@ -89,23 +84,13 @@ func (d *Driver) guardDisk(m *machine, r *run) {
 		case "paused", "io-error": // by us, or by qemu at a failed write
 			wrote = -1
 			r.pausedAt.Store(time.Now().UnixMilli())
-			why := proto.PausedDiskFull
 			if free >= d.goOnFree() {
-				if st.Status == "io-error" {
-					repeats++
-				}
-				if repeats > badWrites {
-					why, wait = proto.PausedDiskError, 5*diskPoll
-				}
 				if err := r.q.cmd(ctx, "cont", nil, nil); err != nil {
 					d.opt.Logf("qemu: %s: cont: %v", m.id, err)
 				}
 			}
-			d.setPaused(m, r, why, free)
+			d.setPaused(m, r, proto.PausedDiskFull, free)
 		case "running":
-			if time.Since(time.UnixMilli(r.pausedAt.Load())) > 10*diskPoll {
-				repeats = 0
-			}
 			d.setPaused(m, r, "", free)
 			if free >= keep {
 				wrote = -1
@@ -145,12 +130,9 @@ func (d *Driver) setPaused(m *machine, r *run, why string, free uint64) {
 	if same {
 		return
 	}
-	switch why {
-	case "":
+	if why == "" {
 		d.opt.Logf("qemu: %s: goes on (%d MiB free on the drive)", m.id, free>>20)
-	case proto.PausedDiskError:
-		d.opt.Logf("qemu: %s: paused: the drive refuses a write although %d MiB are free", m.id, free>>20)
-	default:
+	} else {
 		d.opt.Logf("qemu: %s: paused: %d MiB free on the drive; goes on at %d MiB", m.id, free>>20, d.goOnFree()>>20)
 	}
 	d.update(m, func() { m.st.Paused = why })

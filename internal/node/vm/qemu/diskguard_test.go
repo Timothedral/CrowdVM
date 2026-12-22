@@ -14,13 +14,11 @@ import (
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
-// fakeQEMU answers QMP for one VM: its run state, what it wrote, and whether a
-// write fails again whenever it is continued.
+// fakeQEMU answers QMP for one VM: its run state and what it wrote.
 type fakeQEMU struct {
 	mu     sync.Mutex
 	status string
 	wrote  int64
-	bad    bool
 	conts  int
 }
 
@@ -54,9 +52,7 @@ func (f *fakeQEMU) serve(c net.Conn) {
 			f.status = "paused"
 		case "cont":
 			f.conts++
-			if f.status = "running"; f.bad {
-				f.status = "io-error"
-			}
+			f.status = "running"
 		}
 		f.mu.Unlock()
 		fmt.Fprintf(c, `{"return":%s,"id":%d}`+"\n", ret, req.ID)
@@ -193,17 +189,6 @@ func TestGuardContinuesAfterENOSPC(t *testing.T) {
 	if _, n := f.get(); n != 1 {
 		t.Fatalf("cont sent %d times, want once", n)
 	}
-}
-
-// A drive that refuses a write although it has room is called by its name, and
-// the write is repeated until it works.
-func TestGuardNamesABadDrive(t *testing.T) {
-	g := newGuarded(t, 1024, 5000)
-	f := &fakeQEMU{status: "io-error", bad: true}
-	g.vm("a", f)
-	g.wait("a", proto.PausedDiskError)
-	f.set(func() { f.bad = false }) // it writes to a new file now
-	g.wait("a", "")
 }
 
 // Before a stop the guest of a paused VM runs once more, until a quarter of the

@@ -155,8 +155,8 @@ func (s *Server) onSandboxUsed(sb *Sandbox) {
 
 // pausedReason: why sb's node paused its machine ("" = it did not).
 func (sb *Sandbox) pausedReason() string {
-	if r := sb.HealthReason; r == proto.PausedDiskFull || r == proto.PausedDiskError {
-		return r
+	if sb.HealthReason == proto.PausedDiskFull {
+		return sb.HealthReason
 	}
 	return ""
 }
@@ -167,11 +167,7 @@ func (s *Server) pausedText(sb *Sandbox) string {
 	if n, err := s.NodeByID(sb.NodeID); err == nil {
 		name = n.Name
 	}
-	why, then := "is nearly full", "It goes on by itself, where it was, as soon as there is room."
-	if sb.pausedReason() == proto.PausedDiskError {
-		why, then = "refuses to write", "CrowdVM keeps trying, and the sandbox goes on once a write works."
-	}
-	return "Paused: the drive of its node " + name + " " + why + ". Nothing is lost. " + then +
+	return "Paused: the drive of its node " + name + " is nearly full. Nothing is lost. It goes on by itself, where it was, as soon as there is room." +
 		" To go on now on another node: crowdvm stop " + sb.ID + ", then crowdvm resume " + sb.ID + "."
 }
 

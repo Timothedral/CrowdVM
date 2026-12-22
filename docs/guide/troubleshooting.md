@@ -111,8 +111,7 @@ again at once. Or go on elsewhere:
 **A sandbox shows `paused (node_disk_full)`.** The drive of its node is nearly full, by
 sandboxes or by other files on that PC. Nothing is lost: free space there and it goes on by
 itself within seconds. Until then calls into it answer `sandbox_paused`. To go on now on
-another node, stop and resume it. `paused (node_disk_error)` means that the drive refuses
-writes although it has room: check that drive.
+another node, stop and resume it.
 
 **`Uploads ... FAILING` in `crowdvm-node status`.** The node cannot store some
 snapshots on the server. The line shows how many, and the server's error for the one
