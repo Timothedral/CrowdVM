@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -348,4 +349,27 @@ func TestSchedulerFullDiskWithoutVMs(t *testing.T) {
 	if full.Called("POST /v1/vms") {
 		t.Fatal("full node was asked to boot a sandbox")
 	}
+}
+
+// A refused create names the largest size that would start now and that the
+// admin's size policy allows.
+func TestNoReadyMachineNamesWhatFits(t *testing.T) {
+	env := servertest.New(t)
+	env.StartNode(servertest.NodeOptions{Name: "a", Capacity: proto.Capacity{VCPU: 8, MemoryMiB: 16 << 10, DiskGiB: 4000, MaxSandboxes: 200}})
+	u, key := env.NewUser("fits", false)
+	refused := func(fits any) {
+		t.Helper()
+		r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"type": "large", "failFast": true})
+		if r.Status != 503 || r.Get("error.details.fitsNow") != fits || fits != nil && !strings.Contains(r.Str("message"), "--type "+fits.(string)) {
+			t.Fatalf("want %v: %s", fits, r)
+		}
+	}
+	createSandbox(t, env, key, nil)
+	refused("default")
+	if r := env.Do(env.AdminKey, "PUT", "/api/v1/admin/policies/"+u.Username, map[string]any{"allowedSizes": []string{"small", "large"}}); r.Status != 200 {
+		t.Fatalf("policy: %s", r)
+	}
+	refused("small")
+	createSandbox(t, env, env.AdminKey, nil)
+	refused(nil)
 }

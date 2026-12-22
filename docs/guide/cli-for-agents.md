@@ -139,7 +139,7 @@ and the exit code is not 0. Codes worth handling:
 | Code | Meaning | What to do |
 |---|---|---|
 | `sandbox_starting` | The sandbox is still booting | Retry after a few seconds |
-| `no_ready_machine` | No node has room (only with `--fail-fast`) | Retry, or use a smaller `--type` |
+| `no_ready_machine` | No node has room (only with `--fail-fast`) | Use the `--type` the message names, or retry |
 | `size_unavailable` | No node in the pool can ever host this `--type` (details list `availableTypes`) | Use one of the available sizes; `crowdvm limits` shows them |
 | `machine_not_running` | The sandbox is stopped | `crowdvm resume "$id"` |
 | `sandbox_securing` | The server is removing secrets before handing it over | Retry |

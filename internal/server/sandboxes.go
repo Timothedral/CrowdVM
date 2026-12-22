@@ -1067,7 +1067,19 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 				_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, sb.ID)
 				s.rollbackCreated(created)
 				if req.FailFast {
-					err = ErrD(503, "no_ready_machine", "No machine of this type is ready right now.", map[string]any{"retryAfterSeconds": 5})
+					msg, d := "No machine of this type is ready right now.", map[string]any{"retryAfterSeconds": 5}
+					allowed := func(sz api.SizeSpec) bool { // by the admin's size policy
+						for _, w := range []string{u.ID, orgID(org)} {
+							if p := s.walletPolicy(w); len(p.AllowedSizes) > 0 && !sizeAllowed(p.AllowedSizes, sz) {
+								return false
+							}
+						}
+						return true
+					}
+					if fit := s.fitsInstead(sreq, allowed); fit != "" {
+						msg, d["fitsNow"] = msg+" "+fit+" would start now (--type "+fit+").", fit
+					}
+					err = ErrD(503, "no_ready_machine", msg, d)
 				} else {
 					err = s.neverFitsErr(sreq, err)
 				}

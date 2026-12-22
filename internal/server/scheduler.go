@@ -352,6 +352,20 @@ func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 	return n, err
 }
 
+// fitsInstead names the largest standard size that would start now ("":
+// none), for a create that does not wait.
+func (s *Server) fitsInstead(req schedReq, allowed func(api.SizeSpec) bool) string {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	for _, sz := range slices.Backward(api.Sizes) {
+		req.Size = sz
+		if _, err := s.pickNode(req); err == nil && allowed(sz) {
+			return sz.Name
+		}
+	}
+	return ""
+}
+
 // canEverFit reports per size whether some online node could host it.
 func (s *Server) sizeAvailability() map[string]string {
 	out := map[string]string{}

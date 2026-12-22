@@ -232,7 +232,7 @@ crowdvm stop self                  # stop yourself (your session ends)
 |---|---|
 | `sandbox_starting`, `sandbox_securing` | Retry after a few seconds |
 | `machine_not_running` | `crowdvm resume "$id"` |
-| `no_ready_machine` | Retry, use a smaller `--type`, or drop placement flags |
+| `no_ready_machine` | Use the `--type` the message names, retry, or drop placement flags |
 | `size_unavailable` | No node can host this size: use a size from `crowdvm limits` |
 | `not_signed_in` | See [Sign in](#sign-in) |
 | `billing_required`, `rate_limited` | Ask the human / wait `retryAfterSeconds` |
