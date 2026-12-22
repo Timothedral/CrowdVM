@@ -265,8 +265,12 @@ type bootOpts struct {
 }
 
 func (s *Server) startBoot(sb *Sandbox, o bootOpts) {
+	_ = s.SetSandboxExtra(sb.ID, "boot", pendingBoot{Run: s.startedAt, Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: o.Parent, LiveFrom: o.LiveFrom, State: sb.State})
 	s.Go(func(ctx context.Context) {
 		if err := s.boot(ctx, sb.ID, o); err != nil {
+			if ctx.Err() != nil {
+				return // this server stops: the next one goes on (continueBoot)
+			}
 			var nf *nodeFullError
 			if errors.As(err, &nf) && s.requeueBoot(sb.ID, o, nf) {
 				return
