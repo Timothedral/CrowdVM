@@ -55,6 +55,9 @@ func (d *Driver) keepFree() uint64 {
 	return uint64(max(fn(), 0))
 }
 
+// goOnFree is the free space from which paused VMs go on.
+func (d *Driver) goOnFree() uint64 { return max(d.keepFree()/4*3, ioErrorFree) }
+
 // guardDisk pauses and continues one VM by the lines above until it exits or
 // the driver closes.
 func (d *Driver) guardDisk(m *machine, r *run) {
@@ -87,7 +90,7 @@ func (d *Driver) guardDisk(m *machine, r *run) {
 			wrote = -1
 			r.pausedAt.Store(time.Now().UnixMilli())
 			why := proto.PausedDiskFull
-			if free >= max(keep/4*3, ioErrorFree) {
+			if free >= d.goOnFree() {
 				if st.Status == "io-error" {
 					repeats++
 				}
@@ -148,7 +151,7 @@ func (d *Driver) setPaused(m *machine, r *run, why string, free uint64) {
 	case proto.PausedDiskError:
 		d.opt.Logf("qemu: %s: paused: the drive refuses a write although %d MiB are free", m.id, free>>20)
 	default:
-		d.opt.Logf("qemu: %s: paused: %d MiB free on the drive; goes on at %d MiB", m.id, free>>20, max(d.keepFree()/4*3, ioErrorFree)>>20)
+		d.opt.Logf("qemu: %s: paused: %d MiB free on the drive; goes on at %d MiB", m.id, free>>20, d.goOnFree()>>20)
 	}
 	d.update(m, func() { m.st.Paused = why })
 }

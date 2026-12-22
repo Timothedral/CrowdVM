@@ -3,8 +3,10 @@ package qemu
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +144,29 @@ func TestStopWithoutRoomToMerge(t *testing.T) {
 	ref, err := d.Stop(context.Background(), "sb1", "s4", true)
 	if err != nil || ref.ParentID != "s3" || len(ref.Supersedes) != 0 {
 		t.Fatalf("stop: %+v %v", ref, err)
+	}
+	p, _ := d.store.SnapshotPath("s4")
+	checkPatterns(t, p)
+}
+
+// Sandboxes may fill the drive down to its reserve. Merging must still work
+// there: it is what gives back the data they deleted after a save. A trimmed
+// layer counts with the space it takes, not with its length.
+func TestMergeAtTheReserve(t *testing.T) {
+	d, _ := mergeFixture(t)
+	d.SetKeepFree(func() int64 { return 10 << 30 })
+	old := dataDirFree
+	dataDirFree = func(string) (uint64, error) { return 10 << 30, nil }
+	defer func() { dataDirFree = old }()
+	if runtime.GOOS != "windows" { // Truncate makes no hole on NTFS
+		p := d.store.abs("disks/sb1-s1.qcow2")
+		if err := errors.Join(os.Chmod(p, 0o600), os.Truncate(p, 20<<30)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref, err := d.Stop(context.Background(), "sb1", "s4", true)
+	if err != nil || ref.ParentID != "" || len(ref.Supersedes) != 3 {
+		t.Fatalf("not merged: %+v %v", ref, err)
 	}
 	p, _ := d.store.SnapshotPath("s4")
 	checkPatterns(t, p)

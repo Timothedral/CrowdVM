@@ -1,4 +1,4 @@
-package node
+package bench
 
 import (
 	"io/fs"
@@ -9,9 +9,9 @@ import (
 
 var procGetCompressedFileSize = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetCompressedFileSizeW")
 
-// allocated is the space a file takes on the drive. It asks by path: the size
+// Allocated is the space a file takes on the drive. It asks by path: the size
 // in a directory listing is old while a program (qemu) has the file open.
-func allocated(path string, fi fs.FileInfo) int64 {
+func Allocated(path string, fi fs.FileInfo) int64 {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return fi.Size()

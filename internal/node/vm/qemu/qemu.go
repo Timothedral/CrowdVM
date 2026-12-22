@@ -562,7 +562,7 @@ func mergePlan(levels []int, fanout int) (n, level int) {
 // mergeStep is the compaction a new snapshot of a VM on parent does.
 type mergeStep struct {
 	n          int    // top layers absorbed (0 = none)
-	bytes      int64  // the size of their files
+	bytes      int64  // the space their files take
 	parent     string // the new snapshot's parent ("" = image)
 	base       layer  // what the overlay is rebased/streamed onto (n > 0)
 	level      int
@@ -588,7 +588,10 @@ func (d *Driver) planMerge(parent, imageID string) (mergeStep, error) {
 		return st, nil
 	}
 	for _, c := range chain[:n] {
-		st.bytes += fileSize(d.store.abs(c.File))
+		p := d.store.abs(c.File)
+		if fi, err := os.Stat(p); err == nil {
+			st.bytes += bench.Allocated(p, fi)
+		}
 		if !strings.HasPrefix(c.Ref.ID, "_") { // hidden layers are not server snapshots
 			st.supersedes = append(st.supersedes, c.Ref.ID)
 		}
@@ -739,10 +742,12 @@ func (d *Driver) mergeLive(ctx context.Context, r *run, id string, step mergeSte
 }
 
 // mergeFits: the disk has room for a second copy of the layers that step
-// absorbs (they go only after the merge).
+// absorbs (they go only after the merge). That may take a quarter of the reserve
+// for a while: sandboxes can fill the drive down to it, and merging is what gives
+// back what they deleted.
 func (d *Driver) mergeFits(step mergeStep) error {
 	free, err := dataDirFree(d.opt.DataDir)
-	if err == nil && uint64(step.bytes)+max(d.keepFree(), ioErrorFree) > free {
+	if err == nil && uint64(step.bytes)+d.goOnFree() > free {
 		return fmt.Errorf("they hold %d MiB and the disk has only %d MiB free", step.bytes>>20, free>>20)
 	}
 	return nil

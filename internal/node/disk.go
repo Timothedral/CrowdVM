@@ -223,7 +223,7 @@ var dirSize = func(dir string) int64 {
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			if fi, err := d.Info(); err == nil {
-				n += allocated(path, fi)
+				n += bench.Allocated(path, fi)
 			}
 		}
 		return nil
