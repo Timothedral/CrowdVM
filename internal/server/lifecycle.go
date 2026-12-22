@@ -402,7 +402,13 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 				if src.HeadSnapshotID == "" {
 					return fmt.Errorf("fork_failed: %v", err)
 				}
-				s.Log.Warn("live snapshot failed, forking from the last snapshot", "source", src.ID, "err", err)
+				if cur, err := s.SandboxByID(src.ID); err == nil { // it may have stopped meanwhile
+					src = cur
+					if err := s.oldHead(src); err != nil {
+						return fmt.Errorf("fork_failed: %v", err)
+					}
+				}
+				s.Log.Warn("live snapshot failed, forking from the last snapshot", "source", src.ID)
 				snap = src.HeadSnapshotID
 			}
 			parent = snap
@@ -723,6 +729,9 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 	switch st.State {
 	case proto.VMRunning:
 		if st.GuestReady {
+			if sb.Extra["neverUp"] != nil { // first: from here on somebody may write to it
+				_ = s.SetSandboxExtra(sb.ID, "neverUp", nil)
+			}
 			ok := map[string]any{"error": nil, "health": "ok", "health_reason": nil, "degraded_since": nil}
 			switch {
 			case sb.starting() && isSecuring(sb):
@@ -1868,6 +1877,11 @@ func (s *Server) handleFork(c *Ctx) error {
 	live := src.Usable() && src.NodeID != "" && s.nodes.get(src.NodeID) != nil
 	if !live { // a running source gets a live snapshot of its own
 		if err := s.copyRekeyErr(src.HeadSnapshotID); err != nil {
+			return err
+		}
+	}
+	if !live {
+		if err := s.oldHead(src); err != nil {
 			return err
 		}
 	}

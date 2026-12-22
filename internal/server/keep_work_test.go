@@ -130,6 +130,43 @@ func TestBootCutBeforeItStarted(t *testing.T) {
 	}
 }
 
+func TestSaveAndForkNeverTakeTheOldSave(t *testing.T) {
+	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{})
+	key := env.AdminKey
+	saveAs := func(name string) *servertest.Resp {
+		return env.Do(key, "POST", "/api/v1/saved-snapshots", map[string]any{"sandboxId": id, "name": name})
+	}
+	a.RefuseNext("POST /v1/vms/"+id+"/snapshot", 500, map[string]any{"error": "disk busy"})
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/fork", nil); r.Status == 202 {
+		env.WaitState(key, r.Str("sandbox.id"), "error")
+	}
+	a.Disconnect()
+	env.WaitState(key, id, "error")
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET state='ready', error=NULL WHERE id=?`, id) // the server did not notice yet
+	for _, r := range []*servertest.Resp{saveAs("late"), env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/fork", nil)} {
+		if r.Status != 409 || r.Str("code") != "node_offline" {
+			t.Fatalf("while the node is away: %s", r)
+		}
+	}
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", map[string]any{"force": true})
+	env.WaitState(key, id, "archived")
+	if r := saveAs("late"); r.Status != 202 || head(env, id) != save {
+		t.Fatalf("after a forced stop the last save is the disk: %s", r)
+	}
+}
+
+func TestForkThatNeverBooted(t *testing.T) {
+	env, a, _, id, _ := awayEnv(t, servertest.NodeOptions{})
+	key := env.AdminKey
+	a.RefuseNext("POST /v1/vms/"+id+"/snapshot", 500, map[string]any{"error": "disk busy"})
+	r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/fork", nil)
+	fork := r.Str("sandbox.id")
+	env.WaitState(key, fork, "error")
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+fork+"/resume", nil); r.Status != 409 || r.Str("code") != "resume_failed" {
+		t.Fatalf("resume of a fork without a disk: %s", r)
+	}
+}
+
 func bootsOf(n *servertest.FakeNode) (k int) {
 	for _, c := range n.Calls() {
 		if c == "POST /v1/vms" {

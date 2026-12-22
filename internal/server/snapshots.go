@@ -997,6 +997,11 @@ func (s *Server) handleSaveSaved(c *Ctx) error {
 	}
 	wallet := walletOf(c.P.User, org)
 	live := sb.Usable() && s.nodes.get(sb.NodeID) != nil
+	if !live {
+		if err := s.oldHead(sb); err != nil {
+			return err
+		}
+	}
 	if !live && sb.HeadSnapshotID == "" {
 		return Err(409, "no_snapshot", "The sandbox has no snapshot to save yet.")
 	}
