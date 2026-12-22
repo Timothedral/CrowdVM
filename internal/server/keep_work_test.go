@@ -341,11 +341,14 @@ func TestStopCutTwiceKeepsItsLayer(t *testing.T) {
 	_ = env.S.DB.QueryRow(`SELECT snapshot_id FROM stops WHERE sandbox_id=?`, id).Scan(&layer)
 	a.DropVM(id)
 	a.AddLocalSnapshot(proto.SnapshotRef{ID: layer, SandboxID: id, ParentID: head(env, id), CreatedAt: time.Now().UTC()})
+	// Not only gone(): the server may not have listed the node yet.
+	saves := func() int { return strings.Count(strings.Join(a.Calls(), "\n"), "POST /v1/vms/"+id+"/snapshot") }
+	before := saves()
 	a.DieOnNext("POST /v1/vms/" + id + "/snapshot")
 	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	env.Eventually("the node is gone again", func() bool { retryStop(env, id); return gone() })
+	env.Eventually("the node is gone again", func() bool { retryStop(env, id); return saves() > before && gone() })
 	env.Eventually("the sandbox does not count as running", func() bool {
 		st := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state")
 		return st == "archiving" || st == "error"
