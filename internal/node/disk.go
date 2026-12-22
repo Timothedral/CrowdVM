@@ -45,11 +45,10 @@ const (
 
 // DiskState is the node's real disk accounting (status UI, admission).
 type DiskState struct {
-	UsedBytes     int64 `json:"usedBytes"` // node data dir: images, snapshots, overlays
-	LimitBytes    int64 `json:"limitBytes"`
-	FreeBytes     int64 `json:"freeBytes"` // free on the data dir's filesystem
-	ReserveGiB    int   `json:"reserveGiB"`
-	HeadroomBytes int64 `json:"headroomBytes"` // real space left below the limit
+	UsedBytes  int64 `json:"usedBytes"` // node data dir: images, snapshots, overlays
+	LimitBytes int64 `json:"limitBytes"`
+	FreeBytes  int64 `json:"freeBytes"` // free on the data dir's filesystem
+	ReserveGiB int   `json:"reserveGiB"`
 	// Full: why no new sandbox fits ("" while one does).
 	Full string `json:"full,omitempty"`
 	err  error  // the drive did not say how much is free
@@ -179,7 +178,6 @@ func MeasureDisk(c Config) DiskState {
 		limit = (ds.FreeBytes + used) / 2
 	}
 	ds.LimitBytes = min(limit, used+max(0, ds.room()))
-	ds.HeadroomBytes = max(0, ds.LimitBytes-used)
 	switch {
 	case ds.leftGiB() >= minNewGiB:
 	case limit-used <= ds.room():

@@ -79,7 +79,7 @@ func TestHeartbeatDoesNotWalkTheDataDir(t *testing.T) {
 		unblock()
 		dirSize = old
 	})
-	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30, HeadroomBytes: 50 << 30}, time.Now().Add(-time.Minute)
+	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30}, time.Now().Add(-time.Minute)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -113,7 +113,7 @@ func blockDataDirFree(t *testing.T) {
 func TestHeartbeatDoesNotStatTheDataDirWithDiskUnset(t *testing.T) {
 	n := diskTestNode(t)
 	n.cfg.DiskGiB = 0 // default: free space decides
-	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30, HeadroomBytes: 50 << 30}, time.Now()
+	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30}, time.Now()
 	blockDataDirFree(t)
 	heartbeatWithin(t, n, 3*time.Second)
 }

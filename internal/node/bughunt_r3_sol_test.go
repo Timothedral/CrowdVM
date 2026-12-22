@@ -18,7 +18,7 @@ func TestBughuntR3SolDuplicateCreateStatusRace(t *testing.T) {
 	}
 	n := New(cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	n.diskAt = time.Now()
-	n.disk = DiskState{HeadroomBytes: 20 << 30, FreeBytes: 40 << 30, LimitBytes: 100 << 30}
+	n.disk = DiskState{FreeBytes: 40 << 30, LimitBytes: 100 << 30}
 	r := &vmRec{id: "bx_existing", spec: proto.VMSpec{SandboxID: "bx_existing"}, status: proto.VMStatus{SandboxID: "bx_existing", State: proto.VMRunning}}
 	n.vms[r.id] = r
 	var wg sync.WaitGroup
