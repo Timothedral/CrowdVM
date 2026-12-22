@@ -74,9 +74,11 @@ func TestRekeyDataFinishesACutOffPassphraseChange(t *testing.T) {
 	if err := os.WriteFile(vol, make([]byte, 32<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(old, "cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000",
-		"--sector-size", "4096", "--key-file=-", vol); err != nil {
+	if err := luksFormat(vol, old); err != nil {
 		t.Skip(err) // no permission here
+	}
+	if b, _ := exec.Command("cryptsetup", "luksDump", vol).Output(); !strings.Contains(string(b), "offset: 5242880 ") {
+		t.Errorf("every first boot writes the header: want 5 MiB before the data, not cryptsetup's 16:\n%s", b)
 	}
 	if err := runKeys([][]byte{old, key}, "cryptsetup", "luksAddKey", "--batch-mode", "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000",
 		"--key-file=/proc/self/fd/3", vol, "/proc/self/fd/4"); err != nil {

@@ -351,6 +351,14 @@ func blkType(dev string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// luksFormat makes the encrypted partition. 4 MiB of key slots, not 16:
+// cryptsetup fills them with random data, which a slow disk has to write
+// (4 s at 4 MB/s).
+func luksFormat(part string, key []byte) error {
+	return run(key, "cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--pbkdf", "pbkdf2",
+		"--pbkdf-force-iterations", "1000", "--sector-size", "4096", "--luks2-keyslots-size", "4m", "--label", freshLabel, "--key-file=-", part)
+}
+
 // openData opens the LUKS2 partition (formatting it when it is blank),
 // grows it with the disk and mounts its ext4 at /run/crowdvm/data. With
 // old, the partition is re-encrypted from old to key first.
@@ -365,10 +373,10 @@ func openData(disk, part string, key, old []byte, logger *log.Logger) error {
 			return err
 		}
 		logger.Printf("formatting the encrypted data partition %s", part)
-		if err := run(key, "cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--pbkdf", "pbkdf2",
-			"--pbkdf-force-iterations", "1000", "--sector-size", "4096", "--label", freshLabel, "--key-file=-", part); err != nil {
+		if err := luksFormat(part, key); err != nil {
 			return err
 		}
+		logger.Print(bootStage("format"))
 		fresh, justFormatted = true, true
 	default:
 		return fmt.Errorf("%s holds %q, not an encrypted data partition; refusing to touch it", part, t)
@@ -401,6 +409,7 @@ func openData(disk, part string, key, old []byte, logger *log.Logger) error {
 		if err := run(nil, "cryptsetup", "config", "--label", dataPartName, part); err != nil {
 			return err
 		}
+		logger.Print(bootStage("mkfs"))
 	} else {
 		if err := exec.Command("e2fsck", "-p", dev).Run(); err != nil {
 			if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() >= 4 {
