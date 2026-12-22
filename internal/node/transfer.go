@@ -696,10 +696,12 @@ func (n *Node) Transfers() []proto.TransferProgress {
 	return out
 }
 
-// removePartFiles deletes partial downloads left in <data>/tmp by a killed node.
+// removePartFiles deletes what a stopped or killed node left behind: partial
+// downloads in <data>/tmp and the file of an unfinished disk test (512 MiB).
 func removePartFiles(dataDir string) {
 	parts, _ := filepath.Glob(filepath.Join(dataDir, "tmp", "*.part"))
-	for _, p := range parts {
+	tests, _ := filepath.Glob(filepath.Join(dataDir, ".crowdvm-bench-*"))
+	for _, p := range append(parts, tests...) {
 		os.Remove(p)
 	}
 }

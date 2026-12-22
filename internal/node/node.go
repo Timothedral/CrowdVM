@@ -296,7 +296,7 @@ func (n *Node) Run(ctx context.Context) error {
 		return err // the owner asked for passthrough that cannot work: say so, do not start
 	}
 	n.adoptVMs()
-	removePartFiles(n.cfg.DataDir) // a node killed mid-download leaves these behind
+	removePartFiles(n.cfg.DataDir) // a node stopped mid-download or mid-test leaves these behind
 	n.Disk()                       // measured here, then refreshed off the heartbeat path
 	go n.flushEventsLoop(ctx)
 	go n.snapshotLoop(ctx)

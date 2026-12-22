@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -56,5 +58,24 @@ func TestRemeasureDiskOfStoredBenchmark(t *testing.T) {
 	b, err = h.node.RunBenchmark(context.Background(), false)
 	if err != nil || b.Disk.SustainedWriteMBps != 0 || !b.Disk.SustainedAt.IsZero() {
 		t.Fatalf("full rerun: %v %+v", err, b.Disk)
+	}
+}
+
+// A node stopped during its disk test leaves the test file: the next start
+// erases it and nothing else.
+func TestStartErasesUnfinishedDiskTest(t *testing.T) {
+	dir := t.TempDir()
+	left, kept := filepath.Join(dir, ".crowdvm-bench-123"), filepath.Join(dir, "benchmark.json")
+	for _, p := range []string{left, kept} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removePartFiles(dir)
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Fatalf("the test file is still there: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatal(err)
 	}
 }
