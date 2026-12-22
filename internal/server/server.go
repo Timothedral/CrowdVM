@@ -310,10 +310,14 @@ type Server struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
 	start  sync.Once
-	guests guestRegistry // connected guest channels (guest_channel.go)
-	gkey   guestKey
+	// Goroutines started by Go, guarded by taskMu (which taskEnd uses).
+	taskMu    sync.Mutex
+	taskEnd   *sync.Cond
+	tasks     int
+	tasksDone bool          // Close saw the last one end: no new ones
+	guests    guestRegistry // connected guest channels (guest_channel.go)
+	gkey      guestKey
 	// startedAt (ms): nodes cannot reconnect while the server is down, so
 	// their offline time counts from here (seenAt).
 	startedAt int64
@@ -343,7 +347,8 @@ func New(cfg Config) (*Server, error) {
 		activity: map[string]map[string]bool{},
 		ctx:      ctx,
 		cancel:   cancel,
-	} // Partial uploads of a previous run (a crash mid-upload): none can be
+	}
+	// Partial uploads of a previous run (a crash mid-upload): none can be
 	// in progress before this server serves.
 	s.Blobs.CleanTemp(0)
 
@@ -351,6 +356,7 @@ func New(cfg Config) (*Server, error) {
 		db.Close()
 		return nil, err
 	}
+	s.taskEnd = sync.NewCond(&s.taskMu)
 	s.router = newRouter(s)
 	s.routes()
 	featMu.Lock()
@@ -376,13 +382,35 @@ func (s *Server) Router() *Router { return s.router }
 // Context is canceled by Close.
 func (s *Server) Context() context.Context { return s.ctx }
 
-// Go runs fn in a tracked goroutine (waited for by Close).
+// Go runs fn in a tracked goroutine (waited for by Close). Once Close has seen
+// the last one end, fn is dropped: the database is closing. A WaitGroup cannot
+// do this, because a request may start a task just as the count reaches zero.
 func (s *Server) Go(fn func(ctx context.Context)) {
-	s.wg.Add(1)
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
+	if s.tasksDone {
+		return
+	}
+	s.tasks++
 	go func() {
-		defer s.wg.Done()
+		defer func() {
+			s.taskMu.Lock()
+			s.tasks--
+			s.taskMu.Unlock()
+			s.taskEnd.Broadcast()
+		}()
 		fn(s.ctx)
 	}()
+}
+
+// waitTasks waits until no tracked goroutine runs and refuses new ones.
+func (s *Server) waitTasks() {
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
+	for s.tasks > 0 {
+		s.taskEnd.Wait()
+	}
+	s.tasksDone = true
 }
 
 // Start launches the background loops (TTL reaper, billing, node watchdog,
@@ -400,7 +428,7 @@ func (s *Server) Start() {
 func (s *Server) Close() error {
 	s.cancel()
 	s.nodes.closeAll()
-	s.wg.Wait()
+	s.waitTasks()
 	s.usage.flush(s)
 	s.Bus.Close()
 	return s.DB.Close()
