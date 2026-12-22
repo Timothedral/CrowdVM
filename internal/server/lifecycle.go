@@ -180,6 +180,11 @@ func (w *stateWaiters) onEvent(e Event) {
 // WaitUsable waits up to d while sb is starting. It returns the sandbox in
 // its latest state (usable or not).
 func (s *Server) WaitUsable(ctx context.Context, id string, d time.Duration) (*Sandbox, error) {
+	return s.waitWhile(ctx, id, d, (*Sandbox).starting)
+}
+
+// waitWhile waits up to d while cond holds for the sandbox.
+func (s *Server) waitWhile(ctx context.Context, id string, d time.Duration, cond func(*Sandbox) bool) (*Sandbox, error) {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	tick := time.NewTicker(time.Second) // safety net for missed events
@@ -190,7 +195,7 @@ func (s *Server) WaitUsable(ctx context.Context, id string, d time.Duration) (*S
 		if err != nil || sb.DeletedAt != nil {
 			return nil, errNotFound("Sandbox")
 		}
-		if !sb.starting() {
+		if !cond(sb) {
 			return sb, nil
 		}
 		select {

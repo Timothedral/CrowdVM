@@ -9,8 +9,8 @@ package guest
 // sandbox this redeems the boot ticket over the guest channel, opens (on the
 // first boot: creates) a LUKS2 partition at the end of the disk with the key
 // the server sends, and mounts an overlay root: the image's partition
-// read-only below, the encrypted partition above. /home and /var/lib/docker
-// sit on the encrypted ext4 directly (Docker's overlay2 refuses overlayfs).
+// read-only below, the encrypted partition above. /var/lib/docker sits on
+// the encrypted ext4 directly (Docker's overlay2 refuses overlayfs).
 // Then it hands over to systemd. Everything the sandbox writes lands in
 // ciphertext; the node never sees the key. The agent later reconnects with
 // the session this step leaves in /run/crowdvm.
@@ -52,6 +52,8 @@ const (
 // returns only on a fatal error, after which the caller powers off.
 func Preinit() error {
 	logger := log.New(os.Stderr, "crowdvm-preinit: ", 0)
+	stage := func(name string) { logger.Print(bootStage(name)) }
+	stage("preinit") // the kernel is up and the config drive is mounted
 	var stub proto.GuestConfig
 	b, err := os.ReadFile("/run/crowdvm/cfg/config.json")
 	if err == nil {
@@ -100,6 +102,7 @@ func Preinit() error {
 	if err != nil {
 		return err
 	}
+	stage("ticket") // the server answered with the config and the disk key
 	if mode == "plain" {
 		return execInit()
 	}
@@ -111,6 +114,7 @@ func Preinit() error {
 	if err := openData(disk, part, key, old, logger); err != nil {
 		return err
 	}
+	stage("disk") // the encrypted partition is mounted
 	if old != nil {
 		// Until the server hears this it sends the old key with every
 		// boot ticket; without it, no boot (the next one retries).
@@ -130,6 +134,7 @@ func Preinit() error {
 	if err := overlayRoot(); err != nil {
 		return err
 	}
+	stage("root") // the overlay root is mounted: a slow copy into it shows here
 	logger.Printf("starting systemd on the encrypted overlay root")
 	return switchRoot()
 }
@@ -346,6 +351,14 @@ func blkType(dev string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// luksFormat makes the encrypted partition. 4 MiB of key slots, not 16:
+// cryptsetup fills them with random data, which a slow disk has to write
+// (4 s at 4 MB/s).
+func luksFormat(part string, key []byte) error {
+	return run(key, "cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--pbkdf", "pbkdf2",
+		"--pbkdf-force-iterations", "1000", "--sector-size", "4096", "--luks2-keyslots-size", "4m", "--label", freshLabel, "--key-file=-", part)
+}
+
 // openData opens the LUKS2 partition (formatting it when it is blank),
 // grows it with the disk and mounts its ext4 at /run/crowdvm/data. With
 // old, the partition is re-encrypted from old to key first.
@@ -360,10 +373,10 @@ func openData(disk, part string, key, old []byte, logger *log.Logger) error {
 			return err
 		}
 		logger.Printf("formatting the encrypted data partition %s", part)
-		if err := run(key, "cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--pbkdf", "pbkdf2",
-			"--pbkdf-force-iterations", "1000", "--sector-size", "4096", "--label", freshLabel, "--key-file=-", part); err != nil {
+		if err := luksFormat(part, key); err != nil {
 			return err
 		}
+		logger.Print(bootStage("format"))
 		fresh, justFormatted = true, true
 	default:
 		return fmt.Errorf("%s holds %q, not an encrypted data partition; refusing to touch it", part, t)
@@ -396,6 +409,7 @@ func openData(disk, part string, key, old []byte, logger *log.Logger) error {
 		if err := run(nil, "cryptsetup", "config", "--label", dataPartName, part); err != nil {
 			return err
 		}
+		logger.Print(bootStage("mkfs"))
 	} else {
 		if err := exec.Command("e2fsck", "-p", dev).Run(); err != nil {
 			if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() >= 4 {
@@ -579,7 +593,13 @@ func blank(part string) error {
 
 // dataBinds: directories on the encrypted ext4 itself, not on the overlay
 // (Docker's and containerd's overlay snapshotters refuse an overlayfs below).
-var dataBinds = []string{"home", "var/lib/docker", "var/lib/containerd", "var/lib/containers"}
+// A first boot copies what the image has there, so nothing big belongs here:
+// /home was one of them, 1 GB in the full image.
+var dataBinds = []string{"var/lib/docker", "var/lib/containerd", "var/lib/containers"}
+
+func bindDir(rel string) string {
+	return filepath.Join(dataMount, "binds", strings.ReplaceAll(rel, "/", "_"))
+}
 
 // overlayRoot mounts the new root at /mnt: the image below (read-only), the
 // encrypted partition above, dataBinds on its ext4.
@@ -591,7 +611,7 @@ func overlayRoot() error {
 	}
 	// Layout of the first v4 builds: home and docker next to upper/.
 	for old, rel := range map[string]string{"home": "home", "docker": "var/lib/docker"} {
-		o, n := filepath.Join(dataMount, old), filepath.Join(dataMount, "binds", strings.ReplaceAll(rel, "/", "_"))
+		o, n := filepath.Join(dataMount, old), bindDir(rel)
 		if _, err := os.Stat(o); err == nil {
 			if _, err := os.Stat(n); err != nil {
 				_ = os.Rename(o, n)
@@ -599,19 +619,27 @@ func overlayRoot() error {
 		}
 	}
 	_ = run(nil, "modprobe", "overlay")
-	opts := "lowerdir=/,upperdir=" + dataMount + "/upper,workdir=" + dataMount + "/work"
+	// redirect_dir: a directory that comes from the image can be renamed
+	// (without it rename(2) fails with EXDEV; rustup does not expect that).
+	opts := "lowerdir=/,upperdir=" + dataMount + "/upper,workdir=" + dataMount + "/work,redirect_dir=on"
 	if err := unix.Mount("overlay", newRootDir, "overlay", 0, opts); err != nil {
 		return fmt.Errorf("overlay root: %w", err)
 	}
-	for _, rel := range dataBinds {
-		src := filepath.Join(dataMount, "binds", strings.ReplaceAll(rel, "/", "_"))
+	binds := dataBinds
+	if _, err := os.Stat(bindDir("home")); err == nil {
+		binds = append([]string{"home"}, binds...) // made by an earlier version: its /home is there
+	} else {
+		_ = os.RemoveAll(bindDir("home") + ".new") // an earlier version's cut-off copy
+	}
+	for _, rel := range binds {
+		src := bindDir(rel)
 		dst := filepath.Join(newRootDir, rel)
 		if err := os.MkdirAll(dst, 0o755); err != nil {
 			return err
 		}
 		if _, err := os.Stat(src); err != nil {
 			// First time: move what the root has there (the image's
-			// /home, or what an earlier version kept on the overlay).
+			// files, or what an earlier version kept on the overlay).
 			tmp := src + ".new"
 			_ = os.RemoveAll(tmp)
 			if err := os.MkdirAll(tmp, 0o755); err != nil {
@@ -673,7 +701,7 @@ func switchRoot() error {
 	}
 	_ = unix.Unmount("/mnt", unix.MNT_DETACH) // the image root stays as the overlay's lower
 	// The overlay and the binds hold the data file system; its own mount
-	// would only show the upper layer twice (fstrim reaches it via /home).
+	// would only show the upper layer twice (fstrim reaches it via a bind).
 	_ = unix.Unmount(dataMount, unix.MNT_DETACH)
 	return execInit()
 }

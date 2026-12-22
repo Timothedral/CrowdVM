@@ -65,7 +65,7 @@ var boatOps = []boatOp{
 	{"DELETE", "/environments/{environmentId}/repos/{repositoryId}", "deleteEnvironmentRepo", "Remove a repository from an environment", "Boat", []opParam{{"query", "org"}}, false},
 	{"GET", "/sandboxes", "sandboxes", "List sandboxes", "Boat", []opParam{{"query", "org"}, {"header", "X-Boat-Org"}, {"query", "limit"}, {"query", "cursor"}, {"query", "sort"}, {"query", "state"}, {"query", "namePrefix"}, {"query", "stoppedBefore"}, {"query", "dataExpired"}, {"query", "label"}, {"query", "include"}}, false},
 	{"POST", "/sandboxes", "create", "Create sandbox", "Boat", []opParam{{"header", "Idempotency-Key"}, {"query", "org"}, {"header", "X-Boat-Org"}}, true},
-	{"GET", "/sandboxes/{sandboxId}", "get", "Get sandbox", "Boat", []opParam{}, false},
+	{"GET", "/sandboxes/{sandboxId}", "get", "Get sandbox", "Boat", []opParam{{"query", "whileState"}}, false},
 	{"PATCH", "/sandboxes/{sandboxId}", "update", "Update sandbox", "Boat", []opParam{}, true},
 	{"DELETE", "/sandboxes/{sandboxId}", "deleteSandbox", "Permanently delete sandbox data", "Boat", []opParam{{"header", "X-Ascii-Confirm-Delete"}}, false},
 	{"POST", "/sandboxes/{sandboxId}/stop", "stop", "Stop and archive sandbox", "Boat", []opParam{}, true},

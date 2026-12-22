@@ -147,8 +147,12 @@ func TestNewJSONEvents(t *testing.T) {
 	if e.f.Find("POST", "/api/v1/sandboxes").Header.Get("Idempotency-Key") == "" {
 		t.Fatal("no idempotency key")
 	}
-	if e.f.Count("POST /api/v1/sandboxes/"+id+"/commands") == 0 {
-		t.Fatal("ready must be confirmed by a no-op command")
+	// Ready means the node saw the guest agent answer: no command to confirm it.
+	if e.f.Count("POST /api/v1/sandboxes/"+id+"/commands") != 0 {
+		t.Fatal("ready must not cost another round trip")
+	}
+	if g := e.f.Find("GET", "/api/v1/sandboxes/"+id); g == nil || !strings.HasPrefix(g.Query, "whileState=") {
+		t.Fatalf("the wait must ask for the next state: %+v", g)
 	}
 	// The new sandbox becomes "current".
 	attachFrames(e, map[string]any{"type": "stdout", "data": "hello\n"}, map[string]any{"type": "exit", "exitCode": 0})

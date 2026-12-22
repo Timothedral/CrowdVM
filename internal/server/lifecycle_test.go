@@ -240,6 +240,31 @@ func TestWaitWhileStarting(t *testing.T) {
 	}
 }
 
+// GET ?whileState= answers as soon as the sandbox leaves that state, and at
+// once for any other state.
+func TestGetSandboxWhileState(t *testing.T) {
+	env := servertest.New(t)
+	env.StartNode(servertest.NodeOptions{BootDelay: 700 * time.Millisecond})
+	id := createSandbox(t, env, env.AdminKey, nil)
+	get := func(state string) (string, time.Duration) {
+		start := time.Now()
+		r := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id+"?whileState="+state, nil)
+		if r.Status != 200 {
+			t.Fatalf("get: %s", r)
+		}
+		return r.Str("sandbox.state"), time.Since(start)
+	}
+	if st, d := get("ready"); st != "provisioning" || d > 400*time.Millisecond {
+		t.Fatalf("another state must not wait: %s after %v", st, d)
+	}
+	if st, d := get("provisioning"); st != "ready" || d < 200*time.Millisecond || d > 3*time.Second {
+		t.Fatalf("got %s after %v", st, d)
+	}
+	if st, d := get("ready"); st != "ready" || d > 400*time.Millisecond {
+		t.Fatalf("a usable sandbox must not wait: %s after %v", st, d)
+	}
+}
+
 func TestBootFailure(t *testing.T) {
 	env := servertest.New(t)
 	env.StartNode(servertest.NodeOptions{BootError: "qemu exploded"})

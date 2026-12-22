@@ -189,17 +189,19 @@ type machine struct {
 
 // run is one qemu process incarnation.
 type run struct {
-	q        *qmp
-	proc     *os.Process
-	exited   chan struct{}
-	intended atomic.Bool // we asked it to exit: not an error
-	poweroff atomic.Bool // guest powered itself off
-	reset    atomic.Bool // channel guest rebooted (qemu exits instead): relaunch
-	launched time.Time
-	log      string
-	waited   bool              // waitErr is cmd.Wait's result (not set for adopted runs)
-	waitErr  error             // set before exited closes
-	net      *netstack.Network // nil with slirp
+	q          *qmp
+	proc       *os.Process
+	exited     chan struct{}
+	intended   atomic.Bool // we asked it to exit: not an error
+	poweroff   atomic.Bool // guest powered itself off
+	reset      atomic.Bool // channel guest rebooted (qemu exits instead): relaunch
+	launched   time.Time
+	log        string
+	consoleAt  int64             // size of the console log at launch: this boot's output follows
+	waited     bool              // waitErr is cmd.Wait's result (not set for adopted runs)
+	waitErr    error             // set before exited closes
+	net        *netstack.Network // nil with slirp
+	mergeAfter time.Time         // no live merge before this (machine.op held)
 }
 
 func (r *run) closeNet() {
@@ -475,9 +477,15 @@ func (d *Driver) freeze(m *machine, snapID string) (proto.SnapshotRef, error) {
 		}
 	}
 	if step.n > 0 { // offline: qemu-img copies what the absorbed layers held
-		if err := d.store.run("rebase", "-q", "-f", "qcow2", "-b", step.base.path, "-F", step.base.format, d.store.abs(rec.Disk)); err != nil {
-			return proto.SnapshotRef{}, err
+		if err = d.mergeFits(step); err == nil {
+			err = d.store.run("rebase", "-q", "-f", "qcow2", "-b", step.base.path, "-F", step.base.format, d.store.abs(rec.Disk))
 		}
+		if err != nil { // the overlay still builds on them (qemu-img switches the backing file last)
+			d.opt.Logf("qemu: %s: merge %d layers: %v; the snapshot goes on top of them", m.id, step.n, err)
+			step = mergeStep{parent: rec.Parent}
+		}
+	}
+	if step.n > 0 {
 		d.opt.Logf("qemu: %s: merged %d layers into the stopped overlay", m.id, step.n)
 		d.mu.Lock()
 		m.rec.Parent = step.parent
@@ -537,6 +545,7 @@ func mergePlan(levels []int, fanout int) (n, level int) {
 // mergeStep is the compaction a new snapshot of a VM on parent does.
 type mergeStep struct {
 	n          int    // top layers absorbed (0 = none)
+	bytes      int64  // the size of their files
 	parent     string // the new snapshot's parent ("" = image)
 	base       layer  // what the overlay is rebased/streamed onto (n > 0)
 	level      int
@@ -562,6 +571,7 @@ func (d *Driver) planMerge(parent, imageID string) (mergeStep, error) {
 		return st, nil
 	}
 	for _, c := range chain[:n] {
+		st.bytes += fileSize(d.store.abs(c.File))
 		if !strings.HasPrefix(c.Ref.ID, "_") { // hidden layers are not server snapshots
 			st.supersedes = append(st.supersedes, c.Ref.ID)
 		}
@@ -607,15 +617,20 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 		}
 	}
 	if step.n > 0 {
-		t0 := time.Now()
-		if err := d.stream(ctx, r, step.base.path); err != nil {
-			return proto.SnapshotRef{}, fmt.Errorf("merge %d layers: %w", step.n, err)
+		if err := d.mergeLive(ctx, r, id, step); err == nil {
+			d.mu.Lock()
+			m.rec.Parent = step.parent
+			d.mu.Unlock()
+			d.saveRec(m)
+		} else if ctx.Err() != nil || vm.Periodic(ctx) && len(d.store.chain(rec.Parent)) >= 2*d.opt.MaxChain {
+			// Without merges the chain grows; at twice the cap periodic
+			// snapshots stop. Those of a stop, a save or a fork still go on
+			// top: refusing them costs more than a deep chain.
+			return proto.SnapshotRef{}, err
+		} else {
+			d.opt.Logf("qemu: %s: %v; the snapshot goes on top of the unmerged layers", id, err)
+			step = mergeStep{parent: rec.Parent}
 		}
-		d.opt.Logf("qemu: %s: merged %d layers into the overlay in %s", id, step.n, time.Since(t0).Round(time.Millisecond))
-		d.mu.Lock()
-		m.rec.Parent = step.parent
-		d.mu.Unlock()
-		d.saveRec(m)
 	}
 	// Consistent point: the guest syncs and freezes its filesystems for the
 	// instant of the overlay switch (sync only with older guests). Not for a
@@ -679,6 +694,43 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 	}
 	return ref, err
 }
+
+// mergeRetry is how long live snapshots of a VM leave its layers alone after
+// a merge failed: each try copies up to all their data again.
+var mergeRetry = 10 * time.Minute
+
+// mergeLive copies the layers that step absorbs into the running VM's
+// overlay. When it fails (no space, a disk error) nothing has changed: the
+// overlay still builds on the same layers, and what was copied into it is
+// what they hold.
+func (d *Driver) mergeLive(ctx context.Context, r *run, id string, step mergeStep) error {
+	if time.Now().Before(r.mergeAfter) {
+		return fmt.Errorf("merge %d layers: not tried again within %s of a failure", step.n, mergeRetry)
+	}
+	t0 := time.Now()
+	err := d.mergeFits(step)
+	if err == nil {
+		err = d.stream(ctx, r, step.base.path)
+	}
+	if err != nil {
+		r.mergeAfter = time.Now().Add(mergeRetry)
+		return fmt.Errorf("merge %d layers: %w", step.n, err)
+	}
+	d.opt.Logf("qemu: %s: merged %d layers into the overlay in %s", id, step.n, time.Since(t0).Round(time.Millisecond))
+	return nil
+}
+
+// mergeFits: the disk has room for a second copy of the layers that step
+// absorbs (they go only after the merge).
+func (d *Driver) mergeFits(step mergeStep) error {
+	free, err := dataDirFree(d.opt.DataDir)
+	if err == nil && uint64(step.bytes)+ioErrorFree > free {
+		return fmt.Errorf("they hold %d MiB and the disk has only %d MiB free", step.bytes>>20, free>>20)
+	}
+	return nil
+}
+
+var dataDirFree = bench.DataDirFree // replaced in tests
 
 // writeOps returns the guest's write+discard request count on its disk.
 func (d *Driver) writeOps(ctx context.Context, r *run) (int64, bool) {
@@ -1185,7 +1237,9 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	fmt.Fprintf(logf, "--- launch %s: %s %s\n", time.Now().Format(time.RFC3339), d.qemu, strings.Join(args, " "))
 	// The serial console carries the guest's boot and service output; keep
 	// only the tail across boots (secure layer: less on the node's disk).
-	trimTail(filepath.Join(d.vmDir(m.id), "console.log"), 256<<10)
+	console := filepath.Join(d.vmDir(m.id), "console.log")
+	trimTail(console, 256<<10)
+	consoleAt := fileSize(console)
 	cmd := exec.Command(d.qemu, args...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = sysProcAttr()
@@ -1195,7 +1249,7 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	r := &run{proc: cmd.Process, exited: make(chan struct{}), launched: time.Now(), log: logPath}
+	r := &run{proc: cmd.Process, exited: make(chan struct{}), launched: time.Now(), log: logPath, consoleAt: consoleAt}
 	go func() { r.waitErr, r.waited = cmd.Wait(), true; close(r.exited) }() // bugs-r13-opus 12
 
 	ctx, cancel := context.WithTimeout(d.ctx, 30*time.Second)
@@ -1558,7 +1612,7 @@ func (d *Driver) resumeOnSpace(m *machine, r *run) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err := r.q.cmd(ctx, "query-status", nil, &st)
 		if err == nil && st.Status == "io-error" {
-			if free, ferr := bench.DataDirFree(d.opt.DataDir); ferr == nil && free >= ioErrorFree {
+			if free, ferr := dataDirFree(d.opt.DataDir); ferr == nil && free >= ioErrorFree {
 				if err = r.q.cmd(ctx, "cont", nil, nil); err == nil {
 					d.opt.Logf("qemu: %s: continued after a disk write error (%d MiB free)", m.id, free>>20)
 				}
@@ -1701,7 +1755,7 @@ func (d *Driver) waitBoot(m *machine, r *run) {
 		return
 	}
 	if err == nil {
-		d.opt.Logf("qemu: %s guest healthy %s after launch", m.id, time.Since(r.launched).Round(time.Millisecond))
+		d.opt.Logf("qemu: %s guest healthy %s after launch%s", m.id, time.Since(r.launched).Round(time.Millisecond), bootStages(console, r.consoleAt))
 		d.setState(m, proto.VMRunning, "")
 		return
 	}
@@ -2004,6 +2058,22 @@ func sameFile(a, b string) bool {
 	sa, err1 := os.Stat(a)
 	sb, err2 := os.Stat(b)
 	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
+}
+
+// bootStages is what the guest said on the serial console, from offset on,
+// about the stages of this boot ("" from an older guest agent).
+func bootStages(console string, offset int64) string {
+	b, _ := os.ReadFile(console)
+	if int64(len(b)) < offset {
+		return ""
+	}
+	_, line, ok := strings.Cut(string(b[offset:]), proto.BootStagesPrefix)
+	if !ok {
+		return ""
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	line = strings.TrimSpace(line)
+	return "; boot stages (since the kernel started): " + line[:min(len(line), 300)] // the guest can write anything
 }
 
 // consoleTail returns the last n bytes of the serial console log, without
