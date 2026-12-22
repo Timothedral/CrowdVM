@@ -40,6 +40,7 @@ type fakeGuest struct {
 	adopted string // sandbox id after POST /v1/internal/adopt (warm pool)
 	bodies  map[string]string
 	noStop  atomic.Bool                                      // prepare-stop fails
+	onStop  func()                                           // runs in prepare-stop
 	room    func(w http.ResponseWriter, r proto.RoomRequest) // nil: a guest before 0.1.6
 }
 
@@ -75,6 +76,9 @@ func newFakeGuest(t *testing.T) *fakeGuest {
 	}))
 	m.HandleFunc("POST /v1/internal/sync", auth(func(w http.ResponseWriter, r *http.Request) {}))
 	m.HandleFunc("POST /v1/internal/prepare-stop", auth(func(w http.ResponseWriter, r *http.Request) {
+		if g.onStop != nil {
+			g.onStop()
+		}
 		if g.noStop.Load() {
 			http.Error(w, "no room", 500)
 		}

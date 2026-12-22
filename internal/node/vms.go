@@ -585,7 +585,11 @@ func (n *Node) StopVM(ctx context.Context, id string, req proto.StopRequest) (pr
 	// Boat stop: pre-stop hook, docker stop, cleanup, sync, freeze; the
 	// guest's last events (command output flush) are forwarded before the
 	// VM halts. The driver then halts it without an OS shutdown.
-	if ok := n.prepareStop(ctx, r, req.Force || paused); !ok && paused && !req.Force {
+	ok := n.prepareStop(ctx, r, req.Force || paused)
+	if st, _ := n.drv.Status(id); st.Paused != "" { // on the way: its last writes filled the drive
+		paused = true
+	}
+	if !ok && paused && !req.Force {
 		n.setState(r, func(s *proto.VMStatus) { s.State, s.GuestReady = proto.VMRunning, false })
 		return proto.SnapshotRef{}, errDrivePaused
 	}
