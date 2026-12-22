@@ -207,9 +207,11 @@ per-command cgroups under the delegated transient unit
   cache (`cache=none`; `aio=io_uring`, else `native`, else `threads`, probed on
   the real binary in the data dir at node start; page cache when the filesystem
   refuses O_DIRECT; node `disk-cache`/`disk-aio`), the same on every file node
-  of a lazy chain, with a dedicated iothread for the disk: a host-wide dirty
-  page backlog stalled every VM and the host (#21). Node `disk-mbps`/`disk-iops`
-  (default off) is a disk budget for all VMs: each VM's drives share one QEMU
+  of a lazy chain, with a dedicated iothread for the disk (none from
+  QEMU 10.2 on: an idle one can count as I/O wait there, and PSI then marks the
+  node hot; the fix in 11.1.4 needs liburing 2.10 and a recent kernel): a
+  host-wide dirty page backlog stalled every VM and the host (#21). Node
+  `disk-mbps`/`disk-iops` (default off) is a disk budget for all VMs: each VM's drives share one QEMU
   throttle group at its vCPU share of `cpus`, set on the drives (BlockBackend),
   so it holds over lazy chains and live snapshot, block-stream and hydration;
   adoption re-applies the current share with `block_set_io_throttle` (#27). **Stop** (Boat order) = guest prepare-stop

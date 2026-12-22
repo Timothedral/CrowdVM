@@ -94,6 +94,26 @@ func (d *Driver) pickDiskMode(cache, aio string) (diskMode, error) {
 	return diskMode{}, nil
 }
 
+// pickIOThread reports whether sandbox disks get an iothread. From 10.2 on,
+// qemu's iothreads wait for events inside io_uring and the kernel counts that
+// as I/O wait: one idle sandbox puts the host's PSI io "full" near 100%, and
+// the server takes the node's disk for stalled. The main loop waits in poll.
+// The fix in 11.1.4 needs a build against liburing 2.10 and a recent kernel,
+// which the version does not tell. A version that cannot be read keeps the
+// iothread.
+func (d *Driver) pickIOThread() bool {
+	out, _ := exec.Command(d.qemu, "--version").Output()
+	// "QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)"
+	_, s, _ := strings.Cut(string(out), "version ")
+	var major, minor int
+	fmt.Sscanf(s, "%d.%d", &major, &minor)
+	if major < 10 || major == 10 && minor < 2 {
+		return true
+	}
+	d.opt.Logf("qemu: no iothread for sandbox disks: QEMU %d.%d can count an idle one as I/O wait", major, minor)
+	return false
+}
+
 // probeDisk opens a file in the disks directory the way args opens a disk.
 func (d *Driver) probeDisk(m diskMode) error {
 	f, err := os.CreateTemp(filepath.Join(d.opt.DataDir, "disks"), ".probe-*")

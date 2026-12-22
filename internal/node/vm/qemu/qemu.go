@@ -114,25 +114,26 @@ const (
 
 // Driver implements vm.Driver, vm.Dialer, vm.Waiter and vm.Notifier.
 type Driver struct {
-	opt     Options
-	virgl   string // render node for the OpenGL virtio-gpu ("" off)
-	qemu    string
-	accel   string
-	seccomp bool
-	disk    diskMode
-	lazyOK  bool // http + copy-on-read block drivers (lazy chains)
-	rules   *netstack.Rules
-	store   *store
-	ctx     context.Context
-	cancel  context.CancelFunc
-	closed  atomic.Bool
-	nmu     sync.Mutex // orders notifications
-	mu      sync.Mutex
-	vms     map[string]*machine
-	changed chan struct{} // closed and replaced on every state change
-	notify  func(proto.VMStatus)
-	ticket  func(ctx context.Context, id string) (*proto.GuestChannel, error)
-	fds     *fdStore // nil: path sockets (no systemd fd store)
+	opt      Options
+	virgl    string // render node for the OpenGL virtio-gpu ("" off)
+	qemu     string
+	accel    string
+	seccomp  bool
+	disk     diskMode
+	iothread bool // each sandbox disk gets its own (pickIOThread)
+	lazyOK   bool // http + copy-on-read block drivers (lazy chains)
+	rules    *netstack.Rules
+	store    *store
+	ctx      context.Context
+	cancel   context.CancelFunc
+	closed   atomic.Bool
+	nmu      sync.Mutex // orders notifications
+	mu       sync.Mutex
+	vms      map[string]*machine
+	changed  chan struct{} // closed and replaced on every state change
+	notify   func(proto.VMStatus)
+	ticket   func(ctx context.Context, id string) (*proto.GuestChannel, error)
+	fds      *fdStore // nil: path sockets (no systemd fd store)
 }
 
 var (
@@ -274,6 +275,7 @@ func New(opt Options) (*Driver, error) {
 	if runtime.GOOS == "linux" { // seccomp: limit what a compromised qemu can do
 		out, _ := exec.Command(qemuBin, "-help").Output()
 		d.seccomp = bytes.Contains(out, []byte("\n-sandbox "))
+		d.iothread = d.pickIOThread()
 	}
 	if opt.VirGL != "" && opt.VirGL != "off" {
 		if d.virgl, err = checkVirGL(qemuBin, opt.VirGL); err != nil {
@@ -1423,7 +1425,7 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 	throttle := d.throttle(rec.Spec.Size.VCPU)
 	drive := "file=" + esc(d.store.abs(rec.Disk)) + ",if=none,id=disk0,format=qcow2,discard=unmap,detect-zeroes=unmap" + d.disk.drive() + throttle
 	dev := "virtio-blk-pci,drive=disk0,bootindex=1"
-	if runtime.GOOS == "linux" {
+	if d.iothread {
 		// A dedicated iothread: disk I/O no longer queues behind QMP and the
 		// main loop, nor they behind a slow disk.
 		a = append(a, "-object", "iothread,id=io0")

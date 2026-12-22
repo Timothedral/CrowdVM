@@ -287,7 +287,7 @@ func TestDiskArgs(t *testing.T) {
 	for _, f := range []string{"images/img.qcow2", "snapshots/s1.qcow2"} {
 		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
 	}
-	d := &Driver{store: st, accel: "kvm", disk: diskMode{cache: "none", aio: "io_uring"}}
+	d := &Driver{store: st, accel: "kvm", disk: diskMode{cache: "none", aio: "io_uring"}, iothread: true}
 	rec := vmRecord{Spec: proto.VMSpec{SandboxID: "sb"}, ImageID: "img", Disk: "disks/a.qcow2"}
 	a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " ")
 	for _, want := range []string{"format=qcow2,discard=unmap,detect-zeroes=unmap,cache=none,aio=io_uring ",
@@ -315,6 +315,10 @@ func TestDiskArgs(t *testing.T) {
 	}
 	if got := d.disk.fileQMP(map[string]any{}); fmt.Sprint(got) != "map[aio:io_uring cache:map[direct:true]]" {
 		t.Errorf("blockdev-add options: %v", got)
+	}
+	d.iothread = false // QEMU that can count an idle one as I/O wait
+	if a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " "); strings.Contains(a, "iothread") || !strings.Contains(a, ",cache=none,aio=io_uring") {
+		t.Errorf("args without an iothread: %s", a)
 	}
 	d.disk = diskMode{} // fallback: qemu's defaults, as before
 	if a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " "); strings.Contains(a, "cache=") || strings.Contains(a, "cache.direct") || strings.Contains(a, "aio=") {

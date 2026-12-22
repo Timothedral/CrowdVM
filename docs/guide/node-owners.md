@@ -156,9 +156,10 @@ no room for a snapshot, the node tries that one again every 5 minutes. Smaller o
 that still fit are uploaded meanwhile.
 
 On Linux, sandbox disks skip your page cache (QEMU `cache=none`, with io_uring, else
-native AIO, else threads) and each disk gets its own I/O thread. A sandbox that writes a
-lot then waits on its own writes only. With the page cache, gigabytes of unwritten data
-pile up and while the drive works through them every sandbox, and anything else on your
+native AIO, else threads) and each disk gets its own I/O thread (not with QEMU 10.2 or
+later, where an idle one can make your disk look stalled). A sandbox that writes a lot
+then waits on its own writes only. With the page cache, gigabytes of unwritten data pile
+up and while the drive works through them every sandbox, and anything else on your
 machine that writes to that drive, stalls. The node tries the mode in its data directory
 when it starts and logs the one it uses. If the filesystem does not take direct I/O, it
 logs a warning and uses the page cache as before. To choose yourself:

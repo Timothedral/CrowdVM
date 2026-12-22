@@ -74,6 +74,32 @@ func TestPickDiskMode(t *testing.T) {
 	}
 }
 
+// TestPickIOThread: no iothread with the QEMU versions that can count an
+// idle one as I/O wait, which makes an idle node look disk-stalled.
+func TestPickIOThread(t *testing.T) {
+	for v, want := range map[string]bool{
+		"QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.10)":  true,
+		"QEMU emulator version 10.1.3":                                 true,
+		"QEMU emulator version 10.2.0 (qemu-10.2.0-1.fc44)":            false,
+		"QEMU emulator version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.4)": false,
+		"QEMU emulator version 11.0.5":                                 false,
+		"QEMU emulator version 11.1.3":                                 false,
+		"QEMU emulator version 11.1.4 (Debian 1:11.1.4+ds-1~bpo13+2)":  false, // fixed upstream, not with liburing 2.9
+		"QEMU emulator version 11.2.0-dirty":                           false,
+		"custom build":                                                 true, // unknown
+	} {
+		bin := filepath.Join(t.TempDir(), "qemu")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$1\" = --version ] && echo '"+v+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		logged := false
+		d := &Driver{qemu: bin, opt: Options{Logf: func(string, ...any) { logged = true }}}
+		if got := d.pickIOThread(); got != want || logged == want {
+			t.Errorf("%s: iothread %v (logged %v), want %v", v, got, logged, want)
+		}
+	}
+}
+
 // TestPickDiskModeQEMU runs the probe on the installed qemu.
 func TestPickDiskModeQEMU(t *testing.T) {
 	bin, err := exec.LookPath("qemu-system-x86_64")
