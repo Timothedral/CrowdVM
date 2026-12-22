@@ -64,13 +64,15 @@ func TestSavedSnapshotRequiresUploadedChain(t *testing.T) {
 	r := env.WaitFor(key, "/api/v1/saved-snapshots/template", "snapshot.status", 5*time.Second, "ready")
 	snap := r.Str("snapshot.snapshotId")
 	for _, layer := range []string{snap, parent} {
-		if _, err := env.S.DB.Exec(`UPDATE snapshots SET uploaded_at=NULL WHERE id=?`, layer); err != nil {
+		// The trigger keeps the node's late second report from storing it again.
+		if _, err := env.S.DB.Exec(`CREATE TRIGGER missing AFTER UPDATE OF uploaded_at ON snapshots WHEN NEW.uploaded_at IS NOT NULL AND NEW.id='` + layer + `'
+			BEGIN UPDATE snapshots SET uploaded_at=NULL WHERE id=NEW.id; END; UPDATE snapshots SET uploaded_at=NULL WHERE id='` + layer + `'`); err != nil {
 			t.Fatal(err)
 		}
 		if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"from": "template"}); r.Status != 409 || r.Code() != "snapshot_not_ready" || !strings.Contains(r.Str("error.message"), "has not finished uploading") {
 			t.Fatalf("create with missing layer %s: %s", layer, r)
 		}
-		if _, err := env.S.DB.Exec(`UPDATE snapshots SET uploaded_at=created_at WHERE id=?`, layer); err != nil {
+		if _, err := env.S.DB.Exec(`DROP TRIGGER missing; UPDATE snapshots SET uploaded_at=created_at WHERE id='` + layer + `'`); err != nil {
 			t.Fatal(err)
 		}
 	}
