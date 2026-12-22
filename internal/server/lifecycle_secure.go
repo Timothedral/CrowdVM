@@ -283,7 +283,7 @@ func (s *Server) markReady(sb *Sandbox) {
 	if _, now := sets["hydrated"]; now && restoredBoot(sb) {
 		evs = append(evs, Event{Type: EvSandboxHydrated, Data: map[string]any{"snapshotId": sb.HeadSnapshotID}})
 	}
-	if _, ok := s.transition(sb.ID, startingStates, readyState(sb), sets, evs...); ok {
+	if _, ok := s.transitionIf(sb.ID, startingOn(sb.NodeID), readyState(sb), sets, evs...); ok {
 		s.ensureRun(sb.ID)
 	}
 }

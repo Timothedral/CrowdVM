@@ -271,6 +271,30 @@ func TestQueuedRebuildConcurrentReports(t *testing.T) {
 	}
 }
 
+// A node returns with the machine of a boot while the server queues that boot
+// again: the sandbox is ready on its node or waits for one, never ready without.
+func TestReadyAgainstRequeue(t *testing.T) {
+	for _, readyFirst := range []bool{true, false} {
+		env := servertest.New(t)
+		a := env.StartNode(servertest.NodeOptions{Name: "a", HeartbeatInterval: time.Hour})
+		key := env.AdminKey
+		id := createSandbox(t, env, key, nil)
+		env.WaitState(key, id, "ready")
+		if _, err := env.S.DB.Exec(`UPDATE sandboxes SET state='provisioning' WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+		env.S.ReadyAgainstRequeue(id, readyFirst)
+		var state, node string
+		var queued bool
+		if err := env.S.DB.QueryRow(`SELECT state, COALESCE(node_id,''), COALESCE(json_type(extra,'$.pendingBoot'),'null')<>'null' FROM sandboxes WHERE id=?`, id).Scan(&state, &node, &queued); err != nil {
+			t.Fatal(err)
+		}
+		if readyFirst && (state != "ready" || node != a.ID || queued) || !readyFirst && (state != "provisioning" || node != "" || !queued) {
+			t.Fatalf("ready first %v: state %s, node %q, queued %v", readyFirst, state, node, queued)
+		}
+	}
+}
+
 // bugs-r5-sonnet: OTel forgets the CPU samples of sandboxes that stopped
 // running or were deleted.
 func TestOTelCPUSamplesPruned(t *testing.T) {

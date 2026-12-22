@@ -121,7 +121,12 @@ func (s *Server) neverFitsErr(req schedReq, orig error) error {
 }
 
 // queueBoot parks sb (no node) until a node has room, then boots it.
-func (s *Server) queueBoot(id string, pb pendingBoot) {
+func (s *Server) queueBoot(id string, pb pendingBoot) { s.queueBootFrom(id, "", pb) }
+
+// queueBootFrom is queueBoot for a boot that node did not take ("" = always).
+// It does nothing when the sandbox came up or left that node meanwhile: a node
+// that returns may report the machine of the boot at this moment.
+func (s *Server) queueBootFrom(id, node string, pb pendingBoot) {
 	now := store.Now()
 	if pb.Since == 0 {
 		pb.Since = now
@@ -132,8 +137,8 @@ func (s *Server) queueBoot(id string, pb pendingBoot) {
 	if pb.State == "" {
 		pb.State = api.StateProvisioning
 	}
-	_ = s.SetSandboxExtra(id, "pendingBoot", pb)
-	_, _ = s.DB.Exec(`UPDATE sandboxes SET node_id=NULL, state=?, error=NULL, updated_at=? WHERE id=?`, pb.State, now, id)
+	_, _ = s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra, '$.pendingBoot', json(?)), node_id=NULL, state=?, error=NULL, updated_at=? WHERE id=?
+		AND (?='' OR node_id=? AND state IN ('provisioning','provisioned','cloning','error'))`, mustJSON(pb), pb.State, now, id, node, node)
 	s.Go(func(ctx context.Context) { s.tryPlace(id) })
 }
 

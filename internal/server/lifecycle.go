@@ -58,6 +58,13 @@ func (s *Server) chainRestorable(chain []string) error {
 // ---------------------------------------------------------------------------
 
 var startingStates = []string{api.StateProvisioning, api.StateProvisioned, api.StateCloning}
+
+// startingOn (transitionIf): still starting, and on this node. A boot that is
+// queued again meanwhile has no node, so it must not become usable.
+func startingOn(node string) func(state, nodeID string) bool {
+	return func(state, nodeID string) bool { return nodeID == node && slices.Contains(startingStates, state) }
+}
+
 var usableStates = []string{api.StateReady, api.StateIdle, api.StateRunning}
 
 // transition moves sandbox id to state `to` when its current state is in
@@ -357,7 +364,7 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 	if nf.offline && cleanup == "" {
 		cleanup = nf.node // it may still serve the boot late: its machine goes first
 	}
-	s.queueBoot(id, pendingBoot{Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: nf.parent, Cleanup: cleanup, State: state,
+	s.queueBootFrom(id, nf.node, pendingBoot{Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: nf.parent, Cleanup: cleanup, State: state,
 		Reason: reason, Refused: refused, Deadline: deadline, NotBefore: store.Now() + NodeFullBackoff.Milliseconds()})
 	return true
 }
@@ -771,7 +778,7 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 				// Machine up, previous owner's credentials not yet removed:
 				// metered, but not usable until the scrub finished.
 				if sb.State != api.StateProvisioned {
-					s.transition(sb.ID, startingStates, api.StateProvisioned, nil)
+					s.transitionIf(sb.ID, startingOn(nodeID), api.StateProvisioned, nil)
 				}
 				s.ensureRun(sb.ID)
 				s.secureAsync(sb.ID)

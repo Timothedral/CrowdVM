@@ -1,6 +1,10 @@
 package server
 
-import "time"
+import (
+	"time"
+
+	"github.com/crowdvm/crowdvm/internal/server/store"
+)
 
 // ForgetNodeConn drops node id's connection without the disconnect handling,
 // like a node that went away while the server restarted (tests).
@@ -74,5 +78,25 @@ func (s *Server) TryPlace(id string) bool { return s.tryPlace(id) }
 func (s *Server) LoseFailFastAnswer(id string) {
 	if sb, err := s.SandboxByID(id); err == nil {
 		s.requeueBoot(id, bootOpts{Kind: "resume", FailFast: true}, &nodeFullError{parent: sb.HeadSnapshotID, node: sb.NodeID, offline: true})
+	}
+}
+
+// ReadyAgainstRequeue lets a returning node's "ready" and the queueing of the
+// same boot, both decided on the state of now, happen one after the other.
+func (s *Server) ReadyAgainstRequeue(id string, readyFirst bool) {
+	sb, err := s.SandboxByID(id)
+	if err != nil {
+		return
+	}
+	ready := func() { s.markReady(sb) }
+	requeue := func() {
+		s.queueBootFrom(id, sb.NodeID, pendingBoot{Kind: "resume", Parent: sb.HeadSnapshotID, Cleanup: sb.NodeID, Reason: "node_offline", NotBefore: store.Now() + time.Hour.Milliseconds()})
+	}
+	if readyFirst {
+		ready()
+		requeue()
+	} else {
+		requeue()
+		ready()
 	}
 }
