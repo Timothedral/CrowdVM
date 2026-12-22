@@ -115,3 +115,20 @@ func TestRequeueOfProvisionedSandboxIsPlaced(t *testing.T) {
 		t.Fatalf("still waiting: %s", r)
 	}
 }
+
+// A sandbox whose boot was queued again has no machine, so it is not metered.
+func TestQueuedSandboxIsNotMetered(t *testing.T) {
+	env := servertest.New(t)
+	env.StartNode(servertest.NodeOptions{HeartbeatInterval: time.Hour})
+	id := createSandbox(t, env, env.AdminKey, nil)
+	env.WaitState(env.AdminKey, id, "ready")
+	if _, err := env.S.DB.Exec(`UPDATE sandboxes SET state='provisioned' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	env.S.OpenRunAfterRequeue(id)
+	runs := -1
+	_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM sandbox_runs WHERE sandbox_id=? AND ended_at IS NULL`, id).Scan(&runs)
+	if runs != 0 {
+		t.Fatalf("%d open runs of a sandbox without a machine", runs)
+	}
+}

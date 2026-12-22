@@ -100,3 +100,12 @@ func (s *Server) ReadyAgainstRequeue(id string, readyFirst bool) {
 		ready()
 	}
 }
+
+// OpenRunAfterRequeue: the boot of sandbox id is queued again just before a
+// report, read earlier, starts to meter it.
+func (s *Server) OpenRunAfterRequeue(id string) {
+	if sb, err := s.SandboxByID(id); err == nil {
+		s.queueBootFrom(id, sb.NodeID, pendingBoot{Kind: "resume", Parent: sb.HeadSnapshotID, NotBefore: store.Now() + time.Hour.Milliseconds()})
+		s.openRun(sb)
+	}
+}

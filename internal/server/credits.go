@@ -121,8 +121,10 @@ func (s *Server) openRun(sb *Sandbox) {
 	if s.billingPausedByID(sb.ID) {
 		return // refused stop or not answering (lifecycle_pause.go)
 	}
-	_, _ = s.DB.Exec(`INSERT INTO sandbox_runs(sandbox_id,wallet_id,owner_id,node_id,size,multiplier,started_at,billed_until) VALUES(?,?,?,?,?,?,?,?)`,
-		sb.ID, sb.Wallet(), sb.OwnerID, nz(sb.NodeID), spec.Name, spec.Multiplier, now, now)
+	// Not when its boot was queued again this moment: it has no machine then.
+	_, _ = s.DB.Exec(`INSERT INTO sandbox_runs(sandbox_id,wallet_id,owner_id,node_id,size,multiplier,started_at,billed_until)
+		SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sandboxes WHERE id=? AND node_id=?)`,
+		sb.ID, sb.Wallet(), sb.OwnerID, nz(sb.NodeID), spec.Name, spec.Multiplier, now, now, sb.ID, sb.NodeID)
 }
 
 // closeRun stops metering sb.
