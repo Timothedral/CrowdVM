@@ -25,7 +25,8 @@ curl -H "Authorization: Bearer $CROWDVM_API_KEY" http://192.168.1.10:8420/api/v1
 - A fleet key reaches only the sandboxes with a name prefix or labels, with optional
   caps: `"fleet": {"namePrefix": "farm-", "labels": {...}, "maxActive": 4, "maxVcpus": 16, "ttl": "8h"}`
   on `POST /api-keys/scoped` makes one; the same object on `POST /sandboxes` gives it to
-  the sandbox's own `CROWDVM_API_KEY`. See [Fleet keys](sandboxes.md#fleet-keys).
+  the sandbox's own `CROWDVM_API_KEY`, and the answer repeats it as `fleet` (a server
+  before 0.1.4 ignores it and leaves it out). See [Fleet keys](sandboxes.md#fleet-keys).
 - A CLI login stores a session token (`cvms_…`) that works the same way.
 - To act for an organization, add `X-CrowdVM-Org: <org id or name>` (Boat's
   `X-Boat-Org` works too) or `?org=`.

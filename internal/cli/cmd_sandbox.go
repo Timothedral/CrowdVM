@@ -206,7 +206,7 @@ func (a *App) newCmd() *cobra.Command {
 						a.printf("%s\t%s\n", s.ID, displayState(s.State))
 					}
 				}
-				return nil
+				return fleetIgnored(req, res, "the sandboxes were", "them")
 			}
 			sb := res.Sandbox
 			if sb == nil && len(res.Sandboxes) == 1 {
@@ -216,6 +216,10 @@ func (a *App) newCmd() *cobra.Command {
 				return fmt.Errorf("the server returned no sandbox")
 			}
 			a.setCurrent(sb.ID)
+			if err := fleetIgnored(req, res, "sandbox "+sb.ID+" was", sb.ID); err != nil {
+				_ = a.announce(cmd, c, sb, res.HostedPorts, true)
+				return err
+			}
 			return a.announce(cmd, c, sb, res.HostedPorts, noWait)
 		},
 	}

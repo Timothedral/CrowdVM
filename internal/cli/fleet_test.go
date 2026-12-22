@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -20,6 +21,32 @@ func TestFleetFlag(t *testing.T) {
 		if r := e.run("new", "--fleet", spec); r.code == 0 || !strings.Contains(r.err, want) {
 			t.Fatalf("--fleet %s: %d %s", spec, r.code, r.err)
 		}
+	}
+
+	// A 0.1.3 server ignores the field: the sandbox exists, without a fleet.
+	e.f.On("POST /api/v1/sandboxes", func(w http.ResponseWriter, r *http.Request) {
+		sb := map[string]any{"id": "bx_old1", "state": "provisioning"}
+		res := map[string]any{"status": "provisioning", "sandbox": sb}
+		if b, _ := io.ReadAll(r.Body); strings.Contains(string(b), `"count":2`) {
+			res["sandboxes"] = []any{sb, map[string]any{"id": "bx_old2", "state": "provisioning"}}
+		}
+		w.WriteHeader(202)
+		clienttest.OK(w, "sandbox.created", res)
+	})
+	const tooOld = "too old for --fleet"
+	if r := e.run("new", "--fleet", "prefix=farm-", "--json=false"); r.code != 1 || r.out != "bx_old1\n" || !strings.Contains(r.err, tooOld) ||
+		!strings.Contains(r.err, "sandbox bx_old1 was created with an ordinary key") || strings.Contains(r.err, "ready") {
+		t.Fatalf("old server: %d %q %q", r.code, r.out, r.err)
+	}
+	if r := e.run("new", "--fleet", "prefix=farm-", "--json"); r.code != 1 || !strings.Contains(r.out, `"event":"created","id":"bx_old1"`) ||
+		!strings.Contains(r.out, `"code":"not_supported"`) || !strings.Contains(r.out, tooOld) {
+		t.Fatalf("old server, json: %d %q", r.code, r.out)
+	}
+	if r := e.run("new", "--fleet", "prefix=farm-", "--from", "snap", "--count", "2", "--json=false"); r.code != 1 || !strings.Contains(r.out, "bx_old2") || !strings.Contains(r.err, tooOld) {
+		t.Fatalf("old server, count: %d %q %q", r.code, r.out, r.err)
+	}
+	if r := e.run("new", "--no-wait"); r.code != 0 {
+		t.Fatalf("old server, no fleet: %d %q", r.code, r.err)
 	}
 
 	var body string

@@ -1119,6 +1119,9 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	if len(req.HostedPorts) > 0 {
 		resp["hostedPorts"] = s.hostPorts(c, first, req.HostedPorts)
 	}
+	if fleet != nil {
+		resp["fleet"] = fleet // servers before 0.1.4 ignore the request's: a client can tell
+	}
 	if idemKey != "" {
 		s.idemResponse(u.ID, idemKey, resp)
 	}

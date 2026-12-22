@@ -236,7 +236,11 @@ func (f *Fake) routes() {
 		sb["polls"] = 0
 		f.mu.Unlock()
 		w.WriteHeader(202)
-		OK(w, "sandbox.created", map[string]any{"status": "provisioning", "sandbox": sb})
+		res := map[string]any{"status": "provisioning", "sandbox": sb}
+		if fl, ok := req["fleet"]; ok {
+			res["fleet"] = fl
+		}
+		OK(w, "sandbox.created", res)
 	})
 	m.HandleFunc("GET "+v+"/sandboxes", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

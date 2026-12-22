@@ -443,8 +443,10 @@ func (s *Server) idemBegin(c *Ctx, key, route string, body []byte) (done bool, e
 		_ = s.DB.QueryRow(`SELECT COALESCE(response,'') FROM idempotency WHERE owner_id=? AND key=?`, owner, key).Scan(&saved)
 		var first map[string]any
 		if json.Unmarshal([]byte(saved), &first) == nil {
-			if hp, ok := first["hostedPorts"]; ok {
-				fields["hostedPorts"] = hp
+			for _, k := range []string{"hostedPorts", "fleet"} {
+				if v, ok := first[k]; ok {
+					fields[k] = v
+				}
 			}
 			if all, ok := first["sandboxes"].([]any); ok {
 				var fresh []map[string]any
@@ -477,7 +479,7 @@ func (s *Server) idemFinish(owner, key, sbID string) {
 }
 
 // idemResponse keeps the first answer's fields that a replay cannot rebuild
-// (hosted port URLs with their tokens, every sandbox of a count>1 create),
+// (hosted port URLs with their tokens, the fleet, every sandbox of a count>1 create),
 // bugs-r9-sonnet.
 func (s *Server) idemResponse(owner, key string, resp map[string]any) {
 	_, _ = s.DB.Exec(`UPDATE idempotency SET response=? WHERE owner_id=? AND key=?`, mustJSON(resp), owner, key)

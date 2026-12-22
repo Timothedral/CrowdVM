@@ -239,7 +239,19 @@ func TestSandboxFleetKey(t *testing.T) {
 	if r := env.Do(sess, "POST", "/api/v1/sandboxes", map[string]any{"fleet": map[string]any{}}); r.Code() != "invalid_fleet" {
 		t.Fatalf("empty fleet: %s", r)
 	}
-	home := createSandbox(t, env, sess, map[string]any{"name": "driver", "fleet": fleet})
+	// The answer names the fleet (the CLI then knows the server is not too old),
+	// also when the client retries the create.
+	var home string
+	for range 2 {
+		r := env.Do(sess, "POST", "/api/v1/sandboxes", map[string]any{"name": "driver", "fleet": fleet}, "Idempotency-Key: driver")
+		if r.Status != 202 || r.Str("fleet.namePrefix") != "farm-" || r.Str("fleet.maxActive") != "1" {
+			t.Fatalf("create with a fleet: %s", r)
+		}
+		home = r.Str("sandbox.id")
+	}
+	if r := env.Do(sess, "POST", "/api/v1/sandboxes", map[string]any{"name": "plain"}); r.Status != 202 || r.Get("fleet") != nil {
+		t.Fatalf("create without a fleet: %s", r)
+	}
 	env.WaitState(sess, home, "ready")
 	key := guestSpec(t, node, home).Env["CROWDVM_API_KEY"]
 	if key == "" {

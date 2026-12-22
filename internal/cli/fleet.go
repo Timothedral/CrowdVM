@@ -50,3 +50,13 @@ func parseFleet(spec string) (*client.Fleet, error) {
 	}
 	return f, nil
 }
+
+// fleetIgnored reports a create whose fleet the server dropped without an
+// error, as servers before 0.1.4 do.
+func fleetIgnored(req *client.CreateSandboxRequest, res *client.CreateSandboxResponse, created, del string) error {
+	if req.Fleet == nil || res.Fleet != nil {
+		return nil
+	}
+	return &client.Error{Code: "not_supported", Message: "this server is too old for --fleet: " + created +
+		" created with an ordinary key, which cannot manage other sandboxes; delete " + del + ", update the server and run this again"}
+}

@@ -182,6 +182,7 @@ type CreateSandboxResponse struct {
 	Sandbox     *Sandbox     `json:"sandbox,omitempty"`
 	Sandboxes   []Sandbox    `json:"sandboxes,omitempty"`
 	HostedPorts []HostedPort `json:"hostedPorts,omitempty"`
+	Fleet       *Fleet       `json:"fleet,omitempty"` // nil from a server that ignored the request's (before 0.1.4)
 }
 
 type ResumeRequest struct {
