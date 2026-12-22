@@ -221,3 +221,65 @@ func TestLostMachineTellsItsOwner(t *testing.T) {
 		t.Fatalf("no notice: %s", r)
 	}
 }
+
+// A fork that the server never heard of again starts from a layer that only its
+// node has: a stop does not go back to an older one.
+func TestStopOfANewForkWaitsForItsLayer(t *testing.T) {
+	env, a, _, src, save := awayEnv(t, servertest.NodeOptions{BootDelay: 500 * time.Millisecond})
+	key := env.AdminKey
+	a.HoldUploads()
+	id := env.Do(key, "POST", "/api/v1/sandboxes/"+src+"/fork", nil).Str("sandbox.id")
+	env.Eventually("the node starts it", func() bool { return bootsOf(a) == 2 })
+	a.Disconnect()
+	env.WaitState(key, id, "error")
+	layer := head(env, id)
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	time.Sleep(200 * time.Millisecond) // longer than NodeLostGrace
+	retryStop(env, id)
+	time.Sleep(100 * time.Millisecond)
+	if st := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state"); st != "archiving" || layer == save || head(env, id) != layer {
+		t.Fatalf("%s, head %s; it starts from %s, the older save is %s", st, head(env, id), layer, save)
+	}
+	a.ReleaseUploads()
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	waitStopped(env, id)
+	if h := head(env, id); h == save || !a.HasSnapshot(h) {
+		t.Fatalf("head %s, the older save is %s", h, save)
+	}
+}
+
+// The database fails to say when the node was last seen: no reason to give up
+// on it. A node that is not there any more is.
+func TestFailedReadIsNoLostNode(t *testing.T) {
+	env, a, _, id, _ := awayEnv(t, servertest.NodeOptions{})
+	a.Disconnect()
+	env.WaitState(env.AdminKey, id, "error")
+	rename := func(from, to string) {
+		if _, err := env.S.DB.Exec(`ALTER TABLE nodes RENAME COLUMN ` + from + ` TO ` + to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename("last_seen_at", "broken")
+	lost := env.S.NodeLost(id)
+	rename("broken", "last_seen_at")
+	if lost {
+		t.Fatal("a failed read counts as a lost node")
+	}
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET node_id='node_removed' WHERE id=?`, id)
+	if !env.S.NodeLost(id) {
+		t.Fatal("a removed node does not count as lost")
+	}
+}
+
+// The reaper runs just as a node is back after days, before its first report:
+// the sandbox goes on, it is not stopped for having been in error for 3 days.
+func TestNodeBackAfterDaysIsNotStopped(t *testing.T) {
+	env, _, _, id, _ := awayEnv(t, servertest.NodeOptions{HeartbeatInterval: time.Hour})
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET state='error', error='node_offline' WHERE id=?`, id)
+	daysPass(env, id)
+	if r := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.state") != "error" {
+		t.Fatalf("stopped: %s", r)
+	}
+}

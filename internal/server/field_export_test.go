@@ -44,5 +44,11 @@ func (s *Server) LoseBootAnswer(id string) {
 	}
 }
 
+// NodeLost: the server gives up on the node of sandbox id.
+func (s *Server) NodeLost(id string) bool {
+	sb, err := s.SandboxByID(id)
+	return err == nil && s.nodeLost(sb)
+}
+
 // ResumePendingStops: what the server does with unfinished stops at its start.
 func (s *Server) ResumePendingStops() { s.resumePendingStops() }

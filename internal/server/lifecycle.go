@@ -1101,9 +1101,10 @@ func (s *Server) nodeLost(sb *Sandbox) bool {
 }
 
 // newerOnNode: the node of sb holds a disk that the server does not have:
-// that of its machine, or the one a machine that never came up starts from.
+// that of its machine, or the one a machine that never came up (also a new
+// fork) starts from.
 func (s *Server) newerOnNode(sb *Sandbox) bool {
-	return workOnNode(sb) || sb.NodeID != "" && sb.SnapshotsEnabled && sb.FirstBootDone &&
+	return workOnNode(sb) || sb.NodeID != "" && sb.SnapshotsEnabled &&
 		sb.HeadSnapshotID != "" && !s.snapshotChainStored(sb.HeadSnapshotID)
 }
 
@@ -1177,8 +1178,8 @@ func (s *Server) oldHead(sb *Sandbox) error {
 // ok is false for a removed node.
 func (s *Server) seenAt(id string) (int64, bool) {
 	var seen sql.NullInt64
-	if s.DB.QueryRow(`SELECT last_seen_at FROM nodes WHERE id=?`, id).Scan(&seen) != nil {
-		return 0, false
+	if err := s.DB.QueryRow(`SELECT last_seen_at FROM nodes WHERE id=?`, id).Scan(&seen); err != nil {
+		return 0, !store.IsNoRows(err) // a failed read does not say that the node was removed
 	}
 	if !seen.Valid {
 		return 0, true

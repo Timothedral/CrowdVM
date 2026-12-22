@@ -69,8 +69,8 @@ func (s *Server) clearSandboxErrorNotice(id string) {
 		OR NOT EXISTS (SELECT 1 FROM stops st WHERE st.id=b.stop_id AND st.status='failing') AND notices.kind IN ('stop_failing','stop_failing_warning')))`, id, id)
 }
 
-// awaitsNode: the stop of sb could not save its disk yet: the node is away, or
-// back for less than an hour. The stop is not forced meanwhile.
+// awaitsNode: the disk of sb could not be saved yet: the node is away, or back
+// for less than an hour. No stop is forced meanwhile.
 func (s *Server) awaitsNode(sb *Sandbox) bool {
 	if !s.newerOnNode(sb) || s.nodeLost(sb) {
 		return false
@@ -103,8 +103,8 @@ func (s *Server) reapHolds() {
 		rows.Close()
 		for _, h := range list {
 			sb, err := s.SandboxByID(h.id)
-			if err != nil || s.nodeAway(sb) != nil {
-				continue
+			if err != nil || s.nodeAway(sb) != nil || sb.Error == "node_offline" && s.awaitsNode(sb) {
+				continue // its node is away, or just back and about to report it
 			}
 			if h.since < endAt {
 				s.notifySandbox(sb, "forced_stop", "error", errorHold, "Sandbox stopped after 3 days in error",

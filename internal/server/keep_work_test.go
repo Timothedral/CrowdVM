@@ -361,7 +361,8 @@ func TestStopCutTwiceKeepsItsLayer(t *testing.T) {
 
 func TestLostBootAnswerKeepsTheMachine(t *testing.T) {
 	for _, used := range []bool{true, false} {
-		env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{}, used) // after the grace the node is given up anyway
+		// No report of the node may say that it is used after all.
+		env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{HeartbeatInterval: time.Hour}, true)
 		key := env.AdminKey
 		if !used {
 			_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
@@ -370,6 +371,7 @@ func TestLostBootAnswerKeepsTheMachine(t *testing.T) {
 		env.WaitState(key, id, "error")
 		env.S.LoseBootAnswer(id)
 		if !used {
+			env.Eventually("it starts on b", func() bool { return bootsOf(b) == 1 })
 			env.WaitState(key, id, "ready")
 			continue
 		}
