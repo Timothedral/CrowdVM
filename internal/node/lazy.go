@@ -79,6 +79,9 @@ func (n *Node) lazyURLs() (*lazyProxy, error) {
 	}
 	lp := &lazyProxy{key: key, base: "http://" + ln.Addr().String()}
 	srv := &http.Server{Handler: n.lazyHandler(lp), ReadHeaderTimeout: 30 * time.Second}
+	// QEMU's curl driver can lose a request on a reused connection (seen on
+	// 8.2.2); the guest's read then never returns.
+	srv.SetKeepAlivesEnabled(false)
 	go srv.Serve(ln)
 	go func() { <-n.ctx.Done(); srv.Close() }()
 	n.lazy = lp

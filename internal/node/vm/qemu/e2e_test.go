@@ -343,6 +343,44 @@ func (e *e2e) logSize(ref proto.SnapshotRef) {
 	e.t.Logf("snapshot %s (parent %q): file %d MiB, allocated %d MiB", ref.ID, ref.ParentID, ref.SizeBytes>>20, st.Blocks*512>>20)
 }
 
+// wantDirectIO checks that qemu has every disk file of the VM open with
+// O_DIRECT (cache=none, issue #21), also files opened by live operations.
+func (e *e2e) wantDirectIO(id string) {
+	e.t.Helper()
+	if e.d.disk.cache != "none" {
+		e.t.Logf("disk mode %+v: no O_DIRECT check", e.d.disk)
+		return
+	}
+	e.d.mu.Lock()
+	pid := e.d.vms[id].rec.PID
+	e.d.mu.Unlock()
+	fds, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	n := 0
+	for _, fd := range fds {
+		target, _ := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd.Name()))
+		if !strings.HasSuffix(target, ".qcow2") {
+			continue
+		}
+		info, _ := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", pid, fd.Name()))
+		var flags int
+		for _, l := range strings.Split(string(info), "\n") {
+			if v, ok := strings.CutPrefix(l, "flags:"); ok {
+				fmt.Sscanf(strings.TrimSpace(v), "%o", &flags)
+			}
+		}
+		if flags&syscall.O_DIRECT == 0 {
+			e.t.Errorf("%s: qemu has %s open without O_DIRECT (flags %o)", id, target, flags)
+		}
+		n++
+	}
+	if n == 0 {
+		e.t.Fatalf("%s: qemu has no disk file open", id)
+	}
+}
+
 func (e *e2e) want(id, cmd, want string) {
 	e.t.Helper()
 	if got := e.sh(id, cmd); got != want {
@@ -417,6 +455,7 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("snapshot s1: %+v %v", s1, err)
 	}
 	e.want("a", "touch thawed && echo ok", "ok") // filesystems thawed
+	e.wantDirectIO("a")                          // the new overlay too
 	// Change tracking for periodic snapshots: writes are seen.
 	e.sh("a", "echo w > w.txt && sync")
 	if ch, err := e.d.DiskChanged("a"); err != nil || !ch {
@@ -481,6 +520,7 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("after the merge: s3 kept %v (file: %v), s2 kept %v", e.d.Store().HasSnapshot("s3"), err, e.d.Store().HasSnapshot("s2"))
 	}
 	e.want("a", "cat one.txt after.txt", "one\nafter")
+	e.wantDirectIO("a")
 
 	// A hung guest (vCPUs paused) stops answering health probes; recover
 	// power-cycles it (LIFE-023/027).

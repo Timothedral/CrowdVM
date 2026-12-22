@@ -536,6 +536,22 @@ func TestConfig(t *testing.T) {
 	}
 }
 
+func TestDiskModeConfig(t *testing.T) {
+	c, _ := LoadConfig(t.TempDir())
+	if v, _ := c.Get("disk-cache"); v != "auto" {
+		t.Fatalf("default disk-cache %q", v)
+	}
+	if c.Set("disk-cache", "writeback") != nil || c.Set("disk-aio", "threads") != nil || c.DiskCache != "writeback" || c.DiskAIO != "threads" {
+		t.Fatalf("set: %+v", c)
+	}
+	if c.Set("disk-cache", "unsafe") == nil || c.Set("disk-aio", "posix") == nil {
+		t.Fatal("bad values accepted")
+	}
+	if c.Set("disk-cache", "auto") != nil || c.Set("disk-aio", "") != nil || c.DiskCache != "" || c.DiskAIO != "" {
+		t.Fatalf("reset: %+v", c)
+	}
+}
+
 func TestNetConfig(t *testing.T) {
 	c, _ := LoadConfig(t.TempDir())
 	if v, _ := c.Get("net"); v != "netstack" {
@@ -842,6 +858,9 @@ func TestLazyChain(t *testing.T) {
 		t.Fatalf("bad token: %v %v", resp, err)
 	}
 	close(hold)
+	if resp, err := http.Get(p.url("snapshot", "snap_a")); err != nil || resp.StatusCode != 200 || !resp.Close {
+		t.Fatalf("the blob proxy must not reuse connections: %+v %v", resp, err)
+	}
 	waitFor(t, "hydrated", func() bool { return !h.vmState("bx_l").Hydrating })
 	if !h.drv.store.HasSnapshot("snap_a") || !h.drv.store.HasSnapshot("snap_b") {
 		t.Fatal("chain not downloaded")

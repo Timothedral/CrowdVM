@@ -153,7 +153,7 @@ func (d *Driver) lazyDiskArgs(rec vmRecord, dir string, esc func(string) string)
 		return nil, "", err
 	}
 	a := []string{
-		"-blockdev", "driver=file,node-name=lz-img-f,filename=" + esc(img.path) + ",read-only=on",
+		"-blockdev", "driver=file,node-name=lz-img-f,filename=" + esc(img.path) + ",read-only=on" + d.disk.file(),
 		"-blockdev", "driver=" + img.format + ",node-name=lz-img,file=lz-img-f,read-only=on",
 	}
 	below, lowest := "lz-img", ""
@@ -165,14 +165,14 @@ func (d *Driver) lazyDiskArgs(rec vmRecord, dir string, esc func(string) string)
 				lowest = name
 			}
 		} else {
-			a = append(a, "-blockdev", "driver=file,node-name="+name+"-f,filename="+esc(d.store.abs(l.File))+",read-only=on")
+			a = append(a, "-blockdev", "driver=file,node-name="+name+"-f,filename="+esc(d.store.abs(l.File))+",read-only=on"+d.disk.file())
 		}
 		a = append(a, "-blockdev", "driver=qcow2,node-name="+name+",file="+name+"-f,backing="+below+",read-only=on")
 		below = name
 	}
 	if lowest != "" {
 		a = append(a,
-			"-blockdev", "driver=file,node-name=lz-cache-f,filename="+esc(filepath.Join(dir, "lazy-cache.qcow2")),
+			"-blockdev", "driver=file,node-name=lz-cache-f,filename="+esc(filepath.Join(dir, "lazy-cache.qcow2"))+d.disk.file(),
 			"-blockdev", "driver=qcow2,node-name=lz-cache,file=lz-cache-f,backing="+below,
 			"-blockdev", "driver=copy-on-read,node-name=lz-cor,file=lz-cache,bottom="+lowest)
 		below = "lz-cor"
@@ -180,7 +180,7 @@ func (d *Driver) lazyDiskArgs(rec vmRecord, dir string, esc func(string) string)
 	for i := len(rec.LazyTop) - 1; i >= 0; i-- {
 		l, name := rec.LazyTop[i], fmt.Sprintf("lzt%d", i)
 		a = append(a,
-			"-blockdev", "driver=file,node-name="+name+"-f,filename="+esc(d.store.abs(l.File))+",read-only=on",
+			"-blockdev", "driver=file,node-name="+name+"-f,filename="+esc(d.store.abs(l.File))+",read-only=on"+d.disk.file(),
 			"-blockdev", "driver=qcow2,node-name="+name+",file="+name+"-f,backing="+below+",read-only=on")
 		below = name
 	}
@@ -227,7 +227,7 @@ func (d *Driver) Hydrated(ctx context.Context, id string) error {
 			if err != nil {
 				return err
 			}
-			if err := r.q.cmd(ctx, "blockdev-add", map[string]any{"driver": "file", "node-name": name + "-l" + sfx, "filename": p, "read-only": true}, nil); err != nil {
+			if err := r.q.cmd(ctx, "blockdev-add", d.disk.fileQMP(map[string]any{"driver": "file", "node-name": name + "-l" + sfx, "filename": p, "read-only": true}), nil); err != nil {
 				return fmt.Errorf("hydrate %s: %w", l.ID, err)
 			}
 			if err := r.q.cmd(ctx, "blockdev-reopen", map[string]any{"options": []map[string]any{{

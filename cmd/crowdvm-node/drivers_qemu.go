@@ -36,6 +36,8 @@ func init() {
 			ServerAddr:  cfg.ServerAddr(),
 			ServerURL:   cfg.Server,
 			VirGL:       cfg.GPU.VirGL,
+			DiskCache:   cfg.DiskCache,
+			DiskAIO:     cfg.DiskAIO,
 			Logf:        logf(log, "qemu"),
 		})
 	}

@@ -128,6 +128,12 @@ faster disk, or a separate one for the node's data directory, fixes it: run
 `crowdvm-node bench` after the move
 ([Node owner guide](node-owners.md#benchmark-categories-and-tier)).
 
+**The node logs "sandbox disks use the host page cache".** The data directory's
+filesystem refused direct I/O (some tmpfs, overlay, ecryptfs and ZFS setups), so heavy
+writes in one sandbox can stall the others and your machine. Move the data directory to
+ext4 or XFS. See [Capacity](node-owners.md#capacity) for `disk-cache` and
+`disk-aio`.
+
 **A sandbox cannot reach a service on my LAN.** That is the default egress policy.
 The node owner can open single addresses with `crowdvm-node config set net.allow`
 ([Node owner guide](node-owners.md#network-policy)).

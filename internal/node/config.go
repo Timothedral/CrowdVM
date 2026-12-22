@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,11 @@ type Config struct {
 	// kept on the host filesystem (default 10).
 	DiskOvercommit float64 `json:"diskOvercommit,omitempty"`
 	DiskReserveGiB *int    `json:"diskReserveGiB,omitempty"`
+	// DiskCache ("none" | "writeback") and DiskAIO ("io_uring" | "native" |
+	// "threads"): how the qemu driver opens sandbox disks on Linux ("" =
+	// auto: cache=none with the best AIO mode that works).
+	DiskCache string `json:"diskCache,omitempty"`
+	DiskAIO   string `json:"diskAio,omitempty"`
 
 	DirectHost  string `json:"directHost,omitempty"`  // LAN/Tailscale IP for direct ports
 	GuestBinary string `json:"guestBinary,omitempty"` // default: crowdvm-guest next to the executable
@@ -297,7 +303,7 @@ func (c Config) SnapshotEvery() (d time.Duration, ok bool) {
 
 // ConfigKeys lists the keys accepted by Get/Set (CLI `config get/set`).
 var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-overcommit", "disk-reserve",
-	"max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
+	"disk-cache", "disk-aio", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
 	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl"}
 
 // Get returns a config value by CLI key.
@@ -319,6 +325,10 @@ func (c Config) Get(key string) (string, error) {
 		return strconv.FormatFloat(c.Overcommit(), 'g', -1, 64), nil
 	case "disk-reserve":
 		return fmt.Sprintf("%dGiB", c.DiskReserve()), nil
+	case "disk-cache":
+		return firstNonEmpty(c.DiskCache, "auto"), nil
+	case "disk-aio":
+		return firstNonEmpty(c.DiskAIO, "auto"), nil
 	case "max-sandboxes":
 		return strconv.Itoa(c.Capacity().MaxSandboxes), nil
 	case "direct-host":
@@ -469,6 +479,22 @@ func (c *Config) Set(key, val string) error {
 			if g, err = ParseSize(val, 1<<30); err == nil {
 				c.DiskReserveGiB = &g
 			}
+		}
+	case "disk-cache", "disk-aio":
+		ok := []string{"auto", "none", "writeback"}
+		if key == "disk-aio" {
+			ok = []string{"auto", "io_uring", "native", "threads"}
+		}
+		if val != "" && !slices.Contains(ok, val) {
+			return fmt.Errorf("%s must be %s", key, strings.Join(ok, ", "))
+		}
+		if val == "auto" {
+			val = ""
+		}
+		if key == "disk-cache" {
+			c.DiskCache = val
+		} else {
+			c.DiskAIO = val
 		}
 	case "max-sandboxes":
 		c.MaxSandboxes, err = atoiOrZero(val)

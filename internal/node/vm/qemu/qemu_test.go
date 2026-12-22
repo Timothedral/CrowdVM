@@ -271,6 +271,57 @@ func TestArgs(t *testing.T) {
 	}
 }
 
+// TestDiskArgs: sandbox disks bypass the host page cache (issue #21), with
+// the same mode on the -drive and on every file node of a lazy chain.
+func TestDiskArgs(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	dir := t.TempDir()
+	st, err := openStore(dir, "qemu-img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.images["img"] = &imageMeta{ID: "img", File: "images/img.qcow2", Format: "qcow2"}
+	st.snaps["s1"] = &snapMeta{Ref: proto.SnapshotRef{ID: "s1", ImageID: "img"}, File: "snapshots/s1.qcow2"}
+	for _, f := range []string{"images/img.qcow2", "snapshots/s1.qcow2"} {
+		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
+	}
+	d := &Driver{store: st, accel: "kvm", disk: diskMode{cache: "none", aio: "io_uring"}}
+	rec := vmRecord{Spec: proto.VMSpec{SandboxID: "sb"}, ImageID: "img", Disk: "disks/a.qcow2"}
+	a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " ")
+	for _, want := range []string{"format=qcow2,discard=unmap,detect-zeroes=unmap,cache=none,aio=io_uring ",
+		"-object iothread,id=io0", "virtio-blk-pci,drive=disk0,bootindex=1,iothread=io0"} {
+		if !strings.Contains(a, want) {
+			t.Errorf("args lack %q:\n%s", want, a)
+		}
+	}
+	rec.Lazy = []lazyLayer{{ID: "s2", URL: "http://srv/s2"}, {ID: "s1", File: "snapshots/s1.qcow2"}}
+	rec.LazyTop = []lazyLayer{{ID: "s3", File: "disks/s3.qcow2"}}
+	files := 0
+	for _, v := range mustArgs(t, d, rec, "/d", 1, "", "q") {
+		if strings.HasPrefix(v, "driver=file,") {
+			files++
+			if !strings.HasSuffix(v, ",cache.direct=on,aio=io_uring") {
+				t.Errorf("lazy file node without the disk mode: %s", v)
+			}
+		}
+		if strings.HasPrefix(v, "driver=http,") && strings.Contains(v, "cache.direct") {
+			t.Errorf("http node with cache options: %s", v)
+		}
+	}
+	if files != 4 { // image, s1, lazy cache, s3
+		t.Errorf("%d file nodes", files)
+	}
+	if got := d.disk.fileQMP(map[string]any{}); fmt.Sprint(got) != "map[aio:io_uring cache:map[direct:true]]" {
+		t.Errorf("blockdev-add options: %v", got)
+	}
+	d.disk = diskMode{} // fallback: qemu's defaults, as before
+	if a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " "); strings.Contains(a, "cache=") || strings.Contains(a, "cache.direct") || strings.Contains(a, "aio=") {
+		t.Errorf("fallback args set a disk mode: %s", a)
+	}
+}
+
 // fakeQMP serves one QMP connection: greeting, scripted replies, events.
 func TestQMP(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "q.sock")

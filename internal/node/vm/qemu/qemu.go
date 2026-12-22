@@ -93,6 +93,11 @@ type Options struct {
 	// virtio-gpu rendered on this machine's GPU (egl-headless); checked in New.
 	VirGL string
 
+	// DiskCache ("none" | "writeback") and DiskAIO ("io_uring" | "native" |
+	// "threads") override how sandbox disks are opened (Linux only; see
+	// pickDiskMode). Default: cache=none with the best AIO mode that works.
+	DiskCache, DiskAIO string
+
 	Logf func(format string, args ...any) // default: discard
 }
 
@@ -109,6 +114,7 @@ type Driver struct {
 	qemu    string
 	accel   string
 	seccomp bool
+	disk    diskMode
 	lazyOK  bool // http + copy-on-read block drivers (lazy chains)
 	rules   *netstack.Rules
 	store   *store
@@ -268,6 +274,9 @@ func New(opt Options) (*Driver, error) {
 		if d.virgl, err = checkVirGL(qemuBin, opt.VirGL); err != nil {
 			return nil, err
 		}
+	}
+	if d.disk, err = d.pickDiskMode(opt.DiskCache, opt.DiskAIO); err != nil {
+		return nil, err
 	}
 	d.lazyOK = detectLazy(qimg)
 	d.ctx, d.cancel = context.WithCancel(context.Background())
@@ -1346,6 +1355,9 @@ func hostArgs(goos string, merge bool) (machine string, balloon bool) {
 	return machine, true
 }
 
+// seccompArg limits what a compromised qemu can do (-sandbox).
+const seccompArg = "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
+
 func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArgs []string) ([]string, error) {
 	esc := func(p string) string { return strings.ReplaceAll(p, ",", ",,") }
 	mem := rec.Spec.Size.MemoryMiB
@@ -1387,7 +1399,7 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		a = append(a, "-action", "reboot=shutdown")
 	}
 	if d.seccomp {
-		a = append(a, "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny")
+		a = append(a, "-sandbox", seccompArg)
 	}
 	netdev := fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:%d", port, proto.GuestPort)
 	nic := "virtio-net-pci,netdev=net0"
@@ -1401,7 +1413,14 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		netdev = "stream,id=net0,server=on,addr.type=unix,addr.path=" + esc(netSock)
 		nic += fmt.Sprintf(",mac=%s,host_mtu=%d", netstack.GuestMAC, netstack.DefaultMTU)
 	}
-	drive := "file=" + esc(d.store.abs(rec.Disk)) + ",if=none,id=disk0,format=qcow2,discard=unmap,detect-zeroes=unmap"
+	drive := "file=" + esc(d.store.abs(rec.Disk)) + ",if=none,id=disk0,format=qcow2,discard=unmap,detect-zeroes=unmap" + d.disk.drive()
+	dev := "virtio-blk-pci,drive=disk0,bootindex=1"
+	if runtime.GOOS == "linux" {
+		// A dedicated iothread: disk I/O no longer queues behind QMP and the
+		// main loop, nor they behind a slow disk.
+		a = append(a, "-object", "iothread,id=io0")
+		dev += ",iothread=io0"
+	}
 	if rec.Lazy != nil {
 		lz, top, err := d.lazyDiskArgs(rec, dir, esc)
 		if err != nil {
@@ -1413,7 +1432,7 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 	a = append(a,
 		"-cpu", cpu,
 		"-drive", drive,
-		"-device", "virtio-blk-pci,drive=disk0,bootindex=1",
+		"-device", dev,
 		"-drive", "file="+esc(filepath.Join(dir, "config.iso"))+",if=none,id=cfg,format=raw,readonly=on",
 		"-device", "virtio-blk-pci,drive=cfg",
 		"-netdev", netdev,

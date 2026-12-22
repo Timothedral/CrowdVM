@@ -203,7 +203,12 @@ per-command cgroups under the delegated transient unit
   the guest instead (it ships with every boot): the `crowdvm` skill in every
   harness's skills dir, Chrome's `initial_preferences` (no first-run Terms
   dialog) when the image lacks it.
-* Every VM runs on a qcow2 overlay. **Stop** (Boat order) = guest prepare-stop
+* Every VM runs on a qcow2 overlay. On Linux its files bypass the host page
+  cache (`cache=none`; `aio=io_uring`, else `native`, else `threads`, probed on
+  the real binary in the data dir at node start; page cache when the filesystem
+  refuses O_DIRECT; node `disk-cache`/`disk-aio`), the same on every file node
+  of a lazy chain, with a dedicated iothread for the disk: a host-wide dirty
+  page backlog stalled every VM and the host (#21). **Stop** (Boat order) = guest prepare-stop
   (pre-stop hook `~/.crowdvm/pre-stop`|`~/.boat/pre-stop`, `docker stop`,
   cleanup, sync, fsfreeze) → the node forwards the guest's last events (drains
   the event stream until idle) → QMP `stop` + `quit`: **no OS shutdown**, other

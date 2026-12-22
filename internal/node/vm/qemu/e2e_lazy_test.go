@@ -81,6 +81,7 @@ func TestE2ELazy(t *testing.T) {
 		}
 		fs.ServeHTTP(w, r)
 	}))
+	hs.Config.SetKeepAlivesEnabled(false) // like the node's blob proxy
 	defer hs.Close()
 	e.d.Store().DeleteSnapshot("s1")
 	if e.d.Store().HasSnapshot("s1") {
@@ -98,6 +99,7 @@ func TestE2ELazy(t *testing.T) {
 	if ranges.Load() == 0 {
 		t.Fatal("no lazy reads")
 	}
+	e.wantDirectIO("b")
 	// Live snapshot while lazy, then more writes.
 	if s2, err := e.d.Snapshot(ctx, "b", "s2"); err != nil || s2.ParentID != "s1" {
 		t.Fatalf("lazy live snapshot: %+v %v", s2, err)
@@ -118,6 +120,7 @@ func TestE2ELazy(t *testing.T) {
 	if after := ranges.Load(); after != before {
 		t.Fatalf("reads still go over http after Hydrated: %d -> %d", before, after)
 	}
+	e.wantDirectIO("b") // the blockdev-add'ed local layers too
 	// Recover (relaunch) and stop: plain local chain from the headers.
 	if err := e.d.Restart(ctx, "b"); err != nil {
 		t.Fatal(err)

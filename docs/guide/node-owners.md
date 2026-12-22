@@ -154,6 +154,35 @@ They also show when snapshot uploads fail, with the server's error. When the ser
 no room for a snapshot, the node tries that one again every 5 minutes. Smaller ones
 that still fit are uploaded meanwhile.
 
+On Linux, sandbox disks skip your page cache (QEMU `cache=none`, with io_uring, else
+native AIO, else threads) and each disk gets its own I/O thread. A sandbox that writes a
+lot then waits on its own writes only. With the page cache, gigabytes of unwritten data
+pile up and while the drive works through them every sandbox, and anything else on your
+machine that writes to that drive, stalls. The node tries the mode in its data directory
+when it starts and logs the one it uses. If the filesystem does not take direct I/O, it
+logs a warning and uses the page cache as before. To choose yourself:
+
+```sh
+crowdvm-node config set disk-cache writeback   # none | writeback | auto (default)
+crowdvm-node config set disk-aio threads       # io_uring | native | threads | auto (default)
+```
+
+A mode you set that does not work keeps the node from starting, with QEMU's reason.
+The change applies after a restart, to each sandbox at its next boot. Without the page
+cache, a sandbox's reads come from the drive unless the guest cached them, so a guest
+that reads a lot wants enough RAM.
+
+With native AIO, each sandbox can take 2048 of the machine's `fs.aio-max-nr` (often
+65536, so about 32 sandboxes). When it is used up, the next sandbox fails to boot with
+"failed to create linux AIO context". If the node logs `aio=native` and you run that
+many, raise the limit with `sysctl` or set `disk-aio threads`.
+
+Keep the data directory on ext4 or XFS. On btrfs, current kernels (6.15 or later, or an
+up-to-date 6.12, 6.6 or Ubuntu 24.04 kernel) send these writes through the page cache
+again unless checksums are off for the directory. Older kernels can store a wrong
+checksum, and the block is then unreadable: update the kernel or set
+`disk-cache writeback`.
+
 ## Network policy
 
 Sandboxes reach the internet and the CrowdVM server, but not your machine, your LAN or
