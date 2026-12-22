@@ -94,8 +94,7 @@ func (s *Server) preflightSave(ctx context.Context, node *NodeConn, sb *Sandbox)
 	if err := s.recordParents(ctx, node, sb.ID, ref.ParentID); err != nil {
 		return err
 	}
-	s.recordSnapshot(sb, ref, node.ID, "live")
-	return nil
+	return s.recordSnapshot(sb, ref, node.ID, "live")
 }
 
 // machineAnswers reports whether sb's guest still answers on its node.

@@ -174,6 +174,7 @@ func (s *Server) tryPlace(id string) bool {
 		}
 		return false
 	}
+	_ = s.SetSandboxExtra(id, "bootParent", pb.Parent) // keeps the layer from the GC until boot does
 	_ = s.SetSandboxExtra(id, "pendingBoot", nil)
 	sb, err = s.SandboxByID(id)
 	if err != nil {
@@ -285,7 +286,16 @@ func (s *Server) resumeDuringStop(c *Ctx, sb *Sandbox, ttl OptInt) error {
 	_ = s.updateSandbox(sb.ID, sets)
 	sb, _ = s.SandboxByID(sb.ID)
 	if op, err := s.stopByID(sb.StopID); err == nil {
-		_, inFlight := stopRunning.Load(op.ID)
+		// No attempt of the stop begins while its node is asked: it would take
+		// down the machine that this resume keeps.
+		_, inFlight := stopRunning.LoadOrStore(op.ID, struct{}{})
+		if !inFlight {
+			id := sb.ID
+			defer func() {
+				stopRunning.Delete(op.ID)
+				s.Go(func(ctx context.Context) { s.runStop(ctx, id, op.ID) }) // does nothing once cancelled
+			}()
+		}
 		if node := s.nodes.get(sb.NodeID); node != nil && !inFlight && op.Status != "completed" {
 			cctx, cancel := context.WithTimeout(c.R.Context(), 10*time.Second)
 			var st proto.VMStatus
@@ -332,7 +342,7 @@ func (s *Server) afterStopResume(id string) {
 	if !again && from == "" {
 		return
 	}
-	_ = s.SetSandboxExtra(id, "resumeAfterStop", nil)
+	defer s.SetSandboxExtra(id, "resumeAfterStop", nil) // last: SandboxJSON hides "archived" until then
 	if !sb.SnapshotsEnabled {
 		return // nothing was kept; the resume cannot happen
 	}

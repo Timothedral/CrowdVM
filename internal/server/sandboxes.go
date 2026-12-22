@@ -328,8 +328,12 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 	if labels == nil {
 		labels = map[string]string{}
 	}
+	state := sb.State
+	if again, _ := sb.Extra["resumeAfterStop"].(bool); again && state == api.StateArchived {
+		state = api.StateArchiving // it starts again in a moment: clients that wait for it give up on "archived"
+	}
 	m := map[string]any{
-		"id": sb.ID, "name": sb.Name, "state": sb.State, "error": nz(sb.Error), "dataExpiredAt": nil, "stoppedAt": stopped,
+		"id": sb.ID, "name": sb.Name, "state": state, "error": nz(sb.Error), "dataExpiredAt": nil, "stoppedAt": stopped,
 		"labels": labels, "health": firstNonEmpty(sb.Health, "ok"), "healthReason": nz(sb.HealthReason), "degradedSince": degraded,
 		"hydrated": sb.Hydrated, "hydratedAt": hydratedAt, "hydration": nil,
 		"type": spec.Name, "vcpu": spec.VCPU, "memoryGB": spec.MemoryMiB / 1024, "billingMultiplier": spec.Multiplier,

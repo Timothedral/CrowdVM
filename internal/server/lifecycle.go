@@ -650,8 +650,7 @@ func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string)
 	if err := s.recordParents(cctx, node, sb.ID, ref.ParentID); err != nil {
 		return "", err
 	}
-	s.recordSnapshot(sb, ref, node.ID, "live")
-	return ref.ID, nil
+	return ref.ID, s.recordSnapshot(sb, ref, node.ID, "live")
 }
 
 // ---------------------------------------------------------------------------
@@ -724,6 +723,9 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 	}
 	if st.State == proto.VMRunning && !st.Hydrating && sb.Usable() && !sb.Hydrated {
 		s.markHydrated(sb, nodeID) // LIFE-013: a lazy chain is now local
+	}
+	if sb.State == api.StateError && sb.Error == "node_offline" && s.nodes.get(nodeID) == nil {
+		return // a late report of the connection that broke: it says nothing about now
 	}
 	now := store.Now()
 	switch st.State {
@@ -1195,6 +1197,7 @@ func (s *Server) adoptQueuedMachine(sb *Sandbox, nodeID string, st proto.VMStatu
 		return false
 	}
 	_ = s.SetSandboxExtra(sb.ID, "pendingBoot", nil)
+	_ = s.SetSandboxExtra(sb.ID, "neverUp", nil) // set for the node that refused the rebuild
 	s.Log.Info("node came back with the machine of a queued rebuild; adopting it", "sandbox", sb.ID, "node", nodeID)
 	return true
 }
@@ -1351,7 +1354,10 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 					fail(err.Error())
 					return
 				}
-				s.recordSnapshot(sb, layerRef(l), node.ID, "stop")
+				if err := s.recordSnapshot(sb, layerRef(l), node.ID, "stop"); err != nil {
+					fail(err.Error())
+					return
+				}
 				s.finishStop(sb, op, snapID, false)
 				return
 			}
@@ -1382,7 +1388,10 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		fail(err.Error()) // the next attempt finds the layer on the node
 		return
 	}
-	s.recordSnapshot(sb, ref, node.ID, "stop")
+	if err := s.recordSnapshot(sb, ref, node.ID, "stop"); err != nil {
+		fail(err.Error())
+		return
+	}
 	s.finishStop(sb, op, ref.ID, false)
 }
 
@@ -1463,7 +1472,8 @@ func (s *Server) reaperLoop(ctx context.Context) {
 }
 
 func (s *Server) resumePendingStops() {
-	rows, err := s.DB.Query(`SELECT id,stop_id FROM sandboxes WHERE state='archiving' AND deleted_at IS NULL AND stop_id IS NOT NULL`)
+	rows, err := s.DB.Query(`SELECT id,stop_id FROM sandboxes WHERE deleted_at IS NULL AND stop_id IS NOT NULL
+		AND (state='archiving' OR (state='archived' AND json_extract(extra,'$.resumeAfterStop')))`)
 	if err != nil {
 		return
 	}
@@ -1478,7 +1488,10 @@ func (s *Server) resumePendingStops() {
 	rows.Close()
 	for _, x := range list {
 		x := x
-		s.Go(func(ctx context.Context) { s.runStop(ctx, x.sb, x.stop) })
+		s.Go(func(ctx context.Context) {
+			s.runStop(ctx, x.sb, x.stop)
+			s.afterStopResume(x.sb) // the server died between the two
+		})
 	}
 }
 
@@ -1514,7 +1527,7 @@ func (s *Server) Reap() {
 	}
 	// Retry failing stops with backoff.
 	rows, err = s.DB.Query(`SELECT s.id,st.id,st.attempts,COALESCE(st.last_attempt_at,0) FROM sandboxes s JOIN stops st ON st.id=s.stop_id WHERE s.deleted_at IS NULL
-AND ((s.state='archiving' AND st.status IN ('failing','pending')) OR (s.state IN ('ready','idle','running') AND st.status='failing'))`)
+AND ((s.state='archiving' AND st.status IN ('failing','pending','completed')) OR (s.state IN ('ready','idle','running') AND st.status='failing'))`)
 	if err == nil {
 		type r struct {
 			sb, stop string

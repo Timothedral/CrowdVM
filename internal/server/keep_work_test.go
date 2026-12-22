@@ -20,7 +20,7 @@ func awayEnv(t *testing.T, o servertest.NodeOptions, keep ...bool) (env *servert
 	t.Helper()
 	env = servertest.New(t, func(c *server.Config) {
 		c.NodeLostGrace = 100 * time.Millisecond
-		if len(keep) > 0 {
+		if len(keep) > 0 && keep[0] {
 			c.NodeLostGrace = time.Hour
 		}
 	})
@@ -63,31 +63,185 @@ func TestUploadRecordsItsLayer(t *testing.T) {
 func TestFailedWriteOfAStoredLayer(t *testing.T) {
 	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{})
 	ref := proto.SnapshotRef{ID: "snap_refused", SandboxID: id, ParentID: save, CreatedAt: time.Now().UTC()}
-	refuse := func(on bool) {
-		q := `DROP TRIGGER refuse`
-		if on {
-			q = `CREATE TRIGGER refuse BEFORE UPDATE OF uploaded_at ON snapshots BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`
-		}
-		if _, err := env.S.DB.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	refuse(true)
+	works := failWrites(env, `UPDATE OF uploaded_at ON snapshots`)
 	for range 2 { // the upload, and a retry that finds the blob
 		if st := nodePut(t, env, a, ref.ID, ref); st != 500 {
 			t.Fatalf("PUT with a failing database: %d", st)
 		}
 	}
-	refuse(false)
+	works()
 	if st := nodePut(t, env, a, ref.ID, ref); st != 200 {
 		t.Fatalf("PUT: %d", st)
 	}
 	if _, up, _, _ := snapRow(t, env, ref.ID); !up || head(env, id) != ref.ID {
 		t.Fatal("the retried upload did not mark the layer as stored")
 	}
-	refuse(true)
+	failWrites(env, `UPDATE OF uploaded_at ON snapshots`)
 	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", map[string]any{})
 	env.WaitState(env.AdminKey, id, "archived")
+}
+
+// failWrites makes the database refuse these writes until works is called.
+func failWrites(env *servertest.Env, which string) (works func()) {
+	env.T.Helper()
+	exec := func(q string) {
+		if _, err := env.S.DB.Exec(q); err != nil {
+			env.T.Fatal(err)
+		}
+	}
+	exec(`CREATE TRIGGER refuse BEFORE ` + which + ` BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+	return func() { exec(`DROP TRIGGER refuse`) }
+}
+
+func stopStatus(env *servertest.Env, id string) (status, layer string) {
+	_ = env.S.DB.QueryRow(`SELECT status,COALESCE(snapshot_id,'') FROM stops WHERE sandbox_id=?`, id).Scan(&status, &layer)
+	return status, layer
+}
+
+// retryStop runs the next attempt of the stop now, without the backoff.
+func retryStop(env *servertest.Env, id string) {
+	_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)
+	env.S.Reap()
+}
+
+func waitStopped(env *servertest.Env, id string) {
+	env.T.Helper()
+	env.Eventually("the stop ends", func() bool {
+		retryStop(env, id)
+		return env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") == "archived"
+	})
+}
+
+// failStop stops id; its first attempt fails and leaves it "archiving" with the
+// machine still there.
+func failStop(env *servertest.Env, a *servertest.FakeNode, id string) (layer string) {
+	env.T.Helper()
+	a.RefuseNext("POST /v1/vms/"+id+"/stop", 500, map[string]any{"error": "link died"})
+	a.RefuseNext("GET /v1/vms/"+id+"/guest/health", 500, map[string]any{"error": "link died"})
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.Eventually("the first attempt failed", func() bool {
+		var st string
+		st, layer = stopStatus(env, id)
+		return st == "failing" && layer != ""
+	})
+	return layer
+}
+
+// The stop's layer cannot be recorded: the stop is not over, or the next resume
+// would start from the old save.
+func TestStopWaitsUntilItsLayerIsRecorded(t *testing.T) {
+	for _, which := range []string{`INSERT ON snapshots WHEN NEW.kind='stop'`, `UPDATE OF head_snapshot_id ON sandboxes`} {
+		env, a, _, id, _ := awayEnv(t, servertest.NodeOptions{}, true)
+		a.HoldUploads() // an upload would record it too
+		works := failWrites(env, which)
+		env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+		var layer string
+		env.Eventually("the first attempt ended", func() bool {
+			var st string
+			st, layer = stopStatus(env, id)
+			return st == "failing" || st == "completed"
+		})
+		works()
+		waitStopped(env, id)
+		if h := head(env, id); h != layer {
+			t.Fatalf("%s: head %s, want the stop's layer %s", which, h, layer)
+		}
+	}
+}
+
+// The last write of a stop fails: the next attempt makes up for it.
+func TestStopWithoutItsLastWriteEnds(t *testing.T) {
+	env, _, _, id, _ := awayEnv(t, servertest.NodeOptions{}, true)
+	works := failWrites(env, `UPDATE OF state ON sandboxes WHEN NEW.state='archived'`)
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.Eventually("completed", func() bool { st, _ := stopStatus(env, id); return st == "completed" })
+	works()
+	waitStopped(env, id)
+}
+
+// The stop's layer is on the node, but the node cannot say so at first.
+func TestStopAsksForItsLayerAgain(t *testing.T) {
+	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{}, true)
+	layer := failStop(env, a, id)
+	a.AddLocalSnapshot(proto.SnapshotRef{ID: layer, SandboxID: id, ParentID: save, CreatedAt: time.Now().UTC()})
+	a.RefuseNext("GET /v1/snapshots", 500, map[string]any{"error": "busy"})
+	a.DropVM(id)
+	waitStopped(env, id)
+	if h := head(env, id); h != layer {
+		t.Fatalf("head %s, want the stop's layer %s (save %s)", h, layer, save)
+	}
+}
+
+// A resume cancels a failing stop because the machine runs. The stop's next
+// attempt, due while the node is asked, must not take the machine down.
+func TestResumeHoldsTheRetryOfTheStop(t *testing.T) {
+	env, a, _, id, _ := awayEnv(t, servertest.NodeOptions{}, true)
+	failStop(env, a, id)
+	stopping, resumed := make(chan struct{}), make(chan struct{})
+	a.During("POST /v1/vms/"+id+"/stop", func() { close(stopping); <-resumed })
+	a.During("GET /v1/vms/"+id, func() {
+		retryStop(env, id)
+		select {
+		case <-stopping:
+		case <-time.After(300 * time.Millisecond):
+		}
+	})
+	r := env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	close(resumed)
+	if _, ok := a.VM(id); !ok || r.Get("stopCancelled") != true {
+		t.Fatalf("machine there: %v; %s", ok, r)
+	}
+}
+
+// The stop ends just before a resume leaves its note for it, or the server dies
+// between the stop and the start: the sandbox starts all the same.
+func TestResumeAsTheStopEnds(t *testing.T) {
+	env, a, _, id, _ := awayEnv(t, servertest.NodeOptions{}, true)
+	key := env.AdminKey
+	failStop(env, a, id)
+	a.DropVM(id)
+	if _, err := env.S.DB.Exec(`CREATE TRIGGER ended AFTER UPDATE OF extra ON sandboxes WHEN json_extract(NEW.extra,'$.resumeAfterStop') AND NEW.state='archiving'
+		BEGIN UPDATE sandboxes SET state='archived' WHERE id=NEW.id; END`); err != nil {
+		t.Fatal(err)
+	}
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	env.WaitState(key, id, "ready")
+
+	stopUntilArchived(t, env, key, id)
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.resumeAfterStop',json('true')) WHERE id=?`, id)
+	env.S.ResumePendingStops()
+	env.WaitState(key, id, "ready")
+}
+
+// A client that waits for a start gives up on "archived", which a resume of a
+// failed machine passes through: it must not be shown.
+func TestResumeOfFailedMachineNeverShowsArchived(t *testing.T) {
+	env, a, _, id, _ := awayEnv(t, servertest.NodeOptions{}, true)
+	key := env.AdminKey
+	noted := func() (n int) {
+		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND json_extract(extra,'$.resumeAfterStop')`, id).Scan(&n)
+		return n
+	}
+	if _, err := env.S.DB.Exec(`CREATE TABLE shown(state); CREATE TRIGGER shows AFTER UPDATE ON sandboxes
+		WHEN NEW.state='archived' AND json_extract(NEW.extra,'$.resumeAfterStop') IS NULL BEGIN INSERT INTO shown VALUES(NEW.state); END`); err != nil {
+		t.Fatal(err)
+	}
+	a.During("POST /v1/vms/"+id+"/stop", func() { // a real node takes longer than the resume
+		for i := 0; i < 500 && noted() == 0; i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	a.SetVMState(id, proto.VMError, false, "qemu exited")
+	env.WaitState(key, id, "error")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	env.WaitState(key, id, "ready")
+	var n int
+	_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM shown`).Scan(&n)
+	stopUntilArchived(t, env, key, id)
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.resumeAfterStop',json('true')) WHERE id=?`, id)
+	if st := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state"); n != 0 || st != "archiving" {
+		t.Fatalf("archived without the note of the resume: %d times; with it shown as %s", n, st)
+	}
 }
 
 func TestStopRecordsLayersItNeverHeardOf(t *testing.T) {
@@ -139,11 +293,7 @@ func TestStopGoesOnWithoutTheMachine(t *testing.T) {
 	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	env.Eventually("the stop ends", func() bool {
-		_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)
-		env.S.Reap()
-		return env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") == "archived"
-	})
+	waitStopped(env, id)
 	if h := head(env, id); h == save || h == "" {
 		t.Fatal("the stop kept the old save, not the disk")
 	}
@@ -155,10 +305,6 @@ func TestStopCutTwiceKeepsItsLayer(t *testing.T) {
 	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{}, true)
 	key := env.AdminKey
 	gone := func() bool { return env.S.NodeConn(a.ID) == nil }
-	reap := func() {
-		_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)
-		env.S.Reap()
-	}
 	a.DieOnNext("POST /v1/vms/" + id + "/stop")
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	env.Eventually("the node is gone", gone)
@@ -170,7 +316,7 @@ func TestStopCutTwiceKeepsItsLayer(t *testing.T) {
 	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	env.Eventually("the node is gone again", func() bool { reap(); return gone() })
+	env.Eventually("the node is gone again", func() bool { retryStop(env, id); return gone() })
 	env.Eventually("the sandbox does not count as running", func() bool {
 		st := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state")
 		return st == "archiving" || st == "error"
@@ -178,10 +324,7 @@ func TestStopCutTwiceKeepsItsLayer(t *testing.T) {
 	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	env.Eventually("the stop ends", func() bool {
-		reap()
-		return env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") == "archived"
-	})
+	waitStopped(env, id)
 	if h := head(env, id); h != layer {
 		t.Fatalf("head %s, want the stop's layer %s (save %s)", h, layer, save)
 	}
@@ -189,11 +332,9 @@ func TestStopCutTwiceKeepsItsLayer(t *testing.T) {
 
 func TestLostBootAnswerKeepsTheMachine(t *testing.T) {
 	for _, used := range []bool{true, false} {
-		env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
+		env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{}, used) // after the grace the node is given up anyway
 		key := env.AdminKey
-		if used {
-			env.S.Cfg.NodeLostGrace = time.Minute // after it the node is given up anyway
-		} else {
+		if !used {
 			_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
 		}
 		a.Disconnect()
@@ -233,7 +374,7 @@ func TestBootCutBeforeItStarted(t *testing.T) {
 }
 
 func TestSaveAndForkNeverTakeTheOldSave(t *testing.T) {
-	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{})
+	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{}, true)
 	key := env.AdminKey
 	saveAs := func(name string) *servertest.Resp {
 		return env.Do(key, "POST", "/api/v1/saved-snapshots", map[string]any{"sandboxId": id, "name": name})
@@ -273,10 +414,9 @@ func TestForkThatNeverBooted(t *testing.T) {
 // resume goes on from that, also when saving it fails at first.
 func TestResumeOfFailedMachineKeepsItsWork(t *testing.T) {
 	for _, reboot := range []bool{false, true} {
-		env, a, b, id, save := awayEnv(t, servertest.NodeOptions{})
+		env, a, b, id, save := awayEnv(t, servertest.NodeOptions{}, true)
 		key := env.AdminKey
 		if reboot {
-			env.S.Cfg.NodeLostGrace = time.Minute
 			a.Disconnect()
 			env.WaitState(key, id, "error")
 			a.SetVMState(id, proto.VMError, false, "qemu not running after node restart (overlay kept)")
@@ -315,9 +455,8 @@ func TestResumeOfFailedMachineKeepsItsWork(t *testing.T) {
 // The machine failed and then its node went away: a resume waits for the node
 // as it does for a machine that was still running.
 func TestFailedMachineWaitsForItsNode(t *testing.T) {
-	env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
+	env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{}, true)
 	key := env.AdminKey
-	env.S.Cfg.NodeLostGrace = time.Minute
 	a.SetVMState(id, proto.VMError, false, "qemu exited")
 	env.WaitState(key, id, "error")
 	a.Disconnect()
@@ -339,9 +478,8 @@ func waitError(env *servertest.Env, id, prefix string) {
 // in use. Its disk stays, and a resume goes on from it.
 func TestBootTimeoutAfterNodeReturnKeepsTheWork(t *testing.T) {
 	for _, event := range []bool{false, true} { // told by the sweep of the reconnect, or by the failure event
-		env, a, b, id, save := awayEnv(t, servertest.NodeOptions{})
+		env, a, b, id, save := awayEnv(t, servertest.NodeOptions{}, true)
 		key := env.AdminKey
-		env.S.Cfg.NodeLostGrace = time.Minute
 		const msg = "boot timeout: guest agent not healthy after 3m0s"
 		a.Disconnect()
 		env.WaitState(key, id, "error")
@@ -376,4 +514,50 @@ func bootsOf(n *servertest.FakeNode) (k int) {
 		}
 	}
 	return k
+}
+
+// A rebuild is queued because another node refused it, and then the node comes
+// back with the machine: that one was up, so its disk counts.
+func TestAdoptedMachineIsNotNeverUp(t *testing.T) {
+	env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
+	key := env.AdminKey
+	for range 1000 {
+		b.RefuseNext("POST /v1/vms", 503, map[string]any{"code": "out_of_capacity", "message": "full"})
+	}
+	extra := func(where string) (n int) {
+		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND `+where, id).Scan(&n)
+		return n
+	}
+	a.Disconnect()
+	env.Eventually("b refused the rebuild", func() bool { return extra(`node_id IS NULL AND json_extract(extra,'$.neverUp')`) == 1 })
+	a.SetVMState(id, proto.VMRunning, false, "") // its daemon restarted: it waits for the guest again
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.Eventually("adopted", func() bool { return extra(`node_id='`+a.ID+`' AND json_extract(extra,'$.pendingBoot') IS NULL`) == 1 })
+	a.SetVMState(id, proto.VMError, false, "boot timeout: guest agent not healthy after 3m0s")
+	env.WaitState(key, id, "error")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	env.Eventually("its disk is saved", func() bool { return a.Called("POST /v1/vms/" + id + "/stop") })
+}
+
+// The node dropped during the first boot and came back with the machine up: it
+// counts as booted, and a resume after a failure saves its disk first.
+func TestFirstBootEndsWhileTheNodeIsAway(t *testing.T) {
+	env := servertest.New(t, func(c *server.Config) { c.NodeLostGrace = time.Hour })
+	a := env.StartNode(servertest.NodeOptions{Name: "a", BootDelay: time.Hour})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.Eventually("booting", func() bool { _, ok := a.VM(id); return ok })
+	a.Disconnect()
+	env.WaitState(key, id, "error")
+	a.SetVMState(id, proto.VMRunning, true, "")
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.WaitState(key, id, "ready")
+	a.SetVMState(id, proto.VMError, false, "qemu exited")
+	env.WaitState(key, id, "error")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	env.Eventually("its disk is saved", func() bool { return a.Called("POST /v1/vms/" + id + "/stop") })
 }

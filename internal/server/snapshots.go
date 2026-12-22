@@ -80,7 +80,7 @@ const snapDiskCols = `COALESCE((SELECT data_key FROM sandboxes WHERE id=?),''),C
 // for its upload). A live layer (save, fork, pre-flight) becomes the head
 // once stored (afterSnapshotStored), like a periodic one, so a node lost
 // mid-upload leaves the head on stored data.
-func (s *Server) recordSnapshot(sb *Sandbox, ref proto.SnapshotRef, nodeID, kind string) {
+func (s *Server) recordSnapshot(sb *Sandbox, ref proto.SnapshotRef, nodeID, kind string) error {
 	now := store.Now()
 	created := store.T(ref.CreatedAt)
 	if created == 0 {
@@ -96,7 +96,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 		ref.ID, sb.ID, sb.OwnerID, nz(ref.ParentID), image, kind, gen, chain, ref.SizeBytes, nz(nodeID), created, sb.ID, sb.ID, sb.ID)
 	if err != nil {
 		s.Log.Error("record snapshot", "err", err)
-		return
+		return err
 	}
 	// Its upload may have recorded it first, without knowing what it is for.
 	_, _ = s.DB.Exec(`UPDATE snapshots SET kind=? WHERE id=? AND kind='periodic'`, kind, ref.ID)
@@ -116,9 +116,11 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 	// until then it is in progress (uploading).
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_at=?, last_snapshot_status='in_progress' WHERE id=?`, now, sb.ID)
 	if kind == "stop" {
-		_, _ = s.DB.Exec(`UPDATE sandboxes SET head_snapshot_id=?
+		if _, err := s.DB.Exec(`UPDATE sandboxes SET head_snapshot_id=?
 			WHERE id=? AND (head_snapshot_id IS NULL OR head_snapshot_id=? OR NOT EXISTS (SELECT 1 FROM snapshots h WHERE h.id=sandboxes.head_snapshot_id AND h.sandbox_id=sandboxes.id AND h.created_at>?))`,
-			ref.ID, sb.ID, ref.ParentID, created)
+			ref.ID, sb.ID, ref.ParentID, created); err != nil {
+			return err
+		}
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
 		s.Bus.Publish(Event{Type: EvSnapshotCreated, SandboxID: sb.ID, SandboxName: sb.Name, OwnerID: sb.OwnerID, OrgID: sb.OrgID, NodeID: nodeID,
@@ -132,6 +134,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 	// complete already.
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET snapshot_completed_at=?, last_snapshot_status='completed' WHERE id=? AND head_snapshot_id=? AND last_snapshot_status='in_progress'
 		AND EXISTS (SELECT 1 FROM snapshots WHERE id=? AND uploaded_at IS NOT NULL)`, now, sb.ID, ref.ID, ref.ID)
+	return nil
 }
 
 // chainPos: the generation and chain id of a new snapshot ref.

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,12 +105,13 @@ type FakeNode struct {
 	lastHB         proto.HeartbeatResponse
 	closed         bool
 	stopHB         chan struct{}
-	wg             sync.WaitGroup
+	wg             *sync.WaitGroup // of this connection
 	// FailNext makes the next call whose "METHOD path" has this prefix fail with 500.
 	failNext []string
 	refuse   []refusal
-	dieNext  []string        // DieOnNext
-	load     *proto.HostLoad // SetLoad: host load sent with heartbeats
+	dieNext  []string          // DieOnNext
+	during   map[string]func() // During
+	load     *proto.HostLoad   // SetLoad: host load sent with heartbeats
 }
 
 type refusal struct {
@@ -226,14 +228,16 @@ func (n *FakeNode) Connect() error {
 	n.sess, n.client, n.closed = sess, mux.Client(sess), false
 	n.stopHB = make(chan struct{})
 	stop := n.stopHB
+	wg := new(sync.WaitGroup)
+	n.wg = wg
+	wg.Add(2)
 	n.mu.Unlock()
-	n.wg.Add(2)
 	go func() {
-		defer n.wg.Done()
+		defer wg.Done()
 		_ = mux.Serve(sess, n.handler())
 	}()
 	go func() {
-		defer n.wg.Done()
+		defer wg.Done()
 		t := time.NewTicker(n.opts.HeartbeatInterval)
 		defer t.Stop()
 		n.heartbeat()
@@ -255,7 +259,7 @@ func (n *FakeNode) Connect() error {
 // Disconnect drops the session (the node goes offline; VMs keep running).
 func (n *FakeNode) Disconnect() {
 	n.mu.Lock()
-	sess, stop := n.sess, n.stopHB
+	sess, stop, wg := n.sess, n.stopHB, n.wg
 	n.sess, n.stopHB = nil, nil
 	n.mu.Unlock()
 	if stop != nil {
@@ -264,7 +268,9 @@ func (n *FakeNode) Disconnect() {
 	if sess != nil {
 		_ = sess.Close()
 	}
-	n.wg.Wait()
+	if wg != nil {
+		wg.Wait()
+	}
 }
 
 // Close disconnects for good.
@@ -305,6 +311,17 @@ func (n *FakeNode) DieOnNext(prefix string) {
 	n.mu.Lock()
 	n.dieNext = append(n.dieNext, prefix)
 	n.mu.Unlock()
+}
+
+// During runs fn once in the next call "METHOD path": its work is done, its
+// answer is not sent yet.
+func (n *FakeNode) During(call string, fn func()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.during == nil {
+		n.during = map[string]func(){}
+	}
+	n.during[call] = fn
 }
 
 // DropVM forgets VM id, as a node that restarted without it.
@@ -840,6 +857,8 @@ func (n *FakeNode) handler() http.Handler {
 				break
 			}
 		}
+		during := n.during[call]
+		delete(n.during, call)
 		n.mu.Unlock()
 		if die { // the node dies under this call: no answer
 			go n.Disconnect()
@@ -852,6 +871,13 @@ func (n *FakeNode) handler() http.Handler {
 		}
 		if ref != nil {
 			writeJSON(w, ref.status, ref.body)
+			return
+		}
+		if during != nil {
+			rec := httptest.NewRecorder()
+			m.ServeHTTP(rec, r)
+			during()
+			writeJSON(w, rec.Code, json.RawMessage(rec.Body.Bytes()))
 			return
 		}
 		m.ServeHTTP(w, r)
