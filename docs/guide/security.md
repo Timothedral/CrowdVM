@@ -38,7 +38,7 @@ CrowdVM does not use it yet. What CrowdVM does is make the attempts visible:
 - When a sandbox reboots, it tells the server first, and its node gets a new ticket. A
   sandbox that goes down without that (a kernel panic, `sysrq`, or a node that kills it
   to get a ticket of its own) stays down, and its owner gets a notice ("Stopped after an
-  unexpected restart"). `crowdvm recover` starts it again with its disk as it was (`crowdvm resume` would go back to its last snapshot).
+  unexpected restart"). `crowdvm recover` starts it again with its disk as it was; `crowdvm resume` does too, after it saved the disk.
 
 Sandboxes from images before v4 (`ubuntu-24.04-crowdvm-v3` and older) keep an
 unencrypted disk. A snapshot of an encrypted sandbox can be resumed or forked only on

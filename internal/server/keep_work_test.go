@@ -167,6 +167,71 @@ func TestForkThatNeverBooted(t *testing.T) {
 	}
 }
 
+// A machine that failed (its PC rebooted, qemu crashed) keeps its disk; a
+// resume goes on from that, also when saving it fails at first.
+func TestResumeOfFailedMachineKeepsItsWork(t *testing.T) {
+	for _, reboot := range []bool{false, true} {
+		env, a, b, id, save := awayEnv(t, servertest.NodeOptions{})
+		key := env.AdminKey
+		if reboot {
+			env.S.Cfg.NodeLostGrace = time.Minute
+			a.Disconnect()
+			env.WaitState(key, id, "error")
+			a.SetVMState(id, proto.VMError, false, "qemu not running after node restart (overlay kept)")
+			if err := a.Connect(); err != nil {
+				t.Fatal(err)
+			}
+			waitError(env, id, "machine_error")
+		} else {
+			a.SetVMState(id, proto.VMError, false, "qemu exited")
+			env.WaitState(key, id, "error")
+		}
+		if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/fork", nil); r.Status != 409 {
+			t.Fatalf("fork of a failed machine used its old save: %s", r)
+		}
+		a.RefuseNext("POST /v1/vms/"+id+"/stop", 500, map[string]any{"error": "disk busy"})
+		if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 202 {
+			t.Fatalf("resume: %s", r)
+		}
+		env.Eventually("the first save failed", func() bool {
+			var s string
+			_ = env.S.DB.QueryRow(`SELECT status FROM stops WHERE sandbox_id=?`, id).Scan(&s)
+			return s == "failing"
+		})
+		_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)
+		env.WaitState(key, id, "ready")
+		n := a
+		if _, ok := a.VM(id); !ok {
+			n = b
+		}
+		if sp, _ := n.Spec(id); sp.ParentID == save || sp.ParentID == "" {
+			t.Fatalf("booted %q: the work since the save is gone", sp.ParentID)
+		}
+	}
+}
+
+// The machine failed and then its node went away: a resume waits for the node
+// as it does for a machine that was still running.
+func TestFailedMachineWaitsForItsNode(t *testing.T) {
+	env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
+	key := env.AdminKey
+	env.S.Cfg.NodeLostGrace = time.Minute
+	a.SetVMState(id, proto.VMError, false, "qemu exited")
+	env.WaitState(key, id, "error")
+	a.Disconnect()
+	env.Eventually("the node is gone", func() bool { return env.S.NodeConn(a.ID) == nil })
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 409 || r.Str("code") != "node_offline" || bootsOf(b) != 0 {
+		t.Fatalf("resume while the node is away: %s", r)
+	}
+}
+
+func waitError(env *servertest.Env, id, prefix string) {
+	env.T.Helper()
+	env.Eventually(prefix, func() bool {
+		return strings.HasPrefix(env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.error"), prefix)
+	})
+}
+
 func bootsOf(n *servertest.FakeNode) (k int) {
 	for _, c := range n.Calls() {
 		if c == "POST /v1/vms" {
