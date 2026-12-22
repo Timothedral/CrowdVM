@@ -357,6 +357,9 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 	}
 	waitingJSON(sb, m)
 	hydrationJSON(sb, m)
+	if why := s.slowReason(sb); why != "" {
+		m["slow"] = why // what on its node holds it back (CrowdVM)
+	}
 	for _, h := range s.Hooks.SandboxJSON {
 		h(sb, m)
 	}

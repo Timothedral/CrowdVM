@@ -190,6 +190,20 @@ type PIDer interface {
 	PID(sandboxID string) int
 }
 
+// DiskCounters are what a VM's disk did since its process started. The times
+// add up over requests and include waiting behind a disk budget.
+type DiskCounters struct {
+	ReadBytes, WriteBytes int64
+	Reads, Writes         int64 // requests; flushes count as writes
+	ReadNs, WriteNs       int64
+}
+
+// DiskMeter is optionally implemented by drivers that can count a running
+// VM's disk requests.
+type DiskMeter interface {
+	DiskCounters(ctx context.Context, sandboxID string) (DiskCounters, error)
+}
+
 // Errors returned by drivers (wrapped; test with errors.Is).
 var (
 	ErrNotFound   = errors.New("vm not found")

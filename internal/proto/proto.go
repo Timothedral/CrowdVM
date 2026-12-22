@@ -499,6 +499,9 @@ type VMStatus struct {
 	Hydrating bool `json:"hydrating,omitempty"`
 	// GPU: PCI address of the passthrough GPU the VM has (VMSpec.GPU).
 	GPU string `json:"gpu,omitempty"`
+	// Slow: why the node held this sandbox back over the last minute, in
+	// words (heartbeat only; "" = it did not, or an older node).
+	Slow string `json:"slow,omitempty"`
 }
 
 // StopRequest: POST /v1/vms/{id}/stop. Synchronous. The guest cleans unsaved

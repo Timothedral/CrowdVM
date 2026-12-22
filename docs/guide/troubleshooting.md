@@ -22,6 +22,12 @@ need. `crowdvm nodes` shows free capacity.
 health checks), or the node itself answers slowly. It often recovers by itself. If not:
 `crowdvm recover ID` power-cycles it.
 
+**The sandbox is slow.** `crowdvm info ID` prints `slow` when its node held it back over
+the last minute, and by what: busy cores shared with other sandboxes, or a drive that
+cannot keep up. No `slow` line usually means the time goes into the sandbox itself: check
+`top` and `cat /proc/pressure/*` in it, and whether more jobs run side by side than it
+has CPUs.
+
 **The sandbox is `error` after its node went away.** The server waits 3 minutes for
 the node, then rebuilds the sandbox on another node from its latest snapshot. If no
 other node has the snapshot chain or room, it stays in `error`; `crowdvm resume ID`
