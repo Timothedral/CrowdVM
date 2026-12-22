@@ -113,6 +113,7 @@ func TestRemovedHolderFallsBack(t *testing.T) {
 	id := createSandbox(t, env, key, map[string]any{"placement": map[string]any{"node": "a"}})
 	env.WaitState(key, id, "ready")
 	stopUntilArchived(t, env, key, id)
+	env.WaitFor(key, "/api/v1/sandboxes/"+id+"/snapshots/latest", "snapshot.uploaded", 30*time.Second, "true")
 	var stored string
 	_ = env.S.DB.QueryRow(`SELECT head_snapshot_id FROM sandboxes WHERE id=?`, id).Scan(&stored)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
@@ -430,6 +431,7 @@ func TestResumeWaitsForRecentlyOfflineNode(t *testing.T) {
 	id := createSandbox(t, env, key, map[string]any{"placement": map[string]any{"node": "a"}})
 	env.WaitState(key, id, "ready")
 	stopUntilArchived(t, env, key, id)
+	env.WaitFor(key, "/api/v1/sandboxes/"+id+"/snapshots/latest", "snapshot.uploaded", 30*time.Second, "true")
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.WaitState(key, id, "ready")
 	a.Disconnect()
