@@ -30,12 +30,17 @@ func Config() *yamux.Config {
 	return c
 }
 
+// GapMax is how long both sides keep a silent guest channel, with what runs on
+// it: links here go silent for up to 90 s (a laptop sleeps) and come back.
+const GapMax = 100 * time.Second
+
 // GuestConfig is the server side of a guest channel: a 1 MiB window per
 // stream, so an egress flow whose destination stops reading holds at most
 // that much of the server's memory, not 16 MiB (bugs-r15-opus 3).
 func GuestConfig() *yamux.Config {
 	c := Config()
 	c.MaxStreamWindowSize = 1 << 20
+	c.ConnectionWriteTimeout, c.StreamOpenTimeout = GapMax, GapMax
 	return c
 }
 
@@ -67,6 +72,13 @@ func Dial(ctx context.Context, url string, header http.Header) (*yamux.Session, 
 	return yamux.Client(nc, Config())
 }
 
+// Listen listens on TCP for sessions: what it accepts is Patient.
+func Listen(ctx context.Context, addr string) (net.Listener, error) {
+	lc := net.ListenConfig{Control: Patient}
+	lc.SetMultipathTCP(false) // Go's default; Linux drops the options on accept
+	return lc.Listen(ctx, "tcp", addr)
+}
+
 // RefusedError: the server answered the upgrade with Status (e.g. 426 for
 // a node too old for it) and Body (the first 1 KiB).
 type RefusedError struct {
@@ -85,9 +97,9 @@ func Serve(s *yamux.Session, h http.Handler) error { return ServeLimit(s, h, 0) 
 // further streams wait in yamux's accept backlog, and past it are refused.
 // A hostile peer cannot pile up streams and goroutines (bugs-r14-opus 3).
 func ServeLimit(s *yamux.Session, h http.Handler, max int) error {
-	var l net.Listener = s
+	var l net.Listener = streams{s}
 	if max > 0 {
-		l = &limitListener{Listener: s, sem: make(chan struct{}, max)}
+		l = &limitListener{Listener: l, sem: make(chan struct{}, max)}
 	}
 	// IdleTimeout: a peer that keeps idle streams open (a transport per
 	// request) cannot pile them up for long (bugs-r14-opus 3).
@@ -97,6 +109,18 @@ func ServeLimit(s *yamux.Session, h http.Handler, max int) error {
 		return nil
 	}
 	return err
+}
+
+// streams accepts the streams of a session. http.Server takes ETIMEDOUT of the
+// connection below for temporary and would ask the dead session for ever.
+type streams struct{ *yamux.Session }
+
+func (s streams) Accept() (net.Conn, error) {
+	c, err := s.Session.Accept()
+	if err != nil {
+		return nil, fmt.Errorf("session: %w", err)
+	}
+	return c, nil
 }
 
 type limitListener struct {
@@ -138,13 +162,15 @@ func Client(s *yamux.Session) *http.Client {
 	return &http.Client{Transport: Transport(s)}
 }
 
+// Transport sends each request on a stream of its own, which costs no round
+// trip. On a reused one a gap in the link can hold a request up until the peer
+// has closed the idle stream: EOF, and nobody may send a POST again.
 func Transport(s *yamux.Session) *http.Transport {
 	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return s.Open()
 		},
-		MaxIdleConnsPerHost:   32,
-		IdleConnTimeout:       25 * time.Second, // below Serve's IdleTimeout: the client lets go first
+		DisableKeepAlives:     true,
 		DisableCompression:    true,
 		ExpectContinueTimeout: time.Second,
 	}

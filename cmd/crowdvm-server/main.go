@@ -26,6 +26,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/crowdvm/crowdvm/internal/mux"
 	"github.com/crowdvm/crowdvm/internal/proto"
 	"github.com/crowdvm/crowdvm/internal/server"
 	"github.com/crowdvm/crowdvm/web"
@@ -186,11 +187,16 @@ func serve(args []string) error {
 	defer stop()
 	errc := make(chan error, 1)
 	go func() {
+		ln, err := mux.Listen(ctx, *listen)
+		if err != nil {
+			errc <- err
+			return
+		}
 		log.Info("crowdvm-server listening", "addr", *listen, "publicUrl", cfg.PublicURL, "dataDir", *dataDir, "version", server.Version)
 		if *tlsCert != "" {
-			errc <- hs.ListenAndServeTLS(*tlsCert, *tlsKey)
+			errc <- hs.ServeTLS(ln, *tlsCert, *tlsKey)
 		} else {
-			errc <- hs.ListenAndServe()
+			errc <- hs.Serve(ln)
 		}
 	}()
 	select {

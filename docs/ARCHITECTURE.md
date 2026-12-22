@@ -171,6 +171,14 @@ per-command cgroups under the delegated transient unit
      upload: the server records it at once with its parent and the node as location,
      not stored yet, so stops, saves and forks that build on it see a whole chain),
      `GET /node/v1/bench/download?bytes=N`, `POST /node/v1/bench/upload` (network benchmark).
+   **Silent links:** a guest channel, with the commands that run on it, survives a
+   gap of up to 100 s (`mux.GapMax`); after that the guest connects again. When
+   a node is back after a minute or more but a channel of its sandboxes stays silent,
+   the server resets it after 4 s, and the guest connects again at once. The server
+   sends no call into a channel that has been silent for 10 s: it waits for an answer
+   or for the next channel, so a call runs once or not at all. A call for a node that
+   went offline waits for it while its grace period (1 min) lasts. On a Linux before 6.15
+   TCP itself may stay silent up to 30 s longer than the gap (`mux.Patient`).
 4. Node disconnect → server marks its VMs `error` (webhooks `degraded` and
    `error`, reason `node_offline`), and `ready` + `recovered` when they come back.
 5. Guest health (node): while a VM runs the node probes guest `/v1/health`

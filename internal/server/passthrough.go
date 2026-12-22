@@ -244,6 +244,13 @@ func rejectCommandEnv(r *http.Request) error {
 // (through the node), streaming the answer with immediate flushes.
 func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbox, rest string) {
 	node := s.nodes.get(sb.NodeID)
+	for node == nil && r.Context().Err() == nil {
+		if _, leaving := s.leaving.Load(sb.NodeID); !leaving {
+			break
+		}
+		time.Sleep(200 * time.Millisecond) // within its grace period: most nodes are soon back
+		node = s.nodes.get(sb.NodeID)
+	}
 	if node == nil {
 		api.WriteError(w, ErrD(502, "sandbox_direct_failed", "The node hosting this sandbox is offline; the call did not run. CrowdVM restores the sandbox when the node is back or on another node.",
 			map[string]any{"retryable": true, "message": "sandbox_restoring", "retryAfterSeconds": 2}))

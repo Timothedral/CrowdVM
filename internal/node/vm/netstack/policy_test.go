@@ -136,3 +136,15 @@ func TestParsePrefixes(t *testing.T) {
 		t.Fatal("want pinhole error")
 	}
 }
+
+// The guest's channel gets the patient TCP on a server elsewhere too, not
+// only on one at the gateway.
+func TestToServer(t *testing.T) {
+	r, _ := NewRules(Policy{Pinholes: []string{"192.168.1.10:8420"}})
+	n := &Network{cfg: Config{Rules: r}}
+	for dst, want := range map[string]bool{"192.168.1.10:8420": true, "10.0.2.2:8420": true, "192.168.1.10:22": false, "1.1.1.1:8420": false} {
+		if got := n.toServer(netip.MustParseAddrPort(dst)); got != want {
+			t.Errorf("%s: %v", dst, got)
+		}
+	}
+}

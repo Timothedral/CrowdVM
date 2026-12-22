@@ -512,6 +512,7 @@ func (s *Server) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	s.Log.Info("node connected", "node", n.ID, "name", n.Name)
 	s.Bus.Publish(Event{Type: EvNodeOnline, NodeID: n.ID})
 	s.Go(func(ctx context.Context) { s.afterNodeConnect(ctx, conn) })
+	s.Go(func(ctx context.Context) { s.resetSilent(ctx, n.ID, 4*time.Second) })
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.nodeMux().ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), nodeCtxKey{}, conn)))
 	})
