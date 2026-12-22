@@ -56,8 +56,9 @@ type Options struct {
 }
 
 type Agent struct {
-	// dockerRestoring: this boot has not restarted the recorded containers
-	// yet; a snapshot meanwhile keeps the record (bugs-r20-opus 4).
+	// dockerRestoring: this boot (or the end of a failed stop) has not
+	// restarted the recorded containers yet; a snapshot or stop meanwhile
+	// keeps the record (bugs-r20-opus 4).
 	dockerRestoring atomic.Bool
 	cfgMu           sync.RWMutex
 	cfg             proto.GuestConfig // immutable fields read directly; use config() for the rest

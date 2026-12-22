@@ -14,7 +14,8 @@ import (
 )
 
 // fakeDocker installs a docker CLI stand-in. State: one "<id> <running> <name>"
-// line per container, newest last; every call is appended to calls.log.
+// line per container, newest last; every call is appended to calls.log. A file
+// "down" there: the daemon does not answer yet.
 func fakeDocker(t *testing.T, containers string) (dir string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -24,7 +25,7 @@ func fakeDocker(t *testing.T, containers string) (dir string) {
 D=` + dir + `
 echo "$*" >> $D/calls.log
 case "$1" in
-info) exit 0 ;;
+info) [ ! -e $D/down ] ;;
 ps)   tac $D/state | awk '$2=="true"{print $1}' ;;
 stop) shift 3; for id in "$@"; do sed -i "s/^$id true/$id false/" $D/state; done ;;
 start) sed -i "s/^$2 false/$2 true/" $D/state ;;
@@ -193,5 +194,26 @@ func TestDockerBackAfterFailedStop(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if after, _ := os.ReadFile(filepath.Join(d, "calls.log")); string(after) != string(calls) {
 		t.Fatalf("plain thaw touched docker:\n%s", after[len(calls):])
+	}
+}
+
+// A stop tried again while the containers of the failed one are still being
+// started must not take what runs then for the list.
+func TestDockerRecordKeptByARepeatedStop(t *testing.T) {
+	e := newEnv(t, proto.GuestConfig{})
+	d := fakeDocker(t, "c1 true db\nc2 true web\n")
+	e.mustOK("POST", "/v1/internal/prepare-stop", nil)
+	down := filepath.Join(d, "down")
+	os.WriteFile(down, nil, 0o644)
+	e.mustOK("POST", "/v1/internal/thaw", nil)
+	e.mustOK("POST", "/v1/internal/prepare-stop", map[string]any{"force": true})
+	if ids := e.a.loadDockerState().Containers; !slices.Equal(ids, []string{"c1", "c2"}) {
+		t.Errorf("the next boot starts %v", ids)
+	}
+	os.Remove(down)
+	for end := time.Now().Add(5 * time.Second); e.a.dockerRestoring.Load(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("containers not started again")
+		}
 	}
 }

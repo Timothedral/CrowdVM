@@ -333,7 +333,11 @@ func (a *Agent) handleThaw(w http.ResponseWriter, r *http.Request) {
 	mounts := a.frz.thaw()
 	a.trim.release()
 	if a.unmarkCleanShutdown() { // a failed stop: the machine runs on (Boat: the sandbox stays usable)
-		go a.restartDocker(context.WithoutCancel(r.Context())) // the containers prepare-stop stopped
+		a.dockerRestoring.Store(true)
+		go func() { // the containers prepare-stop stopped
+			defer a.dockerRestoring.Store(false)
+			a.restartDocker(context.WithoutCancel(r.Context()))
+		}()
 	}
 	ok(w, "guest.thawed", map[string]any{"mounts": mounts})
 }
