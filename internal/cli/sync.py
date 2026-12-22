@@ -89,7 +89,8 @@ def push():
 
     head = json.loads(sys.stdin.buffer.readline())
     # A push whose client was killed may start only after the next one: it must not bring old files back.
-    if last['by'] == P['by'] and last.get('at', 0) >= P['at']: return {'have': here}
+    # `at` lets a live one go on, also when its computer's clock was set back.
+    if last['by'] == P['by'] and last.get('at', 0) >= P['at']: return {'have': here, 'at': last['at']}
     want = {n: e for n, e in here.items() if n not in head['drop']}
     want.update(head['files'])
     if hashlib.sha256(''.join(sorted('%s\0%s\n' % x for x in want.items())).encode()).hexdigest() != head['id']: return {'have': here}
@@ -149,7 +150,9 @@ def push():
     try:
         with open(state + '.tmp', 'w') as f: json.dump(now, f)
         os.replace(state + '.tmp', state)
-    except OSError: unlink(state + '.tmp'); unlink(state)
+    except OSError:  # a full disk: what the old record says stays true when nothing changed
+        unlink(state + '.tmp')
+        if now['files'] != old: unlink(state)
     return {'kept': kept, 'skipped': skipped, 'later': later, 'deleted': deleted}
 
 

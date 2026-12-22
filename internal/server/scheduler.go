@@ -74,6 +74,7 @@ type schedReq struct {
 	Rekey     bool     // a copy whose disk still has to get its own key: DiskRekey nodes only
 	Resume    bool     // the same sandbox again: see onHolder
 	Refused   string   // a node that just refused it for its disk: onHolder does not apply there
+	Waiting   bool     // it waits without a node: not when it was stopped, or got its machine back, meanwhile
 }
 
 // onHolder is the capacity for req of node n, which holds the disk to resume
@@ -368,7 +369,8 @@ func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 	// neverUp until its guest answers (reconcileVM): until then the node holds
 	// nothing of it that is newer than its last save. boot.run: this server
 	// boots it (continueBoot).
-	res, err := s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true'),'$.boot',json_object('run',?)) WHERE id=? AND state NOT IN ('ready','idle','running')`, n.ID, state, spec.Name, store.Now(), s.startedAt, sbID)
+	res, err := s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true'),'$.boot',json_object('run',?)) WHERE id=? AND state NOT IN ('ready','idle','running')
+		AND (? OR node_id IS NULL AND state IN ('provisioning','cloning'))`, n.ID, state, spec.Name, store.Now(), s.startedAt, sbID, !req.Waiting)
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +382,7 @@ func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 
 // errInUse: the node of a sandbox came back with its machine while a resume,
 // which read the sandbox before, starts it again. Somebody may work in it by now.
+// Or a waiting boot is not wanted any more (schedReq.Waiting).
 var errInUse = errors.New("the sandbox works again")
 
 // fitsInstead names the largest standard size that would start now ("":

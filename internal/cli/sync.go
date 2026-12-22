@@ -75,6 +75,7 @@ type pushMemory struct {
 
 type syncReply struct {
 	Have    tree     `json:"have"`    // the tree was not as expected: what is there
+	At      int64    `json:"at"`      // with Have: a push with this time was there before
 	Kept    []string `json:"kept"`    // not in this push any more, but not deleted
 	Skipped []string `json:"skipped"` // links here, folders with files there
 	Later   []string `json:"later"`   // to delete once no command runs there
@@ -250,17 +251,19 @@ func (a *App) pushChanges(ctx context.Context, c *client.Client, id, dir, to str
 	mem := pushMemory{}
 	if b, err := os.ReadFile(memory); err != nil || json.Unmarshal(b, &mem) != nil || mem.By == "" {
 		mem = pushMemory{By: client.NewIdempotencyKey()}
+		a.rememberPush(memory, mem) // before anything is sent: the next push must know this one if it is killed
 	}
 	have := mem.Files
 	if have == nil {
 		have = t // the answer tells what is there, or that sync.py cannot run, before anything is sent
 	}
+	var after int64
 	for range 4 {
 		body, n, size, err := pack(dir, files, t, have, mem.Files)
 		if err != nil {
 			return nil, nil
 		}
-		rep, why, err := a.sync(ctx, c, id, to, mem.By, body, n == 0)
+		rep, why, err := a.sync(ctx, c, id, to, mem.By, max(time.Now().UnixNano(), after+1), body, n == 0)
 		switch {
 		case err != nil:
 			return nil, err
@@ -268,7 +271,7 @@ func (a *App) pushChanges(ctx context.Context, c *client.Client, id, dir, to str
 			fmt.Fprintf(a.Err, "cannot send only the changes (%s): sending everything\n", why)
 			return nil, nil
 		case rep.Have != nil:
-			have = rep.Have
+			have, after = rep.Have, rep.At
 			continue
 		}
 		a.tellPaths("not in this push any more, kept in the sandbox", rep.Kept)
@@ -290,9 +293,9 @@ func (a *App) pushChanges(ctx context.Context, c *client.Client, id, dir, to str
 var busyLimit = 2 * time.Minute // a var for the test
 
 // sync runs sync.py on body. No reply: it cannot run there, why says the reason.
-func (a *App) sync(ctx context.Context, c *client.Client, id, to, by string, body []byte, listOnly bool) (rep *syncReply, why string, err error) {
+func (a *App) sync(ctx context.Context, c *client.Client, id, to, by string, at int64, body []byte, listOnly bool) (rep *syncReply, why string, err error) {
 	nonce := client.NewIdempotencyKey()[:12]
-	arg, _ := json.Marshal(map[string]any{"to": to, "by": by, "at": time.Now().UnixNano(), "nonce": nonce})
+	arg, _ := json.Marshal(map[string]any{"to": to, "by": by, "at": at, "nonce": nonce})
 	var input, after string
 	var startWithin time.Duration
 	if listOnly && len(body) <= 32<<10 {

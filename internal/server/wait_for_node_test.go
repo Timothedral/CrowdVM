@@ -320,8 +320,9 @@ func TestSandboxWithoutSavesWaitsForItsNode(t *testing.T) {
 	if _, ok := a.VM(id); !ok || bootsOf(a) != 1 || env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") != "ready" {
 		t.Fatal("the machine did not just go on")
 	}
-	// Back again, a stop erases it, as always, also when the node leaves meanwhile.
-	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil); r.Status != 202 {
+	a.Disconnect() // --force erases it at once, also while the node is away
+	env.WaitState(key, id, "error")
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", map[string]any{"force": true}); r.Status != 202 {
 		t.Fatalf("stop: %s", r)
 	}
 	env.WaitState(key, id, "archived")
