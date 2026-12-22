@@ -17,6 +17,7 @@ import (
 //	            crossed it, so those that write little work on
 //	free < 1/4  a VM is paused as soon as it writes at all
 //	free > 3/4  paused VMs go on, by themselves (never below ioErrorFree)
+//	free < 1/8  they stay paused for a stop too: each try would write some more
 //
 // Should the drive run full all the same (a download of the owner), QEMU pauses
 // the VM at the failed write and repeats that write when it goes on.
@@ -161,7 +162,7 @@ func (d *Driver) Unpause(ctx context.Context, id string, on bool) bool {
 		return r.held.Load()
 	}
 	r.held.Store(false)
-	if paused {
+	if free, err := dataDirFree(d.opt.DataDir); paused && (err != nil || free >= d.keepFree()/8) {
 		if err := r.q.cmd(ctx, "cont", nil, nil); err != nil {
 			d.opt.Logf("qemu: %s: cont before its stop: %v", id, err)
 		}

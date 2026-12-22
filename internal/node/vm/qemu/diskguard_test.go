@@ -221,6 +221,20 @@ func TestUnpauseForAStop(t *testing.T) {
 	}
 }
 
+// Every try of a stop lets the guest write a little: not from the last eighth.
+func TestUnpauseLeavesTheLastEighth(t *testing.T) {
+	g := newGuarded(t, 1024, 120)
+	f := &fakeQEMU{status: "paused"}
+	g.vm("a", f)
+	g.wait("a", proto.PausedDiskFull)
+	if !g.Unpause(context.Background(), "a", true) {
+		t.Fatal("not known as paused")
+	}
+	if st, n := f.get(); st != "paused" || n != 0 {
+		t.Fatalf("%s, cont sent %d times", st, n)
+	}
+}
+
 // A node that restarts while a VM is paused must not kill it: its guest cannot
 // answer within the boot timeout.
 func TestBootTimeoutWaitsForAPausedVM(t *testing.T) {

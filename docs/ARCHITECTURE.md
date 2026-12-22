@@ -234,7 +234,8 @@ per-command cgroups under the delegated transient unit
    they go on by themselves at 3/4 R (`vm/qemu/diskguard.go`). `VMStatus.Paused`
    carries the reason; the sandbox shows `degraded` with `node_disk_full`, and
    calls into it answer `409 sandbox_paused`. A stop of a paused VM lets its
-   guest write what it holds first and is tried again when that has no room.
+   guest write what it holds first (not below R/8) and is tried again when that has
+   no room.
    QEMU pauses at a write that fails all the same (`werror=stop` on Windows,
    where a full drive is no ENOSPC) and repeats it when the VM goes on.
 
