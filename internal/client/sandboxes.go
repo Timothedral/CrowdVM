@@ -56,9 +56,24 @@ func (c *Client) ListAllSandboxes(ctx context.Context, o ListSandboxesOptions) (
 }
 
 func (c *Client) GetSandbox(ctx context.Context, id string) (*Sandbox, error) {
+	return c.getSandbox(ctx, id, nil)
+}
+
+// GetSandboxAfter is GetSandbox for a sandbox that is starting: the server
+// answers when it is no longer in state, or after some seconds. An older
+// server answers at once, so callers pace themselves.
+func (c *Client) GetSandboxAfter(ctx context.Context, id, state string) (*Sandbox, error) {
+	var q url.Values
+	if state != "" {
+		q = url.Values{"whileState": {state}}
+	}
+	return c.getSandbox(ctx, id, q)
+}
+
+func (c *Client) getSandbox(ctx context.Context, id string, q url.Values) (*Sandbox, error) {
 	r, err := call[struct {
 		Sandbox Sandbox `json:"sandbox"`
-	}](ctx, c, get(p("sandboxes", id), nil))
+	}](ctx, c, get(p("sandboxes", id), q))
 	if err != nil {
 		return nil, err
 	}

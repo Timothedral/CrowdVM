@@ -618,10 +618,24 @@ func (s *Server) handleListSandboxes(c *Ctx) error {
 	return c.OK(200, "sandbox.list", resp)
 }
 
+// stateWait is the longest GET /sandboxes/{id}?whileState= holds the answer
+// back (a var so tests can shorten it).
+var stateWait = 10 * time.Second
+
 func (s *Server) handleGetSandbox(c *Ctx) error {
 	sb, err := c.Sandbox("sandbox.read", false)
 	if err != nil {
 		return err
+	}
+	// ?whileState=provisioning: answer when a starting sandbox leaves that
+	// state (or after stateWait), so that a client learns of ready at once.
+	if last := c.Query("whileState"); last == sb.State && sb.starting() {
+		if _, err := s.waitWhile(c.R.Context(), sb.ID, stateWait, func(sb *Sandbox) bool { return sb.State == last }); err != nil {
+			return err
+		}
+		if sb, err = c.Sandbox("sandbox.read", false); err != nil {
+			return err
+		}
 	}
 	return c.OK(200, "sandbox.info", map[string]any{"sandbox": s.SandboxJSON(sb, c.P)})
 }

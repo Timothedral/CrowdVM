@@ -56,10 +56,15 @@ func offlineErr(s *client.Sandbox) error {
 	return &client.Error{Code: "sandbox_error", Message: "sandbox entered state error: " + s.Error}
 }
 
+// heldAnswer: the server holds an answer for 10 s at most; one that takes
+// longer than this got lost (sleep, wifi gap). A var so tests can shorten it.
+var heldAnswer = 20 * time.Second
+
 // readyTimeout is how long waitReady waits (a var so tests can shorten it).
 var readyTimeout = 30 * time.Minute
 
-// waitReady polls until the sandbox is up and answers a no-op command.
+// waitReady waits until the sandbox is up: a node reports that only once the
+// guest agent answers, so commands work from then on.
 // In --json mode it prints {"event":"state"} lines on every change.
 func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) (*client.Sandbox, error) {
 	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
@@ -67,7 +72,14 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 	var sb *client.Sandbox
 	start, told := time.Now(), ""
 	for {
-		s, err := c.GetSandbox(ctx, id)
+		asked := time.Now()
+		rctx, done := context.WithTimeout(ctx, heldAnswer)
+		s, err := c.GetSandboxAfter(rctx, id, last)
+		lost := rctx.Err() != nil && ctx.Err() == nil
+		done()
+		if err != nil && lost {
+			continue
+		}
 		if err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {
 				a.stoppedWaiting(sb, id) // interrupted during a poll: same hint
@@ -89,7 +101,7 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 				}
 			}
 			if isUp(s.State) {
-				break
+				return s, nil
 			}
 			if isFinalBad(s.State) && !isNodeOffline(s) {
 				msg := "sandbox entered state " + displayState(s.State)
@@ -121,7 +133,8 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 				}
 			}
 		}
-		if err := sleepCtx(ctx, a.Poll); err != nil {
+		// The server held the answer already; an older one did not.
+		if err := sleepCtx(ctx, a.Poll-time.Since(asked)); err != nil {
 			if sb != nil && isNodeOffline(sb) && errors.Is(err, context.DeadlineExceeded) {
 				return sb, offlineErr(sb)
 			}
@@ -129,21 +142,6 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 				a.stoppedWaiting(sb, id)
 			}
 			return nil, err
-		}
-	}
-	// The sandbox can run commands once a no-op succeeds.
-	for {
-		res, err := c.Exec(ctx, id, client.CommandRequest{Command: "true", TimeoutSeconds: 30})
-		if err == nil && client.ExitCode(res.ExitCode) == 0 {
-			return sb, nil
-		}
-		if err != nil {
-			if e, ok := client.AsError(err); ok && !e.Retryable() && e.Status != 409 && e.Status != 502 {
-				return sb, err
-			}
-		}
-		if err := sleepCtx(ctx, a.Poll); err != nil {
-			return sb, err
 		}
 	}
 }
