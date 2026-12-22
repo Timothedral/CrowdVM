@@ -573,7 +573,8 @@ func (n *Node) StopVM(ctx context.Context, id string, req proto.StopRequest) (pr
 	// Boat stop: pre-stop hook, docker stop, cleanup, sync, freeze; the
 	// guest's last events (command output flush) are forwarded before the
 	// VM halts. The driver then halts it without an OS shutdown.
-	ok := n.prepareStop(ctx, r, req.Force || paused)
+	// A request that ends (the server restarts) does not cut that short.
+	ok := n.prepareStop(context.WithoutCancel(ctx), r, req.Force || paused)
 	if dp != nil && dp.Unpause(context.Background(), id, false) { // on the way: its last writes filled the drive
 		paused = true // though it may go on again by now: the guest had less time to save
 	}

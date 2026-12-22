@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"strings"
@@ -94,5 +95,26 @@ func TestStopPausedOnTheWayLosesNothing(t *testing.T) {
 	}
 	if st, ok := h.drv.Status("bx_1"); !ok || st.State != proto.VMRunning {
 		t.Fatalf("halted: %+v", st)
+	}
+}
+
+// The server restarts during a stop: the guest still gets its time to save.
+func TestStopWithoutItsCallerWaitsForTheGuest(t *testing.T) {
+	h := start(t, nil)
+	h.srv.putImage("img1", []byte("base"))
+	if resp, body := call(t, h.sess, "POST", "/v1/vms", spec("bx_1")); resp.StatusCode != 202 {
+		t.Fatalf("create: %d %s", resp.StatusCode, body)
+	}
+	h.waitState(t, "bx_1", proto.VMRunning)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.guest.onStop = func() {
+		cancel()
+		time.Sleep(300 * time.Millisecond)
+		if st, _ := h.drv.Status("bx_1"); st.State != proto.VMRunning {
+			t.Errorf("halted while its guest saved: %+v", st)
+		}
+	}
+	if _, err := h.node.StopVM(ctx, "bx_1", proto.StopRequest{SnapshotID: "snap_1"}); err != nil {
+		t.Fatal(err)
 	}
 }
