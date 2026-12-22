@@ -150,6 +150,15 @@ for j in $jobs; do crowdvm wait "${j%:*}" "${j#*:}"; done
   `codex`, `opencode`, `pi` and others. On `provider_not_configured`, add
   `--provider claude --local-login` (or `codex`) to use this machine's own login.
 
+Waiting costs more than the job itself:
+
+- Before a long run, ask whether its result changes what you do next. Run the tests
+  your change can break, and leave the whole suite to the last check before a merge.
+- Start each independent job as its own background command, not as one long chain, and
+  retry a failed one at once beside the others. Then go on with the next task.
+- Stop a script when a step fails (`set -e`), and write results piece by piece, so that
+  a retry continues instead of starting again.
+
 ## Use what is free
 
 The pool is other people's machines and fills up. When the user says to use CrowdVM
