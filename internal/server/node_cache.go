@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crowdvm/crowdvm/internal/api"
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
@@ -41,7 +42,9 @@ func (s *Server) kickEviction(due bool) {
 
 // evictForSpace erases copies before their time on nodes whose drive is nearly
 // full (Capacity.DiskShortGiB): of the sandboxes stopped longest ago first,
-// until enough is gone. The next pass sees what the node says then.
+// until enough is gone. The next pass sees what the node says then. While the
+// node can still resume from its copies, it keeps those of sandboxes that could
+// start nowhere else.
 func (s *Server) evictForSpace(ctx context.Context) {
 	nodes, err := s.Nodes()
 	if err != nil || s.nodeCacheTTL() < 0 {
@@ -69,9 +72,26 @@ func (s *Server) evictForSpace(ctx context.Context) {
 			if short <= 0 || ctx.Err() != nil {
 				break
 			}
+			if n.Info.Capacity.ResumeDiskGiB > 0 && !s.fitsElsewhere(id, n.ID) {
+				continue
+			}
 			short -= s.evictSandboxCopies(ctx, id, 0, n.ID)
 		}
 	}
+}
+
+// fitsElsewhere reports whether a node other than node could resume id now.
+func (s *Server) fitsElsewhere(id, node string) bool {
+	sb, err := s.SandboxByID(id)
+	if err != nil {
+		return false
+	}
+	spec, _ := api.SizeByName(sb.Size)
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	_, err = s.pickNode(schedReq{Size: diskSpec(sb, spec), Placement: sb.Placement, Chain: s.snapshotChain(sb.HeadSnapshotID), Exclude: node,
+		Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks", Resume: true})
+	return err == nil
 }
 
 // evictStoppedCopies erases nodes' copies of the disks of sandboxes stopped

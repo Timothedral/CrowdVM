@@ -165,6 +165,38 @@ func TestEvictForSpace(t *testing.T) {
 	}
 }
 
+// Where a sandbox could start nowhere else, its copy stays: it could not resume
+// on a node short of space without it.
+func TestEvictForSpaceKeepsAResumePossible(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		env := servertest.New(t)
+		n := env.StartNode(servertest.NodeOptions{Name: "n1"})
+		key := env.AdminKey
+		id := createSandbox(t, env, key, map[string]any{"noEnv": true})
+		env.WaitState(key, id, "ready")
+		env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+		env.WaitState(key, id, "archived")
+		env.Eventually("stored", func() bool {
+			var ok bool
+			_ = env.S.DB.QueryRow(`SELECT verified_at IS NOT NULL FROM snapshots WHERE id=?`, head(env, id)).Scan(&ok)
+			return ok
+		})
+		env.S.ExpireBootGrants(n.ID, head(env, id))
+		if other {
+			env.StartNode(servertest.NodeOptions{Name: "n2"})
+		}
+		n.SetCapacity(proto.Capacity{VCPU: 8, MemoryMiB: 16384, MaxSandboxes: 8, DiskShortGiB: 2, ResumeDiskGiB: 1 << 20})
+		env.S.EvictForSpace()
+		if kept := n.HasSnapshot(head(env, id)); kept == other {
+			t.Fatalf("another node has room: %v, copy kept: %v", other, kept)
+		}
+		if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status >= 300 {
+			t.Fatalf("resume: %s", r)
+		}
+		env.WaitState(key, id, "ready")
+	}
+}
+
 // The server has no room for a save: it waits, it does not fail.
 func TestSaveWaitsForRoomOnTheServer(t *testing.T) {
 	env := servertest.New(t)

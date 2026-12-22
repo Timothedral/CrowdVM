@@ -142,7 +142,8 @@ can pass it for a while in two cases:
   next stop.
 
 With less than 2 GiB left per running sandbox, disks of stopped sandboxes that the server
-also has are erased from your drive, the longest stopped first.
+also has are erased from your drive, the longest stopped first. One that could start on no
+other node now keeps its disk here, unless the drive itself is full.
 
 CrowdVM also starts and downloads nothing that would leave less than `disk-reserve`
 (default 10G) free on the drive. When that is less than your limit allows, the shown

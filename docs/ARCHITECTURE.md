@@ -211,7 +211,8 @@ per-command cgroups under the delegated transient unit
    before 0.1.6.
    With less than 2 GiB left per running sandbox the server erases copies of stopped
    sandboxes on the node that it stores itself (`Capacity.DiskShortGiB`), longest
-   stopped first.
+   stopped first. It keeps a copy while the node can still resume from it and no other
+   node has room for that sandbox (`fitsElsewhere`): without the copy it needs 13 GiB there.
    **Running sandboxes at the limit.** The node splits the space left (below the limit
    and above `disk-reserve`; a limit nobody set does not count here) evenly among
    them and tells each guest its share (`POST /v1/internal/room`, every 10 s, every
