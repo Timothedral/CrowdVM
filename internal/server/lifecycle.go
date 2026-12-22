@@ -1073,7 +1073,9 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	if reason != "" {
 		s.Log.Info("stopping sandbox", "sandbox", sb.ID, "reason", reason)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO stops(id,sandbox_id,status,requested_at,forced) VALUES(?,?,?,?,?)`, id, sb.ID, "pending", now, boolInt(force)); err != nil {
+	// Its layer has its id from the start: when the drive is full by the time
+	// the node answers, the next attempt still knows what to ask for.
+	if _, err := s.DB.Exec(`INSERT INTO stops(id,sandbox_id,status,requested_at,forced,snapshot_id) VALUES(?,?,?,?,?,?)`, id, sb.ID, "pending", now, boolInt(force), api.NewID(api.PrefixSnapshot, 20)); err != nil {
 		return nil, err
 	}
 	_ = s.SetSandboxExtra(sb.ID, "stopReason", reason)
@@ -1325,7 +1327,7 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 	// a 404 the node stopped the VM for this stop exactly when it holds that
 	// layer (opus-22 B1/B2).
 	snapID := op.SnapshotID
-	if snapID == "" {
+	if snapID == "" { // a stop from before 0.1.5
 		snapID = api.NewID(api.PrefixSnapshot, 20)
 		_, _ = s.DB.Exec(`UPDATE stops SET snapshot_id=? WHERE id=?`, snapID, op.ID)
 	}
@@ -1544,7 +1546,7 @@ AND ((s.state='archiving' AND st.status IN ('failing','pending','completed')) OR
 		rows.Close()
 		for _, x := range list {
 			backoff := int64(2000) << min(x.n, 5)
-			if x.last == 0 || now-x.last < backoff {
+			if now-x.last < backoff {
 				continue
 			}
 			x := x

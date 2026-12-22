@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -89,8 +90,9 @@ func failWrites(env *servertest.Env, which string) (works func()) {
 			env.T.Fatal(err)
 		}
 	}
-	exec(`CREATE TRIGGER refuse BEFORE ` + which + ` BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
-	return func() { exec(`DROP TRIGGER refuse`) }
+	name := fmt.Sprintf("refuse%x", which) // one for each kind of write
+	exec(`CREATE TRIGGER ` + name + ` BEFORE ` + which + ` BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+	return func() { exec(`DROP TRIGGER ` + name) }
 }
 
 func stopStatus(env *servertest.Env, id string) (status, layer string) {
@@ -157,6 +159,33 @@ func TestStopWithoutItsLastWriteEnds(t *testing.T) {
 	env.Eventually("completed", func() bool { st, _ := stopStatus(env, id); return st == "completed" })
 	works()
 	waitStopped(env, id)
+}
+
+// The server's drive is full while the node stops the machine: nothing of the
+// first attempt is written. With room again the stop ends with the layer,
+// also by force.
+func TestStopOnAFullDriveKeepsItsLayer(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		env, a, _, id, save := awayEnv(t, servertest.NodeOptions{}, true)
+		key := env.AdminKey
+		a.HoldUploads()
+		var works []func()
+		for _, which := range []string{`INSERT ON snapshots WHEN NEW.kind='stop'`, `UPDATE ON stops`, `UPDATE OF state ON sandboxes WHEN OLD.state='archiving'`} {
+			works = append(works, failWrites(env, which))
+		}
+		env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+		env.Eventually("the node stopped the machine", func() bool { _, ok := a.VM(id); return !ok })
+		for _, f := range works {
+			f()
+		}
+		if force {
+			env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", map[string]any{"force": true})
+		}
+		env.WaitState(key, id, "archived")
+		if h := head(env, id); h == save || !a.HasSnapshot(h) {
+			t.Fatalf("force=%v: head %s, the old save is %s", force, h, save)
+		}
+	}
 }
 
 // The stop's layer is on the node, but the node cannot say so at first.
