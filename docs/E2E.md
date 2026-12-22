@@ -140,7 +140,7 @@ reviews (`docs/reviews/*.md`). Cluster setup takes 30–45 s; the whole suite ab
 | snapshots | PASS | 12 s | incl. `snapshot pull <sandboxId>` and `409 snapshot_data_expired` |
 | saved-snapshots | PASS | 18 s | |
 | environments | PASS | 11 s | |
-| agent | PASS | 19–22 s | OpenCode `opencode/beam-free` |
+| agent | PASS | 19–22 s | OpenCode `opencode/deepseek-v4.1-flash-free` |
 | ai-proxy | PASS | 7 s | |
 | apikeys | PASS | 5 s | B4 fixed |
 | orgs | PASS | 11 s | B6 fixed |

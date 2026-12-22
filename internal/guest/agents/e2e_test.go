@@ -10,7 +10,7 @@ import (
 
 // TestE2EOpencode runs the real opencode CLI on a free model.
 // CROWDVM_E2E=1 go test -run E2EOpencode -v ./internal/guest/agents/
-// Model override: CROWDVM_E2E_OPENCODE_MODEL (default opencode/beam-free).
+// Model override: CROWDVM_E2E_OPENCODE_MODEL (default opencode/deepseek-v4.1-flash-free).
 func TestE2EOpencode(t *testing.T) {
 	if os.Getenv("CROWDVM_E2E") != "1" {
 		t.Skip("set CROWDVM_E2E=1")
@@ -20,7 +20,7 @@ func TestE2EOpencode(t *testing.T) {
 	}
 	model := os.Getenv("CROWDVM_E2E_OPENCODE_MODEL")
 	if model == "" {
-		model = "opencode/beam-free"
+		model = "opencode/deepseek-v4.1-flash-free"
 	}
 	home, _ := os.UserHomeDir() // real home: opencode config and auth
 	e := newEnv(t, t.TempDir())

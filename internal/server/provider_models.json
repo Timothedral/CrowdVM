@@ -133,15 +133,9 @@
     "provider": "opencode",
     "name": "OpenCode",
     "binary": "opencode",
-    "defaultModel": "opencode/beam-free",
+    "defaultModel": "opencode/deepseek-v4.1-flash-free",
     "steer": "fallback",
     "models": [
-      {
-        "id": "opencode/beam-free",
-        "name": "Beam (free)",
-        "reasoningEfforts": [],
-        "fastMode": false
-      },
       {
         "id": "opencode/deepseek-v4.1-flash-free",
         "name": "DeepSeek V4.1 Flash (free)",
@@ -149,8 +143,8 @@
         "fastMode": false
       },
       {
-        "id": "opencode/glm-5.3-flash-free",
-        "name": "GLM 5.3 Flash (free)",
+        "id": "opencode/mimo-v2.6-flash-free",
+        "name": "MiMo V2.6 Flash (free)",
         "reasoningEfforts": [],
         "fastMode": false
       },

@@ -128,7 +128,7 @@ func testEnvironments(t *testing.T, c *cluster) {
 
 // ---------- integrated agent (OpenCode, free model, no credentials) ----------
 
-const freeModel = "opencode/beam-free"
+const freeModel = "opencode/deepseek-v4.1-flash-free"
 
 // testAgent runs one row per harness: Codex and Claude Code on the caller's
 // own login (crowdvm prompt --local-login), then OpenCode's free model

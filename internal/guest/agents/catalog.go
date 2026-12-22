@@ -54,11 +54,10 @@ var catalog = []ProviderModels{
 		{ID: "gpt-6-luna", Name: "GPT-6 Luna", ReasoningEfforts: codexEfforts, DefaultReasoningEffort: "low", FastMode: true},
 		{ID: "gpt-5.6-terra", Name: "GPT-5.6 Terra", ReasoningEfforts: codexEfforts, DefaultReasoningEffort: "medium", FastMode: true},
 	}},
-	{Provider: "opencode", Name: "OpenCode", Binary: "opencode", Steer: "fallback", DefaultModel: "opencode/beam-free",
+	{Provider: "opencode", Name: "OpenCode", Binary: "opencode", Steer: "fallback", DefaultModel: "opencode/deepseek-v4.1-flash-free",
 		Models: append([]Model{
-			{ID: "opencode/beam-free", Name: "Beam (free)", ReasoningEfforts: none},
 			{ID: "opencode/deepseek-v4.1-flash-free", Name: "DeepSeek V4.1 Flash (free)", ReasoningEfforts: none},
-			{ID: "opencode/glm-5.3-flash-free", Name: "GLM 5.3 Flash (free)", ReasoningEfforts: none},
+			{ID: "opencode/mimo-v2.6-flash-free", Name: "MiMo V2.6 Flash (free)", ReasoningEfforts: none},
 		}, multiVendor...)},
 	{Provider: "pi", Name: "pi", Binary: "pi", Steer: "native", Models: multiVendor},
 	{Provider: "prime-agent", Name: "Prime Agent", Aliases: []string{"prime"}, Binary: "prime-agent", Steer: "native", Models: multiVendor},
