@@ -446,7 +446,12 @@ func (c *cluster) racePeriodicUpload(t *testing.T) {
 		return strings.TrimSpace(r.out)
 	}
 	const sumCmd = "sha256sum /home/user/big.bin | cut -c1-64"
-	sum := long(src, "head -c 6144M /dev/urandom > /home/user/big.bin && sync && "+sumCmd)
+	// Slow before the write: a busy machine takes minutes to write it, and the
+	// layer must not be stored by then. It also keeps uploading through the stop
+	// and the fork (restartDuringUpload put node 1 on the link).
+	link := c.nodeLink(t)
+	link.slow(t)
+	sum := long(src, "head -c 6144M /dev/urandom | tee /home/user/big.bin | sha256sum | cut -c1-64 && sync")
 	// The next periodic layer (interval 60 s) holds the write. The server
 	// lists it from the moment the node took it, not stored yet.
 	var pending string
@@ -460,10 +465,6 @@ func (c *cluster) racePeriodicUpload(t *testing.T) {
 		}
 		return false, "none yet"
 	})
-	// It keeps uploading through the stop and the fork, however busy the
-	// machine is (restartDuringUpload put node 1 on the link).
-	link := c.nodeLink(t)
-	link.slow(t)
 	stored := func() bool {
 		for _, sn := range list(c.api(t, "GET", "/sandboxes/"+src+"/snapshots", nil).json(), "snapshots") {
 			if gets(sn, "id") == pending {
