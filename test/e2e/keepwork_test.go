@@ -16,6 +16,10 @@ import (
 // the worst moment. No periodic save hides a loss here.
 func testKeepWork(t *testing.T, c *cluster) {
 	n := c.nodes[0]
+	if c.sharedID != "" { // merged lanes: the node has room for two sandboxes, and the groups here need both
+		c.cliT(t, 6*time.Minute, "stop", c.sharedID, "--wait").ok(t)
+		t.Cleanup(func() { c.cliT(t, 6*time.Minute, "resume", c.sharedID) })
+	}
 	link := c.nodeLink(t)
 	c.killNode(t, n)
 	c.nodeCmd(t, n, 30*time.Second, "config", "set", "snapshot-interval", "off")

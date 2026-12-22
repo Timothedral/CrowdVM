@@ -107,9 +107,11 @@ func TestNodeCacheEvictsStoppedDisks(t *testing.T) {
 	}
 	env.WaitState(key, id, "archived")
 	var head string
-	env.Eventually("head stored and verified", func() bool {
-		return env.S.DB.QueryRow(`SELECT s.id FROM sandboxes b JOIN snapshots s ON s.id=b.head_snapshot_id
-			WHERE b.id=? AND s.uploaded_at IS NOT NULL AND s.verified_at IS NOT NULL`, id).Scan(&head) == nil
+	// A stop writes two layers, uploaded side by side: the parent may come last.
+	env.Eventually("every layer stored and verified", func() bool {
+		var open int
+		return env.S.DB.QueryRow(`SELECT head_snapshot_id, (SELECT COUNT(*) FROM snapshots WHERE sandbox_id=b.id AND (uploaded_at IS NULL OR verified_at IS NULL))
+			FROM sandboxes b WHERE id=? AND head_snapshot_id IS NOT NULL`, id).Scan(&head, &open) == nil && open == 0
 	})
 	if !node.HasSnapshot(head) {
 		t.Fatal("control: the node has no copy of the stopped disk")
@@ -121,13 +123,22 @@ func TestNodeCacheEvictsStoppedDisks(t *testing.T) {
 	}
 
 	// Not verified on the server: the node's copy may be the only good one.
+	// The trigger keeps the node's late second report from verifying it again.
 	var verified int64
 	_ = env.S.DB.QueryRow(`SELECT verified_at FROM snapshots WHERE id=?`, head).Scan(&verified)
-	_, _ = env.S.DB.Exec(`UPDATE snapshots SET verified_at=NULL WHERE id=?`, head)
+	for _, q := range []string{`CREATE TRIGGER unverified AFTER UPDATE OF verified_at ON snapshots WHEN NEW.verified_at IS NOT NULL
+		BEGIN UPDATE snapshots SET verified_at=NULL WHERE id=NEW.id; END`, `UPDATE snapshots SET verified_at=NULL WHERE id='` + head + `'`} {
+		if _, err := env.S.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET stopped_at=? WHERE id=?`, store.T(time.Now().Add(-25*time.Hour)), id)
 	env.S.EvictStoppedCopies()
 	if !node.HasSnapshot(head) {
 		t.Fatal("evicted a disk the server has not verified")
+	}
+	if _, err := env.S.DB.Exec(`DROP TRIGGER unverified`); err != nil {
+		t.Fatal(err)
 	}
 	_, _ = env.S.DB.Exec(`UPDATE snapshots SET verified_at=? WHERE id=?`, verified, head)
 	env.S.EvictStoppedCopies()
