@@ -116,6 +116,7 @@ type FakeNode struct {
 	during   map[string]func() // During
 	load     *proto.HostLoad   // SetLoad: host load sent with heartbeats
 	diskCap  bool              // SetCapacity: refuse boots past the disk capacity
+	disk     proto.Usage       // SetDisk
 }
 
 type refusal struct {
@@ -207,6 +208,14 @@ func StartFakeNode(serverURL string, o NodeOptions) (*FakeNode, error) {
 func (n *FakeNode) SetLoad(l *proto.HostLoad) {
 	n.mu.Lock()
 	n.load = l
+	n.mu.Unlock()
+	n.heartbeat()
+}
+
+// SetDisk reports used GiB of a limit that the node's owner set.
+func (n *FakeNode) SetDisk(used, limit int) {
+	n.mu.Lock()
+	n.disk = proto.Usage{DiskUsedGiB: used, DiskLimitGiB: limit, DiskLimitSet: true}
 	n.mu.Unlock()
 	n.heartbeat()
 }
@@ -619,7 +628,7 @@ func (n *FakeNode) sendEvent(ev proto.Event) {
 
 func (n *FakeNode) heartbeat() {
 	n.mu.Lock()
-	hb := proto.Heartbeat{Load: n.load}
+	hb := proto.Heartbeat{Load: n.load, Usage: n.disk}
 	for _, v := range n.vms {
 		hb.VMs = append(hb.VMs, v.status)
 		if v.status.State == proto.VMRunning || v.status.State == proto.VMStarting {

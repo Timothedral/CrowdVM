@@ -220,6 +220,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		return nil, ErrD(503, "out_of_capacity", "No node is online right now.", map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": "no_nodes"})
 	}
 	located := map[string]int{} // node -> best chain depth
+	held := map[string]int64{}  // node -> bytes of the chain it holds; "": of the whole chain
 	if len(req.Chain) > 0 {
 		depth := map[string]int{}
 		for d, id := range req.Chain {
@@ -232,11 +233,14 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 			args[i] = id
 		}
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
-		rows, err := s.DB.Query(`SELECT snapshot_id, node_id FROM snapshot_locations WHERE snapshot_id IN (`+ph+`)`, args...)
+		rows, err := s.DB.Query(`SELECT id, '', size_bytes FROM snapshots WHERE id IN (`+ph+`) UNION ALL
+			SELECT snapshot_id, l.node_id, COALESCE(size_bytes,0) FROM snapshot_locations l LEFT JOIN snapshots s ON s.id=snapshot_id WHERE snapshot_id IN (`+ph+`)`, append(args, args...)...)
 		if err == nil {
 			for rows.Next() {
 				var sn, nid string
-				if rows.Scan(&sn, &nid) == nil {
+				var size int64
+				if rows.Scan(&sn, &nid, &size) == nil {
+					held[nid] += size
 					if d, ok := located[nid]; !ok || depth[sn] < d {
 						located[nid] = depth[sn]
 					}
@@ -253,6 +257,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 	now := time.Now()
 	var cands []candidate
 	var reasons []string
+	noRoom := "" // why a node cannot take the disk itself
 	matching := 0
 	encrypted := req.encrypted(s)
 	haveCurrent := s.currentNodeOnline() // else outdated nodes still serve (compat.go)
@@ -304,6 +309,12 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 			reasons = append(reasons, n.Name+": "+why)
 			continue
 		}
+		// Past a limit that its owner set, all sandboxes there could write nothing.
+		if u, missing := n.Usage, held[""]-held[id]; u.DiskLimitSet && !newest && missing > int64(u.DiskLimitGiB-u.DiskUsedGiB)<<30 {
+			noRoom = fmt.Sprintf("%s would have to download %.1f GiB of its disk and has %d GiB left below its disk limit", n.Name, float64(missing)/(1<<30), u.DiskLimitGiB-u.DiskUsedGiB)
+			reasons = append(reasons, noRoom)
+			continue
+		}
 		backedOff := s.backedOff(id, now)
 		hot = hot || backedOff
 		score := load + float64(n.Info.Bench.Score)/20
@@ -334,7 +345,11 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 				msg = "The node that holds this sandbox is offline or full."
 			}
 		}
-		return nil, ErrD(503, "out_of_capacity", msg, map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": reason, "nodes": reasons})
+		details := map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": reason, "nodes": reasons}
+		if noRoom != "" {
+			details["noRoom"] = noRoom
+		}
+		return nil, ErrD(503, "out_of_capacity", msg, details)
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].score != cands[j].score {

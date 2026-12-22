@@ -40,6 +40,7 @@ type pendingBoot struct {
 	Deadline  int64          `json:"deadline"`
 	State     string         `json:"state"` // provisioning | cloning
 	Reason    string         `json:"reason,omitempty"`
+	NoRoom    string         `json:"noRoom,omitempty"`    // why no node takes its disk (pickNode)
 	NotBefore int64          `json:"notBefore,omitempty"` // a node refused it: wait for fresh capacity data
 	Refused   string         `json:"refused,omitempty"`   // schedReq.Refused, for one try
 	Run       int64          `json:"run,omitempty"`       // extra.boot: startedAt of the server that boots it
@@ -192,11 +193,15 @@ func (s *Server) tryPlace(id string) bool {
 		return false
 	}
 	if placeErr != nil {
+		noRoom := ""
+		if e := (*api.Error)(nil); errors.As(placeErr, &e) {
+			noRoom, _ = e.Err.Details["noRoom"].(string)
+		}
 		if store.Now() > pb.Deadline {
 			_ = s.SetSandboxExtra(id, "pendingBoot", nil)
 			s.waitOver(sb, pb.Kind, pb.Parent, pb.Reason)
-		} else if pb.Refused != "" { // nowhere else either: ask that node again
-			pb.Refused = ""
+		} else if pb.Refused != "" || pb.NoRoom != noRoom {
+			pb.Refused, pb.NoRoom = "", noRoom // refused, and nowhere else either: ask that node again
 			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
 		}
 		return false
@@ -221,7 +226,11 @@ func (s *Server) waitOver(sb *Sandbox, kind proto.BootKind, parent, reason strin
 		s.evacuationStranded(sb) // its disk is saved: stopped, not failed
 		return
 	}
-	s.abortBoot(sb, kind, parent, "out_of_capacity: no node had room for this sandbox within "+s.Cfg.CapacityWait.String())
+	msg := "out_of_capacity: no node had room for this sandbox within " + s.Cfg.CapacityWait.String()
+	if pb := pendingBootOf(sb); pb != nil && pb.NoRoom != "" {
+		msg += ": " + pb.NoRoom
+	}
+	s.abortBoot(sb, kind, parent, msg)
 }
 
 // continueBoot places sb's boot again, on its node first, when the server that
@@ -308,6 +317,9 @@ func waitingJSON(sb *Sandbox, m map[string]any) {
 		m["waitingSince"] = tsMs(pb.Since)
 		m["waitDeadline"] = tsMs(pb.Deadline)
 		m["statusMessage"] = "Waiting for a node with room for a " + sb.Size + " sandbox (vCPU, memory or disk). It starts as soon as one frees up; pass failFast to get 503 no_ready_machine instead."
+		if pb.NoRoom != "" {
+			m["statusMessage"] = "Waiting for a node with room for its disk: " + pb.NoRoom + "."
+		}
 	}
 	if v, ok := layerWaits.Load(sb.ID); ok && sb.starting() {
 		m["waitingForSnapshot"] = v

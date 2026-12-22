@@ -426,6 +426,8 @@ type Usage struct {
 	DiskUsedGiB  int `json:"diskUsedGiB,omitempty"`
 	DiskLimitGiB int `json:"diskLimitGiB,omitempty"`
 	DiskFreeGiB  int `json:"diskFreeGiB,omitempty"`
+	// DiskLimitSet: the owner set the limit, so it holds for running sandboxes too.
+	DiskLimitSet bool `json:"diskLimitSet,omitempty"`
 }
 
 // VM states as reported by the node.

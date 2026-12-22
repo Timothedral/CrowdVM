@@ -127,6 +127,8 @@ The limit keeps new sandboxes out; it never stops or deletes one. A sandbox star
 and grows as it writes, so fewer start as the space runs out: the disk sizes of running
 sandboxes may add up to 4 times the space still left. A stopped sandbox whose disk is
 still on your node may resume there even over the limit, because that takes no new space.
+One whose disk has to be downloaded first starts here only when the limit you set has room
+for it.
 
 Running sandboxes share the space that is left. Each sees its part as the free space of its
 disk, and at the limit its writes fail with "No space left on device" while the others work

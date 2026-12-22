@@ -283,3 +283,30 @@ func TestStopBringsItsWaitingLayer(t *testing.T) {
 		env.Eventually(l+" stored", stored(env, l))
 	}
 }
+
+// A disk that does not fit below the limit a node's owner set is not downloaded
+// there: every sandbox on the node would be left without space.
+func TestDownloadHasToFitBelowTheLimit(t *testing.T) {
+	env := servertest.New(t)
+	a := env.StartNode(servertest.NodeOptions{Name: "a"})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, map[string]any{"noEnv": true})
+	env.WaitState(key, id, "ready")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.WaitState(key, id, "archived")
+	env.Eventually("stored", stored(env, head(env, id)))
+	if _, err := env.S.DB.Exec(`UPDATE snapshots SET size_bytes=35<<30 WHERE id=?`, head(env, id)); err != nil {
+		t.Fatal(err)
+	}
+	a.Disconnect()
+	env.StartNode(servertest.NodeOptions{Name: "b"}).SetDisk(34, 60)
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 202 {
+		t.Fatalf("resume: %s", r)
+	}
+	env.Eventually("the reason is shown", func() bool {
+		return strings.Contains(env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.statusMessage"),
+			"b would have to download 35.0 GiB of its disk and has 26 GiB left below its disk limit")
+	})
+	env.StartNode(servertest.NodeOptions{Name: "c"}).SetDisk(24, 60)
+	env.WaitState(key, id, "ready")
+}

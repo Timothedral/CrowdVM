@@ -224,6 +224,7 @@ func (n *Node) capacity() (proto.Capacity, DiskState) {
 func (n *Node) reportedUsage() proto.Usage {
 	u, ds := n.Usage(), n.Disk()
 	u.DiskUsedGiB, u.DiskLimitGiB, u.DiskFreeGiB = int(ds.UsedBytes>>30), max(1, int(ds.LimitBytes>>30)), int(ds.FreeBytes>>30)
+	u.DiskLimitSet = n.config().DiskGiB > 0
 	return u
 }
 
