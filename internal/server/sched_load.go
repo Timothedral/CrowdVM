@@ -46,8 +46,9 @@ const (
 	hotPenalty     = 600              // more than any load score (150), less than snapshot locality (1000)
 	backoffPenalty = 300              // on top of hotPenalty: more than load, benchmark and image scores together (250)
 
-	// Two boot timeouts within the window back a node off. The window is
-	// longer than the backoff, so one more failure after it backs off again.
+	// Boot timeouts of two sandboxes in a row within the window back a node
+	// off. The window is longer than the backoff, so one more failure after
+	// it backs off again.
 	bootTimeoutWindow = 2 * time.Hour
 	bootBackoff       = time.Hour
 
@@ -130,23 +131,25 @@ func (c *NodeConn) liveLoad(now time.Time) *liveLoad {
 // NodeConn: a node with a stalled disk also drops its session now and then,
 // and that must not clear the record.
 type bootRecord struct {
-	last  time.Time // latest boot timeout
-	until time.Time // backed off until then
+	last   time.Time // latest boot timeout
+	lastSb string    // the sandbox that timed out then
+	until  time.Time // backed off until then
 }
 
-// bootTimedOut records a boot that timed out on node id and reports whether
-// that backs the node off.
-func (s *Server) bootTimedOut(nodeID string, now time.Time) bool {
+// bootTimedOut records that a sandbox's boot timed out on a node and reports
+// whether the node is backed off. The same sandbox timing out again does not
+// count against the node: its own disk may be what no longer boots.
+func (s *Server) bootTimedOut(nodeID, sbID string, now time.Time) bool {
 	s.earnMu.Lock()
 	defer s.earnMu.Unlock()
 	if s.bootRecords == nil {
 		s.bootRecords = map[string]bootRecord{}
 	}
 	r := s.bootRecords[nodeID]
-	if now.Sub(r.last) < bootTimeoutWindow {
+	if sbID != r.lastSb && now.Sub(r.last) < bootTimeoutWindow {
 		r.until = now.Add(bootBackoff)
 	}
-	r.last = now
+	r.last, r.lastSb = now, sbID
 	s.bootRecords[nodeID] = r
 	return now.Before(r.until)
 }

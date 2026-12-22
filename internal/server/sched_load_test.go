@@ -131,22 +131,35 @@ func TestBootBackoff(t *testing.T) {
 	s := &Server{}
 	now := time.Now()
 	at := func(min int) time.Time { return now.Add(time.Duration(min) * time.Minute) }
-	if s.bootTimedOut("n", at(0)) || s.backedOff("n", at(0)) {
+	if s.bootTimedOut("n", "a", at(0)) || s.backedOff("n", at(0)) {
 		t.Fatal("one boot timeout is not a pattern")
 	}
-	if s.bootTimedOut("n", at(120)) {
+	if s.bootTimedOut("n", "b", at(120)) {
 		t.Fatal("boot timeouts two hours apart are not a pattern")
 	}
-	if s.bootTimedOut("other", at(121)) {
+	if s.bootTimedOut("other", "c", at(121)) {
 		t.Fatal("each node has its own record")
 	}
-	if !s.bootTimedOut("n", at(210)) || !s.backedOff("n", at(269)) {
+	if !s.bootTimedOut("n", "c", at(210)) || !s.backedOff("n", at(269)) {
 		t.Fatal("repeated boot timeouts back the node off for an hour")
 	}
 	if s.backedOff("n", at(270)) {
 		t.Fatal("the backoff ends")
 	}
-	if !s.bootTimedOut("n", at(275)) {
+	if !s.bootTimedOut("n", "d", at(275)) {
 		t.Fatal("still bad after the backoff: one more timeout backs it off again")
+	}
+	// Retries of one sandbox do not extend it, however many there are.
+	for _, min := range []int{280, 330, 380} {
+		s.bootTimedOut("n", "d", at(min))
+	}
+	if s.backedOff("n", at(335)) {
+		t.Fatal("one sandbox that never boots is not a bad node")
+	}
+	// The same sandboxes taking turns still show a bad node.
+	for i, sb := range []string{"a", "b", "c", "a", "b", "c"} {
+		if !s.bootTimedOut("n", sb, at(390+90*i)) {
+			t.Fatalf("timeout %d: sandboxes taking turns back the node off", i)
+		}
 	}
 }

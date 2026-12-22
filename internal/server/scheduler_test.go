@@ -229,6 +229,32 @@ func TestSchedulerBootTimeoutBackoff(t *testing.T) {
 	}
 }
 
+// One sandbox that never boots says nothing about its node: however often it
+// is resumed there, new sandboxes still go to that node.
+func TestSchedulerBrokenSandboxKeepsNode(t *testing.T) {
+	env := servertest.New(t)
+	key := env.AdminKey
+	a := env.StartNode(servertest.NodeOptions{Name: "a"})
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.WaitState(key, id, "archived")
+	for i := 0; i < 3; i++ {
+		if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 202 {
+			t.Fatalf("resume %d: %s", i, r)
+		}
+		env.WaitState(key, id, "ready")
+		a.SetVMState(id, proto.VMError, false, "boot timeout: guest agent not healthy after 3m0s")
+		env.WaitState(key, id, "error")
+		time.Sleep(200 * time.Millisecond) // the timeout is recorded right after the sandbox turns error
+	}
+	b := env.StartNode(servertest.NodeOptions{Name: "b"})
+	b.SetLoad(&proto.HostLoad{CPUBusy: 0.97, MemTotalMiB: 65536, MemAvailMiB: 60000})
+	if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"type": "small"}); r.Status != 202 || r.Str("sandbox.nodeId") != a.ID {
+		t.Fatalf("a broken sandbox backed its node off: %s", r)
+	}
+}
+
 // A busy node that holds the sandbox's newest snapshot still gets its
 // resume, even one where boots timed out: moving the disk through the server costs more.
 func TestSchedulerHotNodeKeepsLocality(t *testing.T) {

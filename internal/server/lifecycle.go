@@ -2148,7 +2148,7 @@ func (s *Server) confirmVMDown(nodeID, sbID, reason string) {
 		}
 		if sb, err := s.SandboxByID(sbID); err == nil && sb.NodeID == nodeID && (sb.starting() || sb.Usable()) {
 			if s.failSandbox(sbID, reason) && strings.HasPrefix(reason, "boot timeout") {
-				if s.bootTimedOut(nodeID, time.Now()) {
+				if s.bootTimedOut(nodeID, sbID, time.Now()) {
 					s.Log.Warn("boots keep timing out on this node; new sandboxes go elsewhere first", "node", nodeID)
 				}
 			}
