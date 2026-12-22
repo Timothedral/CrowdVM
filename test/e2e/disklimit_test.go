@@ -73,7 +73,8 @@ func testDiskLimit(t *testing.T, c *cluster) {
 	time.Sleep(3 * time.Second)
 	t.Logf("full after %s MiB: the node uses %d of %d GiB, %d MiB free in the one, %d MiB in the other", f[2], used(), limit, avail(fills), avail(works))
 	expect(t, used() <= limit, "the node uses %d of %d GiB", used(), limit)
-	expect(t, avail(fills) == 0 && avail(works) > 0, "free: %d MiB in the one that fills the node, %d MiB in the other", avail(fills), avail(works))
+	// Up to 64 MiB: what the guest lends a command that found no room to start.
+	expect(t, avail(fills) <= 64 && avail(works) > 64, "free: %d MiB in the one that fills the node, %d MiB in the other", avail(fills), avail(works))
 	before := num(works, "wc -l < ~/written")
 	time.Sleep(3 * time.Second)
 	expect(t, num(works, "wc -l < ~/written") > before && num(works, "cat ~/failed 2>/dev/null | wc -l") == 0, "the other sandbox could not write")
