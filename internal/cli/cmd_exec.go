@@ -2,8 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,17 +29,23 @@ func (a *App) execCmd() *cobra.Command {
 		Long: `Run a command through the API (no SSH). One argument is a shell command
 line; more arguments run as argv. The default timeout is 30 seconds; above 600
 or with 0 (no limit) the command runs in the background and its output streams
-live, surviving network cuts. Exit code 124 means the timeout hit. ID may also
-be the sandbox's name; without one the current sandbox runs the command.
+live. Cut connections, a restarting server or a sleeping laptop do not stop the
+command: exec reconnects for up to 10 minutes (CROWDVM_PATIENCE=SECONDS). Until
+the command has started it tries for 1 minute, or for a shorter --timeout.
+Exit codes: the command's own; 124 = the timeout hit; 125 = an error of CrowdVM,
+not of your command (the message on stderr says which, and how to go on; without
+one, 125 is the command's own). ID may also be the
+sandbox's name; without one the current sandbox runs the command.
 Stdin is not passed to the command (the API has no stdin); to pipe data in,
 use 'crowdvm ssh ID -- CMD'.`,
 		Example: `  crowdvm exec bx_f7k2q9hd "npm test"
   crowdvm exec bx_f7k2q9hd --cwd my-repo --timeout 0 -- make -j16 test
   pid=$(crowdvm exec bx_f7k2q9hd --detach "npm run dev" | jq -r .processId)
   crowdvm exec bx_f7k2q9hd --status "$pid"
-  crowdvm exec bx_f7k2q9hd --attach "$pid"`,
+  crowdvm wait bx_f7k2q9hd "$pid"`,
 		Args: cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			defer func() { err = infra(err) }()
 			first, rest, err := reparse(cmd, args, a.isSandboxName)
 			if err != nil {
 				return err
@@ -87,6 +93,9 @@ use 'crowdvm ssh ID -- CMD'.`,
 				}
 			}
 			req := client.CommandRequest{Command: commandLine(rest), Cwd: ef.cwd, TimeoutSeconds: ef.timeout}
+			if t := time.Duration(ef.timeout) * time.Second; t > 0 && t < time.Minute && cmd.Flags().Changed("timeout") {
+				req.StartWithin = t // the default --timeout is shorter than some boots
+			}
 			code, err := a.runCommand(ctx, c, id, req, ef.detach, ef.stream)
 			if err != nil {
 				return err
@@ -102,7 +111,7 @@ use 'crowdvm ssh ID -- CMD'.`,
 	f.BoolVar(&ef.detach, "detach", false, "run in the background and print the process id")
 	f.IntVar(&ef.status, "status", 0, "show status and log tails of a detached process")
 	f.IntVar(&ef.kill, "kill", 0, "stop a detached process and its children")
-	f.IntVar(&ef.attach, "attach", 0, "follow a detached process's output until it ends")
+	f.IntVar(&ef.attach, "attach", 0, "print a detached process's output from its start until it ends (crowdvm wait prints only the end)")
 	f.StringVar(&ef.push, "push", "", "push this local directory first and run in it")
 	return cmd
 }
@@ -133,257 +142,6 @@ func exitCode(code int) error {
 	return exitError{code}
 }
 
-// runCommand runs req in one of the exec modes and returns the exit code.
-func (a *App) runCommand(ctx context.Context, c *client.Client, id string, req client.CommandRequest, detach, stream bool) (int, error) {
-	if detach {
-		req.TimeoutSeconds = 0
-		st, err := c.ExecDetached(ctx, id, req)
-		if err != nil {
-			return 0, err
-		}
-		return 0, a.result(st, func() {
-			a.printf("%d\n", st.ProcessID)
-			a.info("started process %d; follow it with: crowdvm exec %s --attach %d\n", st.ProcessID, id, st.ProcessID)
-		})
-	}
-	if req.TimeoutSeconds <= 0 || req.TimeoutSeconds > 600 {
-		return a.runLong(ctx, c, id, req)
-	}
-	// The sync endpoint buffers and cuts each stream at 8 MiB (documented API
-	// limit, `stdoutTruncated`), so text mode does not use it: no cap, no
-	// silent loss. It runs detached and follows, as a long command does: only a
-	// detached command has a process id, so Ctrl-C can kill it (the sandbox
-	// keeps running a sync or stream command until its timeout).
-	// --json keeps the sync result with its truncation flags, and --stream
-	// --json the stream frames.
-	if !a.jsonOut {
-		return a.runLong(ctx, c, id, req)
-	}
-	if stream {
-		return a.runStream(ctx, c, id, req)
-	}
-	res, err := c.Exec(ctx, id, req)
-	if err != nil {
-		return 0, err
-	}
-	code := commandExitCode(res.ExitCode, res.Signal)
-	if res.TimedOut {
-		code = 124
-	}
-	if a.jsonOut {
-		a.emit(res)
-	} else {
-		io.WriteString(a.Out, res.Stdout)
-		io.WriteString(a.Err, res.Stderr)
-		if res.TimedOut {
-			fmt.Fprintf(a.Err, "crowdvm: command timed out after %ds\n", req.TimeoutSeconds)
-		}
-	}
-	return code, nil
-}
-
-func (a *App) runStream(ctx context.Context, c *client.Client, id string, req client.CommandRequest) (int, error) {
-	defer catchPipe()()
-	st, err := c.ExecStream(ctx, id, req)
-	if err != nil {
-		return 0, err
-	}
-	defer st.Close()
-	for {
-		f, err := st.Recv()
-		if err != nil {
-			if err == io.EOF {
-				return 0, fmt.Errorf("stream ended before the command exited")
-			}
-			return 0, err
-		}
-		if a.jsonOut {
-			if err := a.emit(f); err != nil {
-				return 0, err // bugs-r16-sonnet 8
-			}
-		}
-		switch f.Type {
-		case "stdout":
-			if !a.jsonOut {
-				io.WriteString(a.Out, f.Data)
-			}
-		case "stderr":
-			if !a.jsonOut {
-				io.WriteString(a.Err, f.Data)
-			}
-		case "exit":
-			if f.TimedOut {
-				if !a.jsonOut {
-					fmt.Fprintf(a.Err, "crowdvm: command timed out after %ds\n", req.TimeoutSeconds)
-				}
-				return 124, nil
-			}
-			return commandExitCode(f.ExitCode, f.Signal), nil
-		case "error":
-			return 0, client.FrameError(f.Error, f.Message, f.Retryable)
-		}
-	}
-}
-
-// runLong starts the command detached, follows it, enforces the timeout on
-// the client side and kills it on Ctrl-C.
-func (a *App) runLong(ctx context.Context, c *client.Client, id string, req client.CommandRequest) (int, error) {
-	timeout := req.TimeoutSeconds
-	req.TimeoutSeconds = 0
-	if timeout > 0 {
-		// The CLI enforces --timeout; the sandbox kills it a little later
-		// in case the CLI dies first (kill -9, bugs-r9-opus 5).
-		req.KillAfterSeconds = timeout + 15
-	}
-	st, err := c.ExecDetached(ctx, id, req)
-	if err != nil {
-		return 0, err
-	}
-	actx := ctx
-	var cancel context.CancelFunc = func() {}
-	if timeout > 0 {
-		actx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-	}
-	defer cancel()
-	code, err := a.attach(actx, c, id, st.ProcessID)
-	if err != nil {
-		// Whatever ended the follow loop (Ctrl-C, timeout, a lost connection,
-		// an error frame), the command has no deadline of its own: stop it, or
-		// it runs on unseen (bugs-r8-opus 5). Best effort. Not when the process
-		// is already known to be gone.
-		if e, ok := client.AsError(err); !ok || e.Code != "process_lost" {
-			kctx, kcancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer kcancel()
-			_, _ = c.StopCommand(kctx, id, st.ProcessID)
-		}
-		if actx.Err() == nil {
-			return 0, err
-		}
-		if ctx.Err() != nil {
-			return 130, nil
-		}
-		if a.jsonOut {
-			a.emit(map[string]any{"type": "exit", "processId": st.ProcessID, "timedOut": true, "exitCode": 124})
-		} else {
-			fmt.Fprintf(a.Err, "crowdvm: command timed out after %ds\n", timeout)
-		}
-		return 124, nil
-	}
-	return code, err
-}
-
-// attach follows a detached process from its start until it exits,
-// reconnecting with offsets when the stream ends.
-func (a *App) attach(ctx context.Context, c *client.Client, id string, pid int) (int, error) {
-	defer catchPipe()()
-	var outOff, errOff int64
-	failures := 0
-	for {
-		st, err := c.AttachCommand(ctx, id, pid, outOff, errOff)
-		if err != nil {
-			if e, ok := client.AsError(err); (ok && !e.Retryable()) || ctx.Err() != nil || failures > 20 {
-				return 0, err
-			}
-			failures++
-			if err := sleepCtx(ctx, a.Poll); err != nil {
-				return 0, err
-			}
-			continue
-		}
-		prevOut, prevErr := outOff, errOff
-		code, done, reconnect, err := a.readAttach(st, &outOff, &errOff)
-		st.Close()
-		progressed := outOff > prevOut || errOff > prevErr
-		if done {
-			return code, err
-		}
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		if reconnect || progressed {
-			failures = 0
-			continue
-		}
-		// The stream ended without an exit frame: ask whether it still runs.
-		s, serr := c.CommandStatus(ctx, id, pid, &client.CommandStatusOptions{StdoutOffset: outOff, StderrOffset: errOff})
-		if serr == nil && !s.Running && s.Status != "running" {
-			if !a.jsonOut {
-				io.WriteString(a.Out, s.Stdout)
-				io.WriteString(a.Err, s.Stderr)
-			}
-			if a.jsonOut {
-				a.emit(map[string]any{"type": "exit", "processId": pid, "status": s.Status, "exitCode": s.ExitCode})
-			}
-			if s.Status == "lost" {
-				return 0, &client.Error{Code: "process_lost", Message: fmt.Sprintf("process %d was lost (the sandbox restarted)", pid)}
-			}
-			return commandExitCode(s.ExitCode, s.Signal), nil
-		}
-		failures++
-		if failures > 20 {
-			return 0, fmt.Errorf("attach: stream keeps ending: %v", err)
-		}
-	}
-}
-
-// readAttach prints frames until the stream ends. done means the process
-// exited; reconnect means the server asked to reopen the stream.
-func (a *App) readAttach(st *client.Stream[client.AttachFrame], outOff, errOff *int64) (code int, done, reconnect bool, err error) {
-	for {
-		f, err := st.Recv()
-		if err != nil {
-			return 0, false, false, err
-		}
-		if a.jsonOut && f.Type != "heartbeat" {
-			if err := a.emit(f); err != nil {
-				return 0, true, false, err // bugs-r16-sonnet 8: reader gone: stop like Ctrl-C
-			}
-		}
-		switch f.Type {
-		case "attached":
-			if f.StdoutOffset > *outOff {
-				*outOff = f.StdoutOffset
-			}
-			if f.StderrOffset > *errOff {
-				*errOff = f.StderrOffset
-			}
-		case "stdout", "stderr":
-			w, off := a.Out, outOff
-			if f.Type == "stderr" {
-				w, off = a.Err, errOff
-			}
-			if !a.jsonOut {
-				if _, err := io.WriteString(w, f.Data); err != nil {
-					return 0, true, false, err // bugs-r16-sonnet 8
-				}
-			}
-			if f.NextOffset > 0 {
-				*off = f.NextOffset
-			} else {
-				*off += int64(len(f.Data))
-			}
-		case "reconnect":
-			if f.StdoutOffset > 0 {
-				*outOff = f.StdoutOffset
-			}
-			if f.StderrOffset > 0 {
-				*errOff = f.StderrOffset
-			}
-			return 0, false, true, nil
-		case "exit":
-			if f.Status == "lost" {
-				return 0, true, false, &client.Error{Code: "process_lost", Message: "the process was lost (the sandbox restarted)"}
-			}
-			if f.OutputTruncated && !a.jsonOut {
-				fmt.Fprintf(a.Err, "crowdvm: the command wrote more output than the sandbox keeps per stream; the rest was dropped\n")
-			}
-			return commandExitCode(f.ExitCode, f.Signal), true, false, nil
-		case "error":
-			return 0, true, false, client.FrameError(f.Error, f.Message, false)
-		}
-	}
-}
-
 func (a *App) printStatus(st *client.CommandStatus) {
 	a.printf("process %d: %s", st.ProcessID, st.Status)
 	if st.ExitCode != nil {
@@ -393,6 +151,9 @@ func (a *App) printStatus(st *client.CommandStatus) {
 		a.printf("  %s", st.Command)
 	}
 	a.printf("\n")
+	if st.Running {
+		a.info("to wait for its end: crowdvm wait ID %d\n", st.ProcessID)
+	}
 	if st.Stdout != "" {
 		a.printf("--- stdout (tail) ---\n%s", st.Stdout)
 		if st.Stdout[len(st.Stdout)-1] != '\n' {
@@ -407,6 +168,11 @@ func (a *App) printStatus(st *client.CommandStatus) {
 	}
 }
 
+// runTTL is the auto-stop of a sandbox of `run`, pushed ahead while the
+// command runs. It outlasts an outage as long as our patience, with time left
+// to fetch the result.
+const runTTL = 1800
+
 func (a *App) runCmd() *cobra.Command {
 	var sf sandboxFlags
 	var from, pushDir, cwd string
@@ -417,12 +183,16 @@ func (a *App) runCmd() *cobra.Command {
 		Short: "Run one command in a new sandbox, then delete it",
 		Long: `Create a sandbox, optionally push a directory, run the command with live
 output, print time and credits, and delete the sandbox. Exits with the exit
-code of the command. Ctrl-C deletes the sandbox. The sandbox takes no periodic
-snapshots (it is deleted anyway); with --keep it snapshots as usual.`,
+code of the command; 124 = the timeout hit, 125 = an error of CrowdVM, not of
+your command. Ctrl-C deletes the sandbox. When the connection is lost for good, the
+command and its sandbox stay for up to 30 minutes and the message says how to
+get the result. The sandbox takes no periodic snapshots (it is deleted anyway);
+with --keep it snapshots as usual.`,
 		Example: `  crowdvm run -- npm test
   crowdvm run --from ci-base --type xlarge --push . -- make -j16 test`,
 		Args: cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (err error) {
+			defer func() { err = infra(err) }()
 			a.rawOutput(cmd)
 			c, err := a.client()
 			if err != nil {
@@ -439,7 +209,7 @@ snapshots (it is deleted anyway); with --keep it snapshots as usual.`,
 				return err
 			}
 			req := &client.CreateSandboxRequest{Type: sf.typ, Env: env, Labels: labels, Environment: sf.environment, NoEnv: sf.noEnv,
-				FailFast: sf.failFast, From: from, TTLSeconds: client.TTLSeconds(900), Name: "crowdvm run"}
+				FailFast: sf.failFast, From: from, TTLSeconds: client.TTLSeconds(runTTL), Name: "crowdvm run"}
 			if req.Placement, err = sf.placement(); err != nil {
 				return err
 			}
@@ -464,6 +234,9 @@ snapshots (it is deleted anyway); with --keep it snapshots as usual.`,
 			}
 			cleanup := func() bool {
 				if keep {
+					kctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					_, _ = c.UpdateSandbox(kctx, id, &client.UpdateSandboxRequest{TTLSeconds: client.TTLSeconds(900)})
 					return false
 				}
 				dctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -478,6 +251,10 @@ snapshots (it is deleted anyway); with --keep it snapshots as usual.`,
 					return 0, err
 				}
 				*res.Sandbox = *sb
+				// Keep the sandbox alive while files are copied and the command runs.
+				kctx, stop := context.WithCancel(ctx)
+				defer stop()
+				go a.keepAlive(kctx, c, id)
 				if pushDir != "" {
 					to, err := a.push(ctx, c, id, pushDir, "")
 					if err != nil {
@@ -487,12 +264,18 @@ snapshots (it is deleted anyway); with --keep it snapshots as usual.`,
 						cwd = to
 					}
 				}
-				// Keep the sandbox alive while the command runs.
-				go a.keepAlive(ctx, c, id)
-				return a.runCommand(ctx, c, id, client.CommandRequest{Command: commandLine(args), Cwd: cwd, TimeoutSeconds: timeout}, false, true)
+				return a.runCommand(ctx, c, id, client.CommandRequest{Command: commandLine(args), Cwd: cwd, TimeoutSeconds: timeout, StartWithin: c.Patience}, false, true)
 			}()
+			// The command runs on without us: its sandbox stays.
+			var ie infraError
+			if errors.As(runErr, &ie) && ie.next != "" {
+				ie.next += "; then: crowdvm delete " + id + " --yes (it stops by itself within 30 minutes)"
+				return ie
+			}
 			// read the cost before the delete: a deleted sandbox has no usage any more
-			usage, usageErr := c.SandboxUsage(context.Background(), id, "", "")
+			uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			usage, usageErr := c.SandboxUsage(uctx, id, "", "")
+			cancel()
 			deleted := cleanup()
 			elapsed := time.Since(start)
 			var exitVal any = code // bugs-r16-sonnet 7: no exit code when the run itself failed
@@ -550,7 +333,7 @@ func firstFloat(p *float64, d float64) float64 {
 	return d
 }
 
-// keepAlive pushes the auto-stop 15 minutes ahead every 5 minutes.
+// keepAlive pushes the auto-stop ahead every 5 minutes.
 func (a *App) keepAlive(ctx context.Context, c *client.Client, id string) {
 	t := time.NewTicker(5 * time.Minute)
 	defer t.Stop()
@@ -559,7 +342,7 @@ func (a *App) keepAlive(ctx context.Context, c *client.Client, id string) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_, _ = c.UpdateSandbox(ctx, id, &client.UpdateSandboxRequest{TTLSeconds: client.TTLSeconds(900)})
+			_, _ = c.UpdateSandbox(ctx, id, &client.UpdateSandboxRequest{TTLSeconds: client.TTLSeconds(runTTL)})
 		}
 	}
 }

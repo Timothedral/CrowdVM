@@ -44,6 +44,7 @@ func TestBughuntR7ExtractTarLinkChainEscapesDest(t *testing.T) {
 // (exit 1, "attach: stream keeps ending") while the command keeps running.
 func TestBughuntR7ExecAttachGivesUpAfter21Cuts(t *testing.T) {
 	e := newEnv(t)
+	e.f.OldGuest = true // its answer to a start has no output: the CLI attaches
 	id := e.f.AddSandbox("ready")
 	var calls atomic.Int32
 	e.f.On("GET /api/v1/sandboxes/{id}/commands/{pid}/stream", func(w http.ResponseWriter, r *http.Request) {

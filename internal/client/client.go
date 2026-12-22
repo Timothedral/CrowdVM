@@ -6,9 +6,9 @@
 //
 // Every API failure is returned as *Error (code, status, retryable). Requests
 // that fail with 429/502/503/504 are retried with backoff, honoring
-// retryAfterSeconds / Retry-After. Non-idempotent POSTs are only retried on
-// those statuses (the server refused them before acting), or on network
-// errors when they carry an Idempotency-Key.
+// retryAfterSeconds / Retry-After. Non-idempotent POSTs are only retried when
+// they did not run (429/503, a refused connection), or when they carry an
+// Idempotency-Key. Client.Patience extends this through outages.
 package client
 
 import (
@@ -20,12 +20,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	mrand "math/rand/v2"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/compat"
@@ -51,6 +52,15 @@ type Client struct {
 	MaxRetries int
 	// MaxRetryWait caps a single wait between retries (default 60s).
 	MaxRetryWait time.Duration
+	// Patience is how long a call goes on trying while nothing answers (a cut
+	// link, a restarting server), beyond MaxRetries. 0: MaxRetries only.
+	Patience time.Duration
+	// OnOutage, when set, is told once when an outage lasts (err is what
+	// calls fail with) and once when it is over (err is nil).
+	OnOutage func(err error, d time.Duration)
+	link     link
+	// tunnelHTTP carries tunnels, which cannot be resumed.
+	tunnelHTTP *http.Client
 	// sleep is replaced in tests.
 	sleep func(context.Context, time.Duration) error
 }
@@ -61,7 +71,8 @@ func New(base, apiKey string) *Client {
 	return &Client{
 		BaseURL:      NormalizeBase(base),
 		APIKey:       apiKey,
-		HTTP:         &http.Client{},
+		HTTP:         newHTTP(),
+		tunnelHTTP:   &http.Client{},
 		UserAgent:    "crowdvm-cli/" + Version,
 		MaxRetries:   4,
 		MaxRetryWait: 60 * time.Second,
@@ -223,7 +234,7 @@ type Request struct {
 	// when RootPath is set.
 	Path   string
 	Query  url.Values
-	Body   any // JSON-encoded unless it is an io.Reader or []byte
+	Body   any // JSON-encoded unless it is a Blob, an io.Reader or []byte
 	Header http.Header
 	// IdempotencyKey makes the POST safe to retry after network errors.
 	IdempotencyKey string
@@ -231,6 +242,19 @@ type Request struct {
 	RootPath bool
 	// NoRetry disables retries.
 	NoRetry bool
+	// Patience caps the client's for this call (0: no cap).
+	Patience time.Duration
+	// sentBefore: an attempt whose answer was lost may have taken effect.
+	sentBefore bool
+	reread     bool
+}
+
+func (r *Request) idempotent() bool {
+	switch r.Method {
+	case "", http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete:
+		return true
+	}
+	return r.IdempotencyKey != ""
 }
 
 // Do performs req and decodes a 2xx JSON body into out (if non-nil).
@@ -249,6 +273,11 @@ func (c *Client) Do(ctx context.Context, req *Request, out any) error {
 		return err
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil && !errors.Is(err, io.EOF) {
+		req.sentBefore = true
+		if linkError(err) && req.idempotent() && !req.NoRetry && !req.reread && ctx.Err() == nil {
+			req.reread = true // cut in the middle of the answer: ask again
+			return c.Do(ctx, req, out)
+		}
 		return fmt.Errorf("decode %s %s: %w", req.Method, req.Path, err)
 	}
 	return nil
@@ -264,11 +293,14 @@ func (c *Client) Raw(ctx context.Context, req *Request) (*http.Response, error) 
 func (c *Client) send(ctx context.Context, req *Request) (*http.Response, error) {
 	var body []byte
 	var stream io.Reader
+	var blob Blob
 	ctype := ""
 	switch b := req.Body.(type) {
 	case nil:
 	case []byte:
 		body, ctype = b, "application/octet-stream"
+	case Blob:
+		blob, ctype = b, "application/octet-stream"
 	case io.Reader:
 		stream, ctype = b, "application/octet-stream"
 	default:
@@ -279,20 +311,34 @@ func (c *Client) send(ctx context.Context, req *Request) (*http.Response, error)
 		ctype = "application/json"
 	}
 	u := c.url(req)
-	idempotent := req.Method == "" || req.Method == http.MethodGet || req.Method == http.MethodHead ||
-		req.Method == http.MethodPut || req.Method == http.MethodDelete || req.IdempotencyKey != ""
+	idempotent := req.idempotent()
 	retries := c.MaxRetries
 	if req.NoRetry || stream != nil {
 		retries = 0
 	}
+	patience := c.Patience
+	if req.Patience > 0 {
+		patience = min(patience, req.Patience)
+	}
+	var down time.Time // since when nothing answers
+	var last error     // of the attempt before; says more than "deadline exceeded"
 	for attempt := 0; ; attempt++ {
 		var rd io.Reader = stream
 		if body != nil {
 			rd = bytes.NewReader(body)
+		} else if blob != nil {
+			// A reader of its own per attempt: the transport may still read
+			// the last one's body.
+			rd = io.NewSectionReader(blob, 0, blob.Size())
 		}
-		hr, err := http.NewRequestWithContext(ctx, orGET(req.Method), u, rd)
+		var sent atomic.Bool
+		tctx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
+		hr, err := http.NewRequestWithContext(tctx, orGET(req.Method), u, rd)
 		if err != nil {
 			return nil, err
+		}
+		if blob != nil {
+			hr.ContentLength = blob.Size()
 		}
 		c.setHeaders(hr.Header)
 		if ctype != "" {
@@ -305,35 +351,67 @@ func (c *Client) send(ctx context.Context, req *Request) (*http.Response, error)
 			hr.Header[k] = vs
 		}
 		resp, err := c.HTTP.Do(hr)
-		if err == nil {
-			noteClientStatus(resp)
-		}
 		var wait time.Duration
+		var again, outage bool // may be sent again; and for as long as Patience lasts
 		if err != nil {
-			if ctx.Err() != nil || !idempotent || attempt >= retries {
+			req.sentBefore = req.sentBefore || sent.Load()
+			if ctx.Err() == context.DeadlineExceeded && last != nil {
+				return nil, last
+			} else if ctx.Err() != nil {
 				return nil, err
 			}
-		} else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return resp, nil
+			outage = linkError(err) && (!noSuchHost(err) || c.wasReached())
+			again = idempotent || outage && !sent.Load()
 		} else {
+			noteClientStatus(resp)
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				c.linkUp()
+				return resp, nil
+			}
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			resp.Body.Close()
 			apiErr := parseError(resp, b)
-			// no_ready_machine answers failFast: the caller asked not to wait.
-			retryableStatus := resp.StatusCode == 429 || (resp.StatusCode == 503 && apiErr.Code != "no_ready_machine") ||
-				(idempotent && (resp.StatusCode == 502 || resp.StatusCode == 504))
-			if !retryableStatus || attempt >= retries {
-				return nil, apiErr
+			outage = apiErr.gateway()
+			switch {
+			case apiErr.Code == "idempotency_in_progress":
+				again, outage = true, true // the first attempt's answer was lost; it still runs
+			case apiErr.Code == "sandbox_starting" && c.Patience > 0:
+				again, outage = true, true // it did not run
+			case resp.StatusCode == 429, resp.StatusCode == 503:
+				// no_ready_machine answers failFast: the caller asked not to wait.
+				again = apiErr.Code != "no_ready_machine"
+			case outage:
+				again = idempotent || apiErr.notRun()
 			}
-			wait = apiErr.RetryAfter
+			req.sentBefore = req.sentBefore || apiErr.gateway() && !apiErr.notRun()
+			err, wait = apiErr, apiErr.RetryAfter
+		}
+		if outage {
+			c.linkDown(err)
+			if down.IsZero() {
+				down = time.Now()
+			}
+		} else {
+			down = time.Time{}
+		}
+		patient := outage && patience > 0 && !req.NoRetry && stream == nil && time.Since(down) < patience
+		if !again || attempt >= retries && !patient {
+			return nil, err
 		}
 		if wait <= 0 {
 			wait = backoff(attempt)
+			if outage {
+				wait = min(wait, outageRetry)
+			}
 		}
 		if c.MaxRetryWait > 0 && wait > c.MaxRetryWait {
 			wait = c.MaxRetryWait
 		}
+		last = err
 		if err := c.doSleep(ctx, wait); err != nil {
+			if err == context.DeadlineExceeded {
+				err = last
+			}
 			return nil, err
 		}
 	}
@@ -347,7 +425,7 @@ func orGET(m string) string {
 }
 
 func backoff(attempt int) time.Duration {
-	d := 500 * time.Millisecond * time.Duration(math.Pow(2, float64(attempt)))
+	d := 500 * time.Millisecond << min(attempt, 5)
 	if d > 10*time.Second {
 		d = 10 * time.Second
 	}
@@ -410,6 +488,15 @@ func (c *Client) orgQuery(q url.Values) url.Values {
 		q.Set("org", c.Org)
 	}
 	return q
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func p(parts ...string) string {

@@ -41,7 +41,7 @@ localhost (`crowdvm forward --reverse` lends it one local port).
 ## Sign in
 
 ```sh
-crowdvm status --check        # exit 1 = not signed in
+crowdvm status --check        # exit 1 = not signed in, 125 = no answer (the login may be fine)
 ```
 
 If that fails, ask the human to run `crowdvm login --server http://<server>:8420`. Or
@@ -103,7 +103,9 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
 | Short command (cut after 30 s, exit 124) | `crowdvm exec "$id" "npm test"` |
 | No time limit, live output | `crowdvm exec "$id" --timeout 0 -- make test` |
 | Long job or server, in the background | `pid=$(crowdvm exec "$id" --detach --json=false "npm run dev")` |
-| Its state (`.status`: `running`, `exited`, `lost`; `.exitCode`; log tails) | `crowdvm exec "$id" --status "$pid"` |
+| Wait for its end: last output lines and its exit code | `crowdvm wait "$id" "$pid"` (or `--timeout 540`) |
+| Wait for anything else, such as a file or a line in a log | `crowdvm wait "$id" --until 'grep -q READY app.log'` |
+| Its state now (`.status`: `running`, `exited`, `lost`; `.exitCode`; log tails) | `crowdvm exec "$id" --status "$pid"` |
 | Follow its output from the start / stop it | `crowdvm exec "$id" --attach "$pid"` / `--kill "$pid"` |
 | Pipe data in (`exec` has no stdin) | `crowdvm ssh "$id" -- bash -s < setup.sh` |
 | Past commands, and the stored output of one | `crowdvm history "$id"`, `crowdvm history "$id" CMD_ID` |
@@ -112,8 +114,15 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   argument is a shell command line (`"cd app && make"`); arguments after `--` run as
   argv. Commands run as `user` in `/home/user`.
 - Ending the CLI (Ctrl-C, or the time limit of the tool you run it with) stops the
-  remote command. For anything longer than that limit use `--detach` and poll
-  `--status`; `--attach` may be interrupted and repeated.
+  remote command. For anything longer than that limit use `--detach` and
+  `crowdvm wait`, which never stops the command. Run the wait in the background if
+  your tool can, and you are told the moment the job ends. Otherwise give it a
+  `--timeout` below your tool's limit: exit 124 means still running, wait again.
+- Never loop over `sleep` and a look at the log: `wait` returns within a second.
+- A cut connection, a restarting server or a sleeping laptop does not stop a command or a
+  `push`: the CLI reconnects for up to 10 minutes. A command that cannot even start (its
+  node is offline) fails after 1 minute. Exit code 125 is an error of CrowdVM, not of your
+  command, and the message says how to go on.
 
 ## Parallel work
 
@@ -122,8 +131,9 @@ base=$(crowdvm new --type large --json=false)
 crowdvm exec "$base" --push . --timeout 0 "npm ci"       # prepare once
 for i in 1 2 3; do
   f=$(crowdvm fork "$base" --wait --json=false)          # a copy with its own disk and machine
-  crowdvm exec "$f" --detach --cwd <folder> "npm test -- --shard=$i/3"
+  jobs="$jobs $f:$(crowdvm exec "$f" --detach --json=false --cwd <folder> "npm test -- --shard=$i/3")"
 done
+for j in $jobs; do crowdvm wait "${j%:*}" "${j#*:}"; done
 ```
 
 - A fork copies the disk, not running programs. Start them again in the fork. Docker
@@ -230,7 +240,7 @@ crowdvm stop self                  # stop yourself (your session ends)
 
 | Code | Do |
 |---|---|
-| `sandbox_starting`, `sandbox_securing` | Retry after a few seconds |
+| `sandbox_starting`, `sandbox_securing` | Retry; `exec` has done so for a minute already |
 | `machine_not_running` | `crowdvm resume "$id"` |
 | `no_ready_machine` | Use the `--type` the message names, retry, or drop placement flags |
 | `size_unavailable` | No node can host this size: use a size from `crowdvm limits` |

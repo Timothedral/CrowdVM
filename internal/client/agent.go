@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // --- commands ---
@@ -17,18 +17,6 @@ func (c *Client) Exec(ctx context.Context, id string, req CommandRequest) (*Comm
 	req.Stream, req.Detached = false, false
 	r := post(p("sandboxes", id, "commands"), req)
 	return call[CommandResult](ctx, c, r)
-}
-
-// ExecStream runs a command and streams its output frames.
-func (c *Client) ExecStream(ctx context.Context, id string, req CommandRequest) (*Stream[CommandFrame], error) {
-	req.Stream, req.Detached = true, false
-	return openStream[CommandFrame](ctx, c, post(p("sandboxes", id, "commands"), req))
-}
-
-// ExecDetached starts a background command and returns its process id.
-func (c *Client) ExecDetached(ctx context.Context, id string, req CommandRequest) (*CommandStarted, error) {
-	req.Stream, req.Detached = false, true
-	return call[CommandStarted](ctx, c, post(p("sandboxes", id, "commands"), req))
 }
 
 // CommandStatus reads a detached command's status and log tails.
@@ -44,7 +32,17 @@ func (c *Client) CommandStatus(ctx context.Context, id string, pid int, o *Comma
 
 // StopCommand kills a detached command and its children.
 func (c *Client) StopCommand(ctx context.Context, id string, pid int) (*CommandStopResult, error) {
-	return call[CommandStopResult](ctx, c, del(p("sandboxes", id, "commands", strconv.Itoa(pid)), nil))
+	return c.stopCommand(ctx, id, strconv.Itoa(pid))
+}
+
+// StopStarted is StopCommand by start key, for a start whose answer never
+// came. A guest that does not know the key, or start keys, answers 404.
+func (c *Client) StopStarted(ctx context.Context, id, startKey string) (*CommandStopResult, error) {
+	return c.stopCommand(ctx, id, startRef+startKey)
+}
+
+func (c *Client) stopCommand(ctx context.Context, id, ref string) (*CommandStopResult, error) {
+	return call[CommandStopResult](ctx, c, del(p("sandboxes", id, "commands", ref), nil))
 }
 
 // AttachCommand streams a detached command's output from the given offsets.
@@ -163,24 +161,6 @@ func (c *Client) ReplaceInFiles(ctx context.Context, id string, paths []string, 
 	return call[FileReplaceResult](ctx, c, post(p("sandboxes", id, "files", "replace"), Object{"paths": paths, "pattern": pattern, "newValue": newValue}))
 }
 
-// DownloadURL returns a short-lived signed GET URL for path.
-func (c *Client) DownloadURL(ctx context.Context, id, path string, ttlSeconds int) (*FileURL, error) {
-	return call[FileURL](ctx, c, post(p("sandboxes", id, "files", "download-url"), fileURLReq(path, ttlSeconds)))
-}
-
-// UploadURL returns a short-lived signed PUT URL for path.
-func (c *Client) UploadURL(ctx context.Context, id, path string, ttlSeconds int) (*FileURL, error) {
-	return call[FileURL](ctx, c, post(p("sandboxes", id, "files", "upload-url"), fileURLReq(path, ttlSeconds)))
-}
-
-func fileURLReq(path string, ttl int) Object {
-	o := Object{"path": path}
-	if ttl > 0 {
-		o["ttlSeconds"] = ttl
-	}
-	return o
-}
-
 // Artifact streams one file (up to 50 MiB) as raw bytes; the caller closes it.
 func (c *Client) Artifact(ctx context.Context, id, path string) (io.ReadCloser, error) {
 	resp, err := c.send(ctx, get(p("sandboxes", id, "artifacts"), url.Values{"path": {path}}))
@@ -190,59 +170,20 @@ func (c *Client) Artifact(ctx context.Context, id, path string) (io.ReadCloser, 
 	return resp.Body, nil
 }
 
-// Upload writes r to path in the sandbox using a signed upload URL (no size
-// limit). When the server has no signed URLs it falls back to WriteFile.
-func (c *Client) Upload(ctx context.Context, id, path string, r io.Reader) error {
-	u, err := c.UploadURL(ctx, id, path, 0)
-	if err != nil {
-		if !IsStatus(err, 404) && !IsStatus(err, 501) && !IsCode(err, "not_implemented") {
-			return err
-		}
-		data, rerr := io.ReadAll(r)
-		if rerr != nil {
-			return rerr
-		}
-		return c.WriteFile(ctx, id, path, data)
-	}
-	hr, err := http.NewRequestWithContext(ctx, orDefault(u.Method, "PUT"), c.resolve(u.URL), r)
-	if err != nil {
-		return err
-	}
-	hr.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.HTTP.Do(hr)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return parseError(resp, b)
-	}
-	return nil
+// Upload writes b to path in the sandbox (no size limit). It replaces the
+// file only once all of it arrived, so a cut upload is simply sent again,
+// for as long as patience (0: the client's).
+func (c *Client) Upload(ctx context.Context, id, path string, b Blob, patience time.Duration) error {
+	r := put(p("sandboxes", id, "files", "raw"), b)
+	r.Query, r.Patience = url.Values{"path": {path}}, patience
+	return c.Do(ctx, r, nil)
 }
 
-// Download streams the file at path, via a signed URL when available, else
-// the artifacts endpoint. The caller closes the reader.
+// Download streams the file at path; the caller closes the reader.
 func (c *Client) Download(ctx context.Context, id, path string) (io.ReadCloser, error) {
-	u, err := c.DownloadURL(ctx, id, path, 0)
-	if err != nil {
-		if !IsStatus(err, 404) && !IsStatus(err, 501) && !IsCode(err, "not_implemented") || IsCode(err, "file_not_found") {
-			return nil, err
-		}
-		return c.Artifact(ctx, id, path)
-	}
-	hr, err := http.NewRequestWithContext(ctx, orDefault(u.Method, "GET"), c.resolve(u.URL), nil)
+	resp, err := c.send(ctx, get(p("sandboxes", id, "files", "raw"), url.Values{"path": {path}}))
 	if err != nil {
 		return nil, err
-	}
-	resp, err := c.HTTP.Do(hr)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode/100 != 2 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		resp.Body.Close()
-		return nil, parseError(resp, b)
 	}
 	return resp.Body, nil
 }
@@ -256,13 +197,6 @@ func (c *Client) resolve(u string) string {
 		u = "/" + u
 	}
 	return c.BaseURL + u
-}
-
-func orDefault(s, d string) string {
-	if s == "" {
-		return d
-	}
-	return s
 }
 
 // --- integrated agents ---

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -45,6 +46,7 @@ type App struct {
 	// Poll is the interval for state polling.
 	Poll time.Duration
 
+	patient   bool // this command waits through an outage (patientCommands)
 	jsonOut   bool
 	jsonSet   bool
 	apiURL    string
@@ -59,6 +61,11 @@ type App struct {
 	cl        *client.Client
 	ctx       context.Context
 }
+
+// patientCommands hold work that an outage would lose, so they wait it out.
+// The others answer a question: they say soon that nobody answers.
+var patientCommands = map[string]bool{"new": true, "fork": true, "resume": true, "run": true, "exec": true,
+	"wait": true, "push": true, "scp": true, "stop": true, "delete": true, "extend": true}
 
 // exitError ends the process with a code and no message.
 type exitError struct{ code int }
@@ -157,7 +164,21 @@ func (a *App) defaults() {
 	}
 }
 
+// reportError prints err and returns the exit code: 125 when CrowdVM failed
+// to run a command, so that 1 is always the command's own.
 func (a *App) reportError(err error) int {
+	code := a.printError(err)
+	var ie infraError
+	if code != 1 || !errors.As(err, &ie) {
+		return code
+	}
+	if !a.jsonOut {
+		fmt.Fprintln(a.Err, strings.TrimSpace("crowdvm: exit 125 comes from CrowdVM, not from your command. "+ie.next))
+	}
+	return 125
+}
+
+func (a *App) printError(err error) int {
 	var ee exitError
 	if errors.As(err, &ee) {
 		return ee.code
@@ -183,6 +204,13 @@ func (a *App) reportError(err error) int {
 	apiErr, isAPI := client.AsError(err)
 	if a.jsonOut {
 		line := map[string]any{"event": "error", "error": err.Error()}
+		var ie infraError
+		if errors.As(err, &ie) {
+			line["exitCode"] = 125
+			if ie.next != "" {
+				line["next"] = ie.next
+			}
+		}
 		if isAPI {
 			line["error"] = apiErr.Message
 			line["code"] = apiErr.Code
@@ -252,7 +280,7 @@ var hints = map[string]string{
 	"machine_not_running":        "the sandbox is stopped: `crowdvm resume <id>`",
 	"sandbox_not_running":        "the sandbox is stopped: `crowdvm resume <id>`",
 	"sandbox_stopped":            "the sandbox is stopped: `crowdvm resume <id>`",
-	"sandbox_starting":           "the sandbox is still starting; retry in a few seconds",
+	"sandbox_starting":           "the sandbox is still starting; look with `crowdvm info <id>` and retry when it is ready",
 	"sandbox_restoring":          "the sandbox is restoring its disk; retry in a few seconds",
 	"no_ready_machine":           "no node has room right now; retry, use a smaller --type, or check `crowdvm nodes`",
 	"no_capacity":                "no node has room right now; retry, use a smaller --type, or check `crowdvm nodes`",
@@ -358,6 +386,7 @@ Run 'crowdvm agent-instructions' for a guide aimed at coding agents.`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			a.patient = patientCommands[cmd.Name()] && cmd.Parent() == cmd.Root()
 			a.jsonSet = cmd.Flags().Changed("json")
 			if !a.jsonSet && !isTerminal(a.Out) {
 				a.jsonOut = true // piped output gets JSON, like boat
@@ -394,7 +423,7 @@ Run 'crowdvm agent-instructions' for a guide aimed at coding agents.`,
 		a.creditsCmd(), a.billingCmd(), a.noticesCmd(), a.feedbackCmd())
 	add("life", a.newCmd(), a.listCmd(), a.infoCmd(), a.renameCmd(), a.subdomainCmd(), a.extendCmd(), a.stopCmd(), a.resumeCmd(),
 		a.forkCmd(), a.recoverCmd(), a.deleteCmd(), a.deletionCmd(), a.shareCmd(true), a.shareCmd(false))
-	add("access", a.execCmd(), a.runCmd(), a.sshCmd(), a.sshConfigCmd(), a.scpCmd(), a.pushCmd(), a.historyCmd(), a.psCmd(),
+	add("access", a.execCmd(), a.waitCmd(), a.runCmd(), a.sshCmd(), a.sshConfigCmd(), a.scpCmd(), a.pushCmd(), a.historyCmd(), a.psCmd(),
 		a.hostCmd(), a.directPortsCmd(), a.forwardCmd(), a.tunnelCmd(), a.desktopCmd(), a.browserCmd())
 	add("snap", a.snapshotsCmd(), a.snapshotCmd())
 	add("agents", a.promptCmd(), a.eventsCmd(), a.conversationsCmd(), a.steerCmd(), a.interruptCmd(), a.aiCmd())
@@ -523,6 +552,12 @@ func (a *App) client() (*client.Client, error) {
 		return nil, &client.Error{Code: "not_signed_in", Message: "not signed in to " + srv}
 	}
 	a.cl = a.newClient(srv, key)
+	if a.patient {
+		a.cl.Patience, a.cl.OnOutage = patience, a.onOutage
+		if n, err := strconv.Atoi(a.Getenv("CROWDVM_PATIENCE")); err == nil && n >= 0 {
+			a.cl.Patience = time.Duration(n) * time.Second
+		}
+	}
 	return a.cl, nil
 }
 

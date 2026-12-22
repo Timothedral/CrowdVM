@@ -36,7 +36,7 @@ crowdvm list [--all] [--filter rsp] [--label K=V] # alias ls; groups: r up, s st
 crowdvm info [ID]                   # state, size, IP, desktop, TTL
 crowdvm stop ID [--wait] [--force] [--status OP_ID] [-y]   # returns at once; --wait waits for stopped
 crowdvm resume ID [flags]           # --type/--environment/--no-env change a stopped sandbox
-crowdvm delete ID [-y] [--no-wait]  # alias rm; scripts must pass --yes
+crowdvm delete ID [-y] [--no-wait|--wait] # alias rm; scripts must pass --yes; waits up to 10 s for the place to be free
 crowdvm deletion status OPERATION_ID
 crowdvm fork ID [flags]             # copy of the disk (a running sandbox is copied live); --wait waits until ready
 crowdvm extend ID (--hours H | --ttl SECONDS | --no-auto-stop)
@@ -96,7 +96,7 @@ with `--detach`.
 
 | Flag | Meaning |
 |---|---|
-| `--timeout N` | Stop after N seconds and exit 124. Default 30. `0` = no limit. Above 600 or 0 the command runs in the background and its output streams live, surviving network cuts |
+| `--timeout N` | Stop after N seconds and exit 124. Default 30. `0` = no limit |
 | `--cwd DIR` | Working directory, relative to `/home/user` |
 | `--push DIR` | Push this local directory first and run in it |
 | `--stream` | Print output as it is written |
@@ -104,6 +104,17 @@ with `--detach`.
 | `--status PID` | Status and log tails of a detached process: `.status` (`running`, `exited`, `lost`), `.exitCode`, `.stdout`, `.stderr` |
 | `--attach PID` | Print a detached process's output from the start and follow it; exits with its exit code. Interrupting it leaves the process running |
 | `--kill PID` | Stop a detached process and its children |
+
+`wait ID PID...` returns the moment those detached commands end, prints the last
+`--lines N` (20) of their output and exits with their exit code. `wait ID --until CMD`
+waits until a shell command succeeds in the sandbox. `--timeout N` gives up after N
+seconds with 124, also without a connection; waiting never stops a command.
+
+Commands and `push` survive cut connections and a restarting server: the CLI reconnects
+for 10 minutes (`CROWDVM_PATIENCE=SECONDS`). Until a command has started, `exec` tries for
+1 minute, or for `--timeout` if you set a shorter one. Exit code 125 of `exec`, `run` and
+`wait` is an error of CrowdVM, not of the command. After 125 the command may still run;
+the message tells how to get its result.
 
 `run` creates a sandbox, optionally pushes, runs with live output, prints time and
 credits, deletes the sandbox, and exits with the command's exit code. Ctrl-C deletes the

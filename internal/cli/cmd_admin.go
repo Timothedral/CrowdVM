@@ -666,7 +666,12 @@ func (a *App) nodesCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "nodes",
 		Short: "List the machines lending compute, with their benchmark categories",
-		Args:  cobra.NoArgs,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && (args[0] == "list" || args[0] == "ls") {
+				return nil
+			}
+			return cobra.NoArgs(cmd, args)
+		},
 		RunE: a.withClient(func(cmd *cobra.Command, c *client.Client, args []string) error {
 			r, err := c.Nodes(cmd.Context())
 			if err != nil {
