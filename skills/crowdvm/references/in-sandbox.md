@@ -99,8 +99,8 @@ their Compose projects use. Containers that were running start again after a res
 fork or deploy.
 Deleted files stay deleted.
 
-Periodic snapshots run every 60 seconds while something changes; resume and fork use the
-newest one. There is no point-in-time restore. With `--no-snapshots`, a stop erases the
+The disk is saved at a stop, a snapshot and a fork, and once a day while running; resume
+and fork use the newest state. There is no point-in-time restore. With `--no-snapshots`, a stop erases the
 sandbox.
 
 ## Stop sequence

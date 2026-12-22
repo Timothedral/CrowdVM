@@ -85,7 +85,7 @@ type Config struct {
 	// newer release, "off" none.
 	AutoUpdate string `json:"autoUpdate,omitempty"`
 	// SnapshotInterval overrides the server-provided periodic live snapshot
-	// interval (Go duration, "0" = use server/default 60s, "off" = disabled).
+	// interval (Go duration, "0" = use the server's, "off" = disabled).
 	SnapshotInterval string `json:"snapshotInterval,omitempty"`
 	// Net: guest networking and egress policy (qemu driver).
 	Net NetConfig `json:"net,omitzero"`

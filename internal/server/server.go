@@ -61,7 +61,8 @@ type Config struct {
 	IPRateLimit     int // requests per 60 s per IP (0 = unlimited)
 
 	// SnapshotInterval is pushed to nodes in heartbeat replies
-	// (0 = DefaultSnapshotInterval, <0 off).
+	// (0 = DefaultSnapshotInterval, <0 off): insurance against the loss of a
+	// node. A sandbox never starts elsewhere from such a copy by itself.
 	SnapshotInterval time.Duration
 	// NodeCacheTTL: nodes keep a stopped sandbox's disk this long once the
 	// server stores all of it (0 = DefaultNodeCacheTTL, <0 = forever).
@@ -88,8 +89,8 @@ type Config struct {
 
 	// CapacityWait: a create/resume/fork without failFast waits this long
 	// for a node with room (15 min). NodeLostGrace: a sandbox on an offline
-	// node waits this long before it is rebuilt elsewhere from its latest
-	// uploaded snapshot (3 min).
+	// node that holds no work of it waits this long before it may start
+	// elsewhere (3 min). One with work there waits for the node.
 	CapacityWait  time.Duration
 	NodeLostGrace time.Duration
 
@@ -206,8 +207,8 @@ func (c *Config) defaults() {
 }
 
 // DefaultSnapshotInterval is the periodic live snapshot interval nodes get
-// when Config.SnapshotInterval is 0 (Boat: every minute).
-const DefaultSnapshotInterval = time.Minute
+// when Config.SnapshotInterval is 0. Boat's minute filled the uplinks.
+const DefaultSnapshotInterval = 24 * time.Hour
 
 // DefaultSignupCredits are granted to new accounts by `crowdvm-server`.
 const DefaultSignupCredits = 10

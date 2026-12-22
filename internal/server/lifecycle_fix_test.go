@@ -164,7 +164,7 @@ func TestSnapshotsOffNeverSaved(t *testing.T) {
 		_, err := env.S.Blobs.Stat("snapshot", snap)
 		return err != nil
 	})
-	if hb := node.LastHeartbeatResponse(); hb.SnapshotIntervalSec != 60 {
+	if hb := node.LastHeartbeatResponse(); hb.SnapshotIntervalSec != 86400 {
 		t.Fatalf("default snapshot interval %d", hb.SnapshotIntervalSec)
 	}
 }

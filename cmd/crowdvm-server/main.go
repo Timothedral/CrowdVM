@@ -114,7 +114,7 @@ func serve(args []string) error {
 	perDay := fl.Int("starts-per-day", server.DefaultLimits.PerDay, "starts per wallet per day, 0 = unlimited")
 	maxActive := fl.Int("max-active", server.DefaultLimits.Active, "sandboxes at once per wallet, 0 = unlimited")
 	ipLimit := fl.Int("ip-rate-limit", server.DefaultLimits.IP, "API requests per 60 s per IP, 0 = unlimited")
-	snapSec := fl.Int("snapshot-interval", 0, "periodic live snapshot interval pushed to nodes, seconds (0 = 60, -1 = off)")
+	snapSec := fl.Int("snapshot-interval", 0, "copy the changed blocks of running sandboxes to the server every N seconds, in case their node is lost (0 = once a day, -1 = off)")
 	offlineGrace := fl.Duration("node-offline-grace", 0, "a disconnected node has this long to reconnect before its sandboxes turn error node_offline (0 = 1m, -1s = at once)")
 	nodeCache := fl.Duration("node-cache", 0, "nodes keep a stopped sandbox's disk this long once the server stores it (0 = 24h, -1s = forever)")
 	image := fl.String("default-image", "", "base image id for new sandboxes (default: newest known)")

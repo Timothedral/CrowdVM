@@ -120,7 +120,7 @@ func (f *nodeFlags) register(c *cobra.Command) {
 	fl.StringVar(&f.cli, "cli-binary", "", `linux/amd64 crowdvm CLI for the config drive, installed in sandboxes as crowdvm/host/boat (default: crowdvm-linux-amd64, or crowdvm on linux/amd64, next to crowdvm-node; "off" to disable)`)
 	fl.StringVar(&f.name, "name", "", "node name (default: hostname)")
 	fl.StringVar(&f.uiAddr, "ui-addr", "", `local status UI address (default 127.0.0.1:8421, "off" to disable)`)
-	fl.StringVar(&f.snapshotEvery, "snapshot-interval", "", `periodic live snapshot interval override, e.g. 5m or "off" (default: server setting, 60s)`)
+	fl.StringVar(&f.snapshotEvery, "snapshot-interval", "", `periodic live snapshot interval override, e.g. 5m or "off" (default: server setting, once a day)`)
 	fl.StringVar(&f.net, "net", "", "guest networking: netstack (default; blocks this machine, LAN and tailnet) | slirp (INSECURE fallback)")
 }
 

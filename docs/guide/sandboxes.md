@@ -60,17 +60,17 @@ is erased at that time; copy out what you need after the first notice.
 
 ## Snapshots
 
-While a sandbox runs, the node takes a live snapshot every 60 seconds when something
-changed, and one more at stop. Each snapshot stores only the blocks that changed, and
-the node uploads it to the server. Resume and fork always use the newest snapshot;
+The node takes a snapshot of the disk at every stop, and one a day while a sandbox runs.
+Each snapshot stores only the blocks that changed, and the node uploads it to the server. Resume and fork always use the newest snapshot;
 there is no point-in-time restore.
 
-The work since the last snapshot is only on the node. If the node goes offline, the
-sandbox waits and continues when the node is back, however long that takes. It never
-goes back to an older save by itself. When you don't want to wait: `crowdvm stop --force
-ID`, then `crowdvm resume ID` starts it elsewhere from the last save, without the newer
-work. A sandbox that was never saved has nothing to go on from: wait for its node, or
-delete it.
+The work since the last snapshot, up to a day of it, is only on the node. Before
+something you can't lose, take one yourself: `crowdvm snapshot ID NAME`. If the node
+goes offline, the sandbox waits and continues when the node is back, however long that
+takes. It never goes back to an older save by itself. When you don't want to wait:
+`crowdvm stop --force ID`, then `crowdvm resume ID` starts it elsewhere from the last
+save, without the newer work. A sandbox that was never saved has nothing to go on from:
+wait for its node, or delete it.
 
 Not saved: `/tmp`, `~/.cache`, the system journal, the Docker build cache, and paths
 matched by a `.crowdvmignore` file (gitignore syntax; `.boatignore` and `.boxignore`

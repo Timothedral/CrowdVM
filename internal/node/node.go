@@ -34,8 +34,8 @@ import (
 )
 
 const (
-	serverBase              = "http://server"  // host is ignored on the mux transport
-	defaultSnapshotInterval = 60 * time.Second // Boat: "saved each minute"
+	serverBase              = "http://server" // host is ignored on the mux transport
+	defaultSnapshotInterval = 24 * time.Hour  // until the server says otherwise
 	maxQueuedEvents         = 10000
 	// bugs-r11-opus 5: one guest queues at most this many events, all guests
 	// together leave room for the node's own (lifecycle) events.
@@ -336,6 +336,12 @@ func (n *Node) adoptVMs() {
 		}
 	}
 	specs := loadSpecs(n.cfg.DataDir)
+	saved := map[string]time.Time{} // the interval goes on across restarts of this daemon
+	for _, ref := range n.drv.Store().Snapshots() {
+		if ref.CreatedAt.After(saved[ref.SandboxID]) {
+			saved[ref.SandboxID] = ref.CreatedAt
+		}
+	}
 	for _, st := range n.drv.List() {
 		if strings.HasPrefix(st.SandboxID, inspectPrefix) || strings.HasPrefix(st.SandboxID, warmPrefix) { // leftover inspector / pool VM
 			_ = n.drv.Destroy(context.Background(), st.SandboxID)
@@ -346,7 +352,10 @@ func (n *Node) adoptVMs() {
 			n.mu.Unlock()
 			continue
 		}
-		r := &vmRec{id: st.SandboxID, status: st, spec: specs[st.SandboxID], lastSnap: time.Now(), gate: gateOpen} // no clone gate for a VM that already ran
+		r := &vmRec{id: st.SandboxID, status: st, spec: specs[st.SandboxID], lastSnap: saved[st.SandboxID], gate: gateOpen} // no clone gate for a VM that already ran
+		if st.StartedAt.After(r.lastSnap) {
+			r.lastSnap = st.StartedAt
+		}
 		n.vms[st.SandboxID] = r
 		live := st.State == proto.VMRunning || st.State == proto.VMStarting
 		if live {
@@ -639,7 +648,7 @@ func (n *Node) applyServerSettings(hr proto.HeartbeatResponse) {
 	}
 }
 
-// snapshotInterval: local override, else server value, else 60 s. <=0 = off.
+// snapshotInterval: local override, else server value, else a day. <=0 = off.
 func (n *Node) snapshotInterval() time.Duration {
 	c := n.config()
 	if d, ok := c.SnapshotEvery(); ok {

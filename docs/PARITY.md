@@ -292,7 +292,7 @@ Row format: `| ID | Feature | Boat source page(s) | Classification | CrowdVM map
 
 | ID | Feature | Boat source | Class | CrowdVM mapping / note |
 |---|---|---|---|---|
-| SNAP-001 | Automatic incremental snapshot every minute while running + one at stop; only changed data | snapshots, concepts | REQUIRED | Periodic QMP live snapshot (interval configurable, default 60 s); overlay chain = incremental. |
+| SNAP-001 | Automatic incremental snapshot every minute while running + one at stop; only changed data | snapshots, concepts | REQUIRED | Periodic QMP live snapshot (interval configurable; once a day by default since a minute filled the uplinks, a sandbox waits for its node instead); overlay chain = incremental. |
 | SNAP-002 | Snapshot `kind` base/incremental; `lastSnapshotAttemptAt`, `lastSnapshotStatus`, `snapshotAvailable`, `snapshotCompletedAt`, `snapshotVerifiedAt` | boat-v1.yaml | REQUIRED | |
 | SNAP-003 | Resume/fork always use newest snapshot; no point-in-time restore | snapshots__resume-and-fork | REQUIRED | |
 | SNAP-004 | Older automatic snapshots listed briefly (~1 day) then expire; newest kept ≥14 d after stop; then `409 snapshot_data_expired` | snapshots__stop, snapshots__download-and-delete | ADAPTED | Coordinator GC with configurable windows; chains flattened beyond N layers. |
@@ -570,7 +570,7 @@ Row format: `| ID | Feature | Boat source page(s) | Classification | CrowdVM map
 | HOOK-003 | Signing secret `whsec_…` shown once (create/rotate) | webhooks | REQUIRED | |
 | HOOK-004 | Endpoint must be HTTPS:443 resolving only to public IPs; no redirects | webhooks | ADAPTED | Allow `http://` and private/LAN/Tailscale (100.64/10) addresses — the only addresses that exist in scope; loopback, link-local (incl. 169.254.169.254) and cloud-metadata targets are refused (400 `invalid_url`, checked on save and on every connection) unless the admin starts the server with `--webhook-allow-local`; never follows redirects. Same guard for OTel endpoints. |
 | HOOK-005 | Max 10 endpoints per account | webhooks | REQUIRED | |
-| HOOK-006 | Events `sandbox.ready`, `.hydrated`, `.error`, `.archived`, `.degraded` (~1 min after unreachable, `data.reason`), `.recovered` | webhooks | REQUIRED | Node loss: the sandbox enters `error` with `sandbox.degraded` + `sandbox.error` (`node_offline`); when the node returns, `sandbox.ready` + `sandbox.recovered`; a rebuild on another node ends with `sandbox.ready` + `sandbox.recovered`. |
+| HOOK-006 | Events `sandbox.ready`, `.hydrated`, `.error`, `.archived`, `.degraded` (~1 min after unreachable, `data.reason`), `.recovered` | webhooks | REQUIRED | Node loss: the sandbox enters `error` with `sandbox.degraded` + `sandbox.error` (`node_offline`); when the node returns, `sandbox.ready` + `sandbox.recovered`; after `stop --force`, a resume on another node ends with `sandbox.ready`. |
 | HOOK-007 | ready/error/archived created in same DB transaction as the state change (outbox) | webhooks | REQUIRED | |
 | HOOK-008 | Payload `{id: evt_<32hex>, type, createdAt, data:{sandbox{id,name}, previousState, state, reason}}` | webhooks, boat-v1.yaml | REQUIRED | |
 | HOOK-009 | Headers `X-Ascii-Event`, `X-Ascii-Delivery`, `X-Ascii-Timestamp`, `X-Ascii-Signature: v1=<hex HMAC-SHA256(delivery.timestamp.raw)>`, `X-Ascii-Attempt` (1–8) | webhooks, boat-v1.yaml | REQUIRED | Keep `X-Ascii-*` names for verifier compatibility (optionally duplicate as `X-CrowdVM-*`). |

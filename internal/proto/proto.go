@@ -694,7 +694,7 @@ type HostLoad struct {
 // the server pushes to the node. Missing/zero fields keep node defaults.
 type HeartbeatResponse struct {
 	// SnapshotIntervalSec: periodic live snapshot interval for running VMs
-	// (0 = node default 60 s, < 0 = disabled).
+	// (0 = node default, < 0 = disabled).
 	SnapshotIntervalSec int `json:"snapshotIntervalSec,omitempty"`
 	// Drained: the node's owner or an admin drained this node (no new
 	// sandboxes), shown in the node's status (bugs-r6-opus 7).
