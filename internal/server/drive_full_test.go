@@ -42,6 +42,36 @@ func TestPausedSandboxSaysWhy(t *testing.T) {
 	})
 }
 
+// Its node went away and came back while the sandbox was paused: it must not
+// stay node_offline until there is room.
+func TestPausedSandboxOnANodeThatReturns(t *testing.T) {
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{Name: "attic"})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	n.Disconnect()
+	env.WaitState(key, id, "error")
+	n.SetPaused(id, proto.PausedDiskFull)
+	if err := n.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	r := env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.healthReason", 5*time.Second, proto.PausedDiskFull)
+	if r.Str("sandbox.state") != "ready" || r.Str("sandbox.error") != "" {
+		t.Fatalf("sandbox: %s", r)
+	}
+	runs := func() (k int) {
+		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM sandbox_runs WHERE sandbox_id=? AND ended_at IS NULL`, id).Scan(&k)
+		return k
+	}
+	if runs() != 0 {
+		t.Fatal("metered while paused")
+	}
+	n.SetPaused(id, "")
+	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.health", 5*time.Second, "ok")
+	env.Eventually("metered again", func() bool { return runs() == 1 })
+}
+
 // The database refuses one write of a stop (a full drive): the stop is tried
 // again and ends with the newest disk, never with an older save.
 func TestStopSurvivesFailedWrites(t *testing.T) {

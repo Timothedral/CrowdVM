@@ -182,7 +182,7 @@ var driveMu sync.Mutex // two reports at once (an event, a heartbeat) make one n
 
 // pausedByNode: sb's node paused its machine because of the drive. The sandbox
 // keeps its state, is not metered, and says why; it recovers like one that did
-// not answer (reconcileVM).
+// not answer (reconcileVM). One that was node_offline is back with this.
 func (s *Server) pausedByNode(sb *Sandbox, why string) {
 	if sb.HealthReason == why {
 		return
@@ -190,11 +190,19 @@ func (s *Server) pausedByNode(sb *Sandbox, why string) {
 	driveMu.Lock()
 	defer driveMu.Unlock()
 	sb, err := s.SandboxByID(sb.ID)
-	if err != nil || sb.HealthReason == why || !sb.starting() && !sb.Usable() {
+	if err != nil || sb.HealthReason == why {
 		return
 	}
-	cur, done := s.transition(sb.ID, []string{sb.State}, sb.State, map[string]any{"health": "degraded", "health_reason": why, "degraded_since": store.Now()},
-		Event{Type: EvSandboxDegraded, Reason: why})
+	to, set := sb.State, map[string]any{"health": "degraded", "health_reason": why, "degraded_since": store.Now()}
+	evs := []Event{{Type: EvSandboxDegraded, Reason: why}}
+	if sb.State == api.StateError && sb.Error == "node_offline" && diskOnNode(sb) && !isSecuring(sb) {
+		to, set["error"] = readyState(sb), nil
+		keepAfterReturn(sb, set)
+		evs = append([]Event{{Type: EvSandboxReady, Reason: "node_returned"}}, evs...)
+	} else if !sb.starting() && !sb.Usable() {
+		return
+	}
+	cur, done := s.transition(sb.ID, []string{sb.State}, to, set, evs...)
 	if !done {
 		return
 	}

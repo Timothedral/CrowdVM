@@ -823,9 +823,7 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 				// Boat: sandbox.ready "includes recovery from an error";
 				// sandbox.recovered: fully reachable again.
 				ok["first_boot_done"] = 1 // the node may have dropped during it
-				if soon := now + time.Hour.Milliseconds(); !sb.SnapshotsEnabled && sb.ArchiveAfter != nil && store.T(*sb.ArchiveAfter) < soon {
-					ok["archive_after"] = soon // the auto-stop erases it: nobody could prevent that while the node was away
-				}
+				keepAfterReturn(sb, ok)
 				if _, done := s.transition(sb.ID, []string{api.StateError}, readyState(sb), ok, Event{Type: EvSandboxReady, Reason: "node_returned"}, Event{Type: EvSandboxRecovered}); done {
 					sb.NodeID = nodeID
 					_ = s.SetSandboxExtra(sb.ID, "billingPaused", nil)
@@ -876,6 +874,14 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 		if sb.Usable() && fromEvent {
 			s.confirmVMDown(nodeID, sb.ID, firstNonEmpty(st.Error, "machine_stopped"))
 		}
+	}
+}
+
+// keepAfterReturn: with snapshots off the auto-stop erases sb, and nobody could
+// prevent that while its node was away.
+func keepAfterReturn(sb *Sandbox, set map[string]any) {
+	if soon := store.Now() + time.Hour.Milliseconds(); !sb.SnapshotsEnabled && sb.ArchiveAfter != nil && store.T(*sb.ArchiveAfter) < soon {
+		set["archive_after"] = soon
 	}
 }
 
