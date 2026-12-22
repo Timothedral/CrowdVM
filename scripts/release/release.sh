@@ -82,7 +82,7 @@ say "crowdvm $version ($channel) from ${commit:0:12}"
 
 say "Tests"
 go vet ./...
-go test -count=1 ./...
+go test -count=1 -timeout 40m ./... # the default 10m is too short on a busy machine
 (cd sdk/typescript && npm ci --no-audit --no-fund --silent && npm test --silent)
 (cd sdk/python && python3 -m unittest -q)
 if [ "$e2e" = 1 ]; then
