@@ -307,6 +307,7 @@ func (s *Server) resumeDuringStop(c *Ctx, sb *Sandbox, ttl OptInt) error {
 		}
 	}
 	_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", true)
+	s.afterStopResume(sb.ID) // the stop may have ended just before
 	sb, _ = s.SandboxByID(sb.ID)
 	return c.OK(202, "sandbox.resuming", map[string]any{"id": sb.ID, "status": "resuming", "sandbox": s.SandboxJSON(sb, c.P),
 		"message": "The sandbox is saving its disk; it starts again on the same machine right after."})
@@ -314,6 +315,8 @@ func (s *Server) resumeDuringStop(c *Ctx, sb *Sandbox, ttl OptInt) error {
 
 // afterStopResume runs from finishStop: a resume requested while stopping.
 func (s *Server) afterStopResume(id string) {
+	unlock := s.sbLocks.Lock("resume:" + id)
+	defer unlock()
 	sb, err := s.SandboxByID(id)
 	if err != nil || sb.DeletedAt != nil || sb.State != api.StateArchived {
 		return
