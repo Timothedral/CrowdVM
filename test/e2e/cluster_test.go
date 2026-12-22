@@ -244,7 +244,9 @@ func (c *cluster) build(t *testing.T) {
 }
 
 func (c *cluster) startServer(t *testing.T) {
-	c.port = freePort(t)
+	if c.port == 0 {
+		c.port = freePort(t)
+	}
 	c.gitPort = freePort(t)
 	egressAllow := ""
 	if ip := lanIP(); ip != "" {
