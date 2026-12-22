@@ -381,6 +381,36 @@ func (e *e2e) wantDirectIO(id string) {
 	}
 }
 
+// wantThrottled checks that qemu holds every drive of the VM to its share
+// of the node's disk budget (issue #27), also after live block operations.
+func (e *e2e) wantThrottled(id string) {
+	e.t.Helper()
+	e.d.mu.Lock()
+	r, vcpu := e.d.vms[id].run, e.d.vms[id].rec.Spec.Size.VCPU
+	e.d.mu.Unlock()
+	var blocks []struct {
+		Device   string `json:"device"`
+		Inserted *struct {
+			BPS   int64  `json:"bps"`
+			IOPS  int64  `json:"iops"`
+			Group string `json:"group"`
+		} `json:"inserted"`
+	}
+	if err := r.q.cmd(context.Background(), "query-block", nil, &blocks); err != nil {
+		e.t.Fatal(err)
+	}
+	bps, iops := int64(e.opt.DiskMBps)*1e6*int64(vcpu)/int64(e.opt.CPUs), int64(e.opt.DiskIOPS*vcpu/e.opt.CPUs)
+	group := "sb"
+	if bps == 0 && iops == 0 {
+		group = ""
+	}
+	for _, b := range blocks {
+		if b.Inserted != nil && (b.Inserted.BPS != bps || b.Inserted.IOPS != iops || b.Inserted.Group != group) {
+			e.t.Errorf("%s: drive %s throttled to %+v, want %d B/s, %d IOPS in group %q", id, b.Device, *b.Inserted, bps, iops, group)
+		}
+	}
+}
+
 func (e *e2e) want(id, cmd, want string) {
 	e.t.Helper()
 	if got := e.sh(id, cmd); got != want {
@@ -406,6 +436,7 @@ func TestE2E(t *testing.T) {
 	sshPub, _ := ssh.NewPublicKey(pub)
 	e := &e2e{t: t, signer: signer, pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))}
 	e.opt = Options{DataDir: dataDir, GuestBinary: bin, CLIBinary: buildCLI(t), MaxChain: 3, BootTimeout: 2 * time.Minute,
+		DiskMBps: 200, DiskIOPS: 20000, CPUs: 4, // 100 MB/s and 10000 IOPS for a 2-vCPU sandbox
 		Net: os.Getenv("CROWDVM_E2E_NET"), Logf: t.Logf} // CROWDVM_E2E_NET=slirp runs the suite on the fallback
 	var err error
 	if e.d, err = New(e.opt); err != nil {
@@ -456,6 +487,7 @@ func TestE2E(t *testing.T) {
 	}
 	e.want("a", "touch thawed && echo ok", "ok") // filesystems thawed
 	e.wantDirectIO("a")                          // the new overlay too
+	e.wantThrottled("a")
 	// Change tracking for periodic snapshots: writes are seen.
 	e.sh("a", "echo w > w.txt && sync")
 	if ch, err := e.d.DiskChanged("a"); err != nil || !ch {
@@ -463,6 +495,7 @@ func TestE2E(t *testing.T) {
 	}
 	e.timed("fork: start -> guest healthy", func() { e.start(e.spec("b", "s1", proto.BootFork)) })
 	e.want("b", "cat one.txt", "one")
+	e.wantThrottled("b")
 	e.sh("a", "echo A > x.txt")
 	e.sh("b", "echo B > x.txt")
 	e.want("a", "cat x.txt", "A")
@@ -521,6 +554,14 @@ func TestE2E(t *testing.T) {
 	}
 	e.want("a", "cat one.txt after.txt", "one\nafter")
 	e.wantDirectIO("a")
+	// After resume, live snapshots and a block-stream the guest still
+	// writes at its 100 MB/s: 256 MiB take over 2.5 s.
+	e.wantThrottled("a")
+	ms, _ := strconv.Atoi(e.sh("a", "s=$(date +%s%N); dd if=/dev/zero of=tp bs=1M count=256 oflag=direct status=none; echo $(( ($(date +%s%N)-s)/1000000 )); rm tp"))
+	t.Logf("256 MiB direct write: %d ms", ms)
+	if ms < 2000 {
+		t.Errorf("256 MiB written in %d ms: disk not throttled", ms)
+	}
 
 	// A hung guest (vCPUs paused) stops answering health probes; recover
 	// power-cycles it (LIFE-023/027).
@@ -543,10 +584,16 @@ func TestE2E(t *testing.T) {
 	e.want("a", "cat after.txt", "after")
 	e.want("a", "sudo grep -o '\"boot\":\"recover\"' /run/crowdvm/cfg/config.json", `"boot":"recover"`)
 
-	// Node restart: a new driver adopts the running VM.
-	e.d.Close()
-	if e.d, err = New(e.opt); err != nil {
-		t.Fatal(err)
+	// Node restart: a new driver adopts the running VM, at the current disk
+	// budget: a removed one, then a changed one (#27).
+	budget := e.opt
+	for _, o := range []Options{{DiskMBps: 0, DiskIOPS: 0, CPUs: 4}, {DiskMBps: 400, DiskIOPS: 20000, CPUs: 4}, budget} {
+		e.d.Close()
+		e.opt.DiskMBps, e.opt.DiskIOPS, e.opt.CPUs = o.DiskMBps, o.DiskIOPS, o.CPUs
+		if e.d, err = New(e.opt); err != nil {
+			t.Fatal(err)
+		}
+		e.wantThrottled("a")
 	}
 	e.wait("a")
 	e.want("a", "cat after.txt", "after")

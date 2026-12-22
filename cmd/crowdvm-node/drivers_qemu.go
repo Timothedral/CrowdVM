@@ -38,6 +38,9 @@ func init() {
 			VirGL:       cfg.GPU.VirGL,
 			DiskCache:   cfg.DiskCache,
 			DiskAIO:     cfg.DiskAIO,
+			DiskMBps:    cfg.DiskMBps,
+			DiskIOPS:    cfg.DiskIOPS,
+			CPUs:        cfg.Capacity().VCPU,
 			Logf:        logf(log, "qemu"),
 		})
 	}

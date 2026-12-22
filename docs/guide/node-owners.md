@@ -183,6 +183,37 @@ again unless checksums are off for the directory. Older kernels can store a wron
 checksum, and the block is then unreadable: update the kernel or set
 `disk-cache writeback`.
 
+By default nothing limits how fast a sandbox reads and writes, so one busy sandbox can
+take your whole drive. To share the drive fairly and keep part of it for yourself, set
+a disk budget for all sandboxes together:
+
+```sh
+crowdvm-node config set disk-mbps 200    # MB/s, reads and writes; off (default)
+crowdvm-node config set disk-iops 4000   # operations per second; off (default)
+```
+
+Each sandbox gets the share of the budget that its vCPUs are of `cpus`. With `cpus 16`
+and `disk-mbps 200`, a 4-vCPU sandbox gets at most 50 MB/s, even while the drive is
+otherwise idle. Base the budget on what your drive sustains, not on its peak.
+`crowdvm-node bench` prints `sustained` once the node has seen the drive fall behind
+(see [Benchmark, categories and tier](#benchmark-categories-and-tier)). Until then its
+write figure is the drive's peak, which is why the node sets no budget by itself. The
+budget covers what the sandboxes
+read and write. The node's own work for them (snapshot uploads, merges, downloads) comes
+on top.
+
+Check what one vCPU gets (budget ÷ `cpus`) before you set a low budget on a node with
+many cpus. A `small` sandbox (2 vCPUs) needs about 15 seconds to boot at 25 MB/s and
+500 IOPS, a minute at 6 MB/s and 125 IOPS, and 2 minutes at 1.5 MB/s, more with a larger
+image. Below about 1 MB/s it hits the 3-minute boot timeout. A stop gives a sandbox 2
+minutes to write out its data. What it cannot write in that time at its share is missing
+after the next resume, as after a power cut, so keep each sandbox's share well above what
+it writes. The node logs a warning at start when a 2-vCPU sandbox would get less than
+5 MB/s or 200 IOPS.
+
+The setting applies when the node restarts, to running sandboxes too. A changed `cpus`
+also needs a restart before the shares follow it.
+
 ## Network policy
 
 Sandboxes reach the internet and the CrowdVM server, but not your machine, your LAN or

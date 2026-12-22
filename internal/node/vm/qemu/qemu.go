@@ -97,6 +97,10 @@ type Options struct {
 	// "threads") override how sandbox disks are opened (Linux only; see
 	// pickDiskMode). Default: cache=none with the best AIO mode that works.
 	DiskCache, DiskAIO string
+	// DiskMBps (MB/s, reads and writes) and DiskIOPS are the disk budget of
+	// all sandboxes together (0 = unlimited). Each sandbox gets the share of
+	// it that its vCPUs are of CPUs, the vCPUs the node lent when it started.
+	DiskMBps, DiskIOPS, CPUs int
 
 	Logf func(format string, args ...any) // default: discard
 }
@@ -278,6 +282,7 @@ func New(opt Options) (*Driver, error) {
 	if d.disk, err = d.pickDiskMode(opt.DiskCache, opt.DiskAIO); err != nil {
 		return nil, err
 	}
+	d.logDiskBudget()
 	d.lazyOK = detectLazy(qimg)
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	st.inUse = d.inUse
@@ -1413,7 +1418,8 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		netdev = "stream,id=net0,server=on,addr.type=unix,addr.path=" + esc(netSock)
 		nic += fmt.Sprintf(",mac=%s,host_mtu=%d", netstack.GuestMAC, netstack.DefaultMTU)
 	}
-	drive := "file=" + esc(d.store.abs(rec.Disk)) + ",if=none,id=disk0,format=qcow2,discard=unmap,detect-zeroes=unmap" + d.disk.drive()
+	throttle := d.throttle(rec.Spec.Size.VCPU)
+	drive := "file=" + esc(d.store.abs(rec.Disk)) + ",if=none,id=disk0,format=qcow2,discard=unmap,detect-zeroes=unmap" + d.disk.drive() + throttle
 	dev := "virtio-blk-pci,drive=disk0,bootindex=1"
 	if runtime.GOOS == "linux" {
 		// A dedicated iothread: disk I/O no longer queues behind QMP and the
@@ -1433,7 +1439,7 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		"-cpu", cpu,
 		"-drive", drive,
 		"-device", dev,
-		"-drive", "file="+esc(filepath.Join(dir, "config.iso"))+",if=none,id=cfg,format=raw,readonly=on",
+		"-drive", "file="+esc(filepath.Join(dir, "config.iso"))+",if=none,id=cfg,format=raw,readonly=on"+throttle,
 		"-device", "virtio-blk-pci,drive=cfg",
 		"-netdev", netdev,
 		"-device", nic,
@@ -1785,6 +1791,7 @@ func (d *Driver) adoptAll() {
 			d.opt.Logf("qemu: WARNING: adopted VM %s still uses slirp networking until it restarts", m.id)
 		}
 		d.reconcileDisk(m, q)
+		d.rethrottle(m, q)
 		m.run = r
 		m.st.State = proto.VMStarting
 		d.opt.Logf("qemu: adopted running VM %s (pid %d)", m.id, rec.PID)

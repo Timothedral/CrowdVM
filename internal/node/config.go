@@ -48,6 +48,10 @@ type Config struct {
 	// auto: cache=none with the best AIO mode that works).
 	DiskCache string `json:"diskCache,omitempty"`
 	DiskAIO   string `json:"diskAio,omitempty"`
+	// DiskMBps (MB/s, reads and writes) and DiskIOPS: the disk budget all
+	// sandboxes share, each by its vCPU share of CPUs (0 = unlimited).
+	DiskMBps int `json:"diskMBps,omitempty"`
+	DiskIOPS int `json:"diskIops,omitempty"`
 
 	DirectHost  string `json:"directHost,omitempty"`  // LAN/Tailscale IP for direct ports
 	GuestBinary string `json:"guestBinary,omitempty"` // default: crowdvm-guest next to the executable
@@ -303,7 +307,7 @@ func (c Config) SnapshotEvery() (d time.Duration, ok bool) {
 
 // ConfigKeys lists the keys accepted by Get/Set (CLI `config get/set`).
 var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-overcommit", "disk-reserve",
-	"disk-cache", "disk-aio", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
+	"disk-cache", "disk-aio", "disk-mbps", "disk-iops", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
 	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl"}
 
 // Get returns a config value by CLI key.
@@ -329,6 +333,15 @@ func (c Config) Get(key string) (string, error) {
 		return firstNonEmpty(c.DiskCache, "auto"), nil
 	case "disk-aio":
 		return firstNonEmpty(c.DiskAIO, "auto"), nil
+	case "disk-mbps", "disk-iops":
+		n := c.DiskMBps
+		if key == "disk-iops" {
+			n = c.DiskIOPS
+		}
+		if n == 0 {
+			return "off", nil
+		}
+		return strconv.Itoa(n), nil
 	case "max-sandboxes":
 		return strconv.Itoa(c.Capacity().MaxSandboxes), nil
 	case "direct-host":
@@ -430,6 +443,18 @@ func (c *Config) Set(key, val string) error {
 		if e != nil || n < 0 {
 			return fmt.Errorf("max-sandboxes must be non-negative")
 		}
+	case "disk-mbps", "disk-iops":
+		if val == "off" {
+			val = ""
+		}
+		limit := 1_000_000 // MB/s; QEMU takes at most 1e15 B/s
+		if key == "disk-iops" {
+			limit = 1_000_000_000
+		}
+		n, e := atoiOrZero(val)
+		if e != nil || n < 0 || n > limit {
+			return fmt.Errorf("%s must be 0 to %d or off", key, limit)
+		}
 	case "direct-host":
 		if val != "" {
 			if _, e := netip.ParseAddr(val); e != nil {
@@ -496,6 +521,10 @@ func (c *Config) Set(key, val string) error {
 		} else {
 			c.DiskAIO = val
 		}
+	case "disk-mbps":
+		c.DiskMBps, _ = atoiOrZero(val)
+	case "disk-iops":
+		c.DiskIOPS, _ = atoiOrZero(val)
 	case "max-sandboxes":
 		c.MaxSandboxes, err = atoiOrZero(val)
 	case "direct-host":

@@ -122,3 +122,78 @@ func (d *Driver) probeDisk(m diskMode) error {
 	}
 	return nil
 }
+
+// throttle is the -drive suboptions that hold a sandbox's disks to its vCPU
+// share of the node's disk budget, in one throttle group per sandbox (#27).
+// The limits sit on the drive, above the block nodes, so they also cover
+// lazy chains and stay through live snapshots, block-stream and hydration.
+func (d *Driver) throttle(vcpu int) string {
+	bps, iops := d.share(vcpu)
+	s := ""
+	if bps > 0 {
+		s += fmt.Sprintf(",throttling.bps-total=%d", bps)
+	}
+	if iops > 0 {
+		s += fmt.Sprintf(",throttling.iops-total=%d", iops)
+	}
+	if s == "" {
+		return ""
+	}
+	return s + ",throttling.group=sb"
+}
+
+// share is the bytes/s and IOPS of the node's disk budget that vcpu vCPUs
+// get (0 = unlimited).
+func (d *Driver) share(vcpu int) (bps, iops int64) {
+	cpus := max(d.opt.CPUs, 1)
+	vcpu = min(max(vcpu, 1), cpus)
+	part := func(total int64) int64 {
+		if total <= 0 {
+			return 0
+		}
+		return max(1, total*int64(vcpu)/int64(cpus)) // 0 would be unlimited
+	}
+	return part(int64(d.opt.DiskMBps) * 1e6), part(int64(d.opt.DiskIOPS))
+}
+
+// logDiskBudget logs the budget at start, and warns when it is too small
+// for sandboxes to boot in reasonable time.
+func (d *Driver) logDiskBudget() {
+	if d.opt.DiskMBps <= 0 && d.opt.DiskIOPS <= 0 {
+		return
+	}
+	d.opt.Logf("qemu: sandbox disks share %d MB/s and %d IOPS by vCPU (0 = unlimited)", d.opt.DiskMBps, d.opt.DiskIOPS)
+	// Booting reads ~150 MB in ~6000 requests: below this, minutes.
+	if bps, iops := d.share(2); (bps > 0 && bps < 5e6) || (iops > 0 && iops < 200) {
+		d.opt.Logf("qemu: WARNING: a 2-vCPU sandbox gets only %d kB/s and %d IOPS of the disk budget (0 = unlimited), "+
+			"so sandboxes boot slowly and can hit the boot timeout; raise disk-mbps/disk-iops or lower cpus", bps/1000, iops)
+	}
+}
+
+// rethrottle sets an adopted VM's drives to its current share, so a node
+// restart applies a new, changed or removed budget (or cpus) to running
+// sandboxes too, not only at their next boot.
+func (d *Driver) rethrottle(m *machine, q *qmp) {
+	bps, iops := d.share(m.rec.Spec.Size.VCPU)
+	ctx, cancel := context.WithTimeout(d.ctx, 3*time.Second)
+	defer cancel()
+	var blocks []struct{ Device, Qdev string }
+	if err := q.cmd(ctx, "query-block", nil, &blocks); err != nil {
+		d.opt.Logf("qemu: %s: disk limits not updated: %v", m.id, err)
+		return
+	}
+	for _, b := range blocks {
+		if b.Device != "disk0" && b.Device != "cfg" {
+			continue
+		}
+		// By the device's QOM path: the "device" argument is deprecated,
+		// and "id" with a qdev id does not reach a virtio-blk-pci drive.
+		args := map[string]any{"id": b.Qdev, "bps": bps, "bps_rd": 0, "bps_wr": 0, "iops": iops, "iops_rd": 0, "iops_wr": 0}
+		if bps > 0 || iops > 0 {
+			args["group"] = "sb"
+		}
+		if err := q.cmd(ctx, "block_set_io_throttle", args, nil); err != nil {
+			d.opt.Logf("qemu: %s: disk limit of %s not updated: %v", m.id, b.Device, err)
+		}
+	}
+}

@@ -322,6 +322,150 @@ func TestDiskArgs(t *testing.T) {
 	}
 }
 
+// TestDiskThrottleArgs: with a node disk budget, every drive of the sandbox,
+// lazy chain or not, is held to its vCPU share in one group (issue #27).
+func TestDiskThrottleArgs(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openStore(dir, "qemu-img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.images["img"] = &imageMeta{ID: "img", File: "images/img.qcow2", Format: "qcow2"}
+	os.WriteFile(filepath.Join(dir, "images/img.qcow2"), nil, 0o644)
+	d := &Driver{store: st, accel: "kvm", opt: Options{DiskMBps: 400, DiskIOPS: 8000, CPUs: 8}}
+	rec := vmRecord{Spec: proto.VMSpec{SandboxID: "sb", Size: proto.Size{VCPU: 2}}, ImageID: "img", Disk: "disks/a.qcow2"}
+	const want = ",throttling.bps-total=100000000,throttling.iops-total=2000,throttling.group=sb"
+	drives := func() (n int) {
+		for _, v := range mustArgs(t, d, rec, "/d", 1, "", "q") {
+			if strings.HasPrefix(v, "file=") && strings.Contains(v, "if=none") {
+				n++
+				if !strings.Contains(v, want) {
+					t.Errorf("drive not throttled to its share: %s", v)
+				}
+			}
+		}
+		return n
+	}
+	if n := drives(); n != 2 { // disk0 and the config drive
+		t.Errorf("%d drives", n)
+	}
+	rec.Lazy = []lazyLayer{{ID: "s1", URL: "http://srv/s1"}}
+	drives()
+
+	for _, c := range []struct {
+		opt  Options
+		vcpu int
+		want string
+	}{
+		{Options{}, 2, ""}, // no budget: unlimited, as before
+		{Options{DiskMBps: 100, CPUs: 4}, 16, ",throttling.bps-total=100000000,throttling.group=sb"}, // never above the budget
+		{Options{DiskIOPS: 10, CPUs: 64}, 1, ",throttling.iops-total=1,throttling.group=sb"},         // never 0 (= unlimited)
+	} {
+		d.opt = c.opt
+		if got := d.throttle(c.vcpu); got != c.want {
+			t.Errorf("%+v, %d vCPU: %q, want %q", c.opt, c.vcpu, got, c.want)
+		}
+	}
+}
+
+// TestRethrottle: adopting a VM sets both of its drives, by QOM path, to the
+// current share, or takes them out of throttling when there is no budget.
+func TestRethrottle(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "q.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer l.Close()
+	calls := make(chan map[string]any, 16)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		fmt.Fprintln(c, `{"QMP":{"version":{},"capabilities":[]}}`)
+		dec := json.NewDecoder(c)
+		for {
+			var req struct {
+				Execute   string
+				Arguments map[string]any
+				ID        int
+			}
+			if dec.Decode(&req) != nil {
+				return
+			}
+			switch req.Execute {
+			case "query-block":
+				fmt.Fprintf(c, `{"return":[{"device":"disk0","qdev":"/vd0"},{"device":"cfg","qdev":"/vd1"},{"device":"pflash0","qdev":"/pf"}],"id":%d}`+"\n", req.ID)
+				continue
+			case "block_set_io_throttle":
+				calls <- req.Arguments
+			}
+			fmt.Fprintf(c, `{"return":{},"id":%d}`+"\n", req.ID)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	q, err := dialQMP(ctx, "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{id: "vm", rec: vmRecord{Spec: proto.VMSpec{Size: proto.Size{VCPU: 2}}}}
+	for _, c := range []struct {
+		opt       Options
+		bps, iops float64
+		group     any
+	}{
+		{Options{}, 0, 0, nil}, // no budget: out of throttling
+		{Options{DiskMBps: 400, DiskIOPS: 8000, CPUs: 8}, 1e8, 2000, "sb"},
+	} {
+		c.opt.Logf = t.Errorf // no update errors
+		(&Driver{ctx: ctx, opt: c.opt}).rethrottle(m, q)
+		for _, id := range []string{"/vd0", "/vd1"} {
+			var a map[string]any
+			select {
+			case a = <-calls:
+			default:
+				t.Fatalf("%+v: no call for %s", c.opt, id)
+			}
+			want := map[string]any{"id": id, "bps": c.bps, "bps_rd": 0.0, "bps_wr": 0.0, "iops": c.iops, "iops_rd": 0.0, "iops_wr": 0.0}
+			if c.group != nil {
+				want["group"] = c.group
+			}
+			if fmt.Sprint(a) != fmt.Sprint(want) {
+				t.Errorf("%+v: got %v, want %v", c.opt, a, want)
+			}
+		}
+		select {
+		case a := <-calls:
+			t.Errorf("%+v: call for another drive: %v", c.opt, a)
+		default:
+		}
+	}
+}
+
+// TestDiskBudgetLog: the node warns at start when a 2-vCPU sandbox's share
+// is too small to boot in reasonable time, and says nothing without a budget.
+func TestDiskBudgetLog(t *testing.T) {
+	for _, c := range []struct {
+		opt        Options
+		logs, warn bool
+	}{
+		{Options{CPUs: 64}, false, false},
+		{Options{DiskMBps: 400, DiskIOPS: 8000, CPUs: 8}, true, false},
+		{Options{DiskMBps: 50, CPUs: 64}, true, true},   // 1.56 MB/s
+		{Options{DiskIOPS: 4000, CPUs: 64}, true, true}, // 125 IOPS
+	} {
+		var logs []string
+		c.opt.Logf = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+		(&Driver{opt: c.opt}).logDiskBudget()
+		if len(logs) > 0 != c.logs || strings.Contains(strings.Join(logs, "\n"), "WARNING") != c.warn {
+			t.Errorf("%+v: %q", c.opt, logs)
+		}
+	}
+}
+
 // fakeQMP serves one QMP connection: greeting, scripted replies, events.
 func TestQMP(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "q.sock")

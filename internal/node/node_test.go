@@ -552,6 +552,32 @@ func TestDiskModeConfig(t *testing.T) {
 	}
 }
 
+func TestDiskBudgetConfig(t *testing.T) {
+	c, _ := LoadConfig(t.TempDir())
+	if v, _ := c.Get("disk-mbps"); v != "off" {
+		t.Fatalf("default disk-mbps %q", v)
+	}
+	if c.Set("disk-mbps", "200") != nil || c.Set("disk-iops", "4000") != nil || c.DiskMBps != 200 || c.DiskIOPS != 4000 {
+		t.Fatalf("set: %+v", c)
+	}
+	if v, _ := c.Get("disk-iops"); v != "4000" {
+		t.Fatalf("disk-iops %q", v)
+	}
+	if c.Set("disk-mbps", "-1") == nil || c.Set("disk-iops", "fast") == nil ||
+		c.Set("disk-mbps", "2000000000") == nil || c.Set("disk-iops", "2000000000") == nil {
+		t.Fatal("bad values accepted")
+	}
+	if c.DiskMBps != 200 || c.DiskIOPS != 4000 {
+		t.Fatalf("rejected values changed the budget: %+v", c)
+	}
+	if c.Set("disk-mbps", "1000000") != nil || c.Set("disk-iops", "1000000000") != nil {
+		t.Fatal("largest values refused")
+	}
+	if c.Set("disk-mbps", "off") != nil || c.Set("disk-iops", "0") != nil || c.DiskMBps != 0 || c.DiskIOPS != 0 {
+		t.Fatalf("reset: %+v", c)
+	}
+}
+
 func TestNetConfig(t *testing.T) {
 	c, _ := LoadConfig(t.TempDir())
 	if v, _ := c.Get("net"); v != "netstack" {

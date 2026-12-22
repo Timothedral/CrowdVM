@@ -208,7 +208,11 @@ per-command cgroups under the delegated transient unit
   the real binary in the data dir at node start; page cache when the filesystem
   refuses O_DIRECT; node `disk-cache`/`disk-aio`), the same on every file node
   of a lazy chain, with a dedicated iothread for the disk: a host-wide dirty
-  page backlog stalled every VM and the host (#21). **Stop** (Boat order) = guest prepare-stop
+  page backlog stalled every VM and the host (#21). Node `disk-mbps`/`disk-iops`
+  (default off) is a disk budget for all VMs: each VM's drives share one QEMU
+  throttle group at its vCPU share of `cpus`, set on the drives (BlockBackend),
+  so it holds over lazy chains and live snapshot, block-stream and hydration;
+  adoption re-applies the current share with `block_set_io_throttle` (#27). **Stop** (Boat order) = guest prepare-stop
   (pre-stop hook `~/.crowdvm/pre-stop`|`~/.boat/pre-stop`, `docker stop`,
   cleanup, sync, fsfreeze) → the node forwards the guest's last events (drains
   the event stream until idle) → QMP `stop` + `quit`: **no OS shutdown**, other

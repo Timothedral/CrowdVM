@@ -40,7 +40,7 @@ func TestE2ELazy(t *testing.T) {
 	signer, _ := ssh.NewSignerFromKey(priv)
 	sshPub, _ := ssh.NewPublicKey(pub)
 	e := &e2e{t: t, signer: signer, pub: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))}
-	e.opt = Options{DataDir: dataDir, GuestBinary: bin, BootTimeout: 3 * time.Minute, Logf: t.Logf}
+	e.opt = Options{DataDir: dataDir, GuestBinary: bin, BootTimeout: 3 * time.Minute, DiskMBps: 800, DiskIOPS: 40000, CPUs: 4, Logf: t.Logf}
 	var err error
 	if e.d, err = New(e.opt); err != nil {
 		t.Fatal(err)
@@ -100,6 +100,7 @@ func TestE2ELazy(t *testing.T) {
 		t.Fatal("no lazy reads")
 	}
 	e.wantDirectIO("b")
+	e.wantThrottled("b")
 	// Live snapshot while lazy, then more writes.
 	if s2, err := e.d.Snapshot(ctx, "b", "s2"); err != nil || s2.ParentID != "s1" {
 		t.Fatalf("lazy live snapshot: %+v %v", s2, err)
@@ -121,6 +122,7 @@ func TestE2ELazy(t *testing.T) {
 		t.Fatalf("reads still go over http after Hydrated: %d -> %d", before, after)
 	}
 	e.wantDirectIO("b") // the blockdev-add'ed local layers too
+	e.wantThrottled("b")
 	// Recover (relaunch) and stop: plain local chain from the headers.
 	if err := e.d.Restart(ctx, "b"); err != nil {
 		t.Fatal(err)

@@ -119,6 +119,15 @@ once and goes on hosting. Add the polkit rule from [Node owners](node-owners.md#
 (it takes effect within 10 minutes), or mask sleep on a server that should never
 sleep: `sudo systemctl mask sleep.target`.
 
+**A sandbox's disk is slower than the node's drive.** The node owner may have set a disk
+budget (`disk-mbps`, `disk-iops`). Each sandbox gets the share of it that its vCPUs are
+of the node's, so a larger size gets more.
+
+**Sandboxes fail with "boot timeout" on a node with a disk budget.** Each sandbox's share
+of `disk-mbps`/`disk-iops` is too small to read its system in time. The node warns
+about this at start. Raise the budget, set it to `off` or lower `cpus`, then restart
+the node ([Capacity](node-owners.md#capacity)).
+
 **My disk is rated "low" although the benchmark wrote fast.** The node saw writes
 wait on the disk for a whole minute and rates it by the rate it wrote then
 (`sustained` in `crowdvm-node bench`), or the disk's flushes took long (`flush p99`).
