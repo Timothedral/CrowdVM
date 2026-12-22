@@ -338,6 +338,7 @@ func TestMachineFailedAfterNodeReturnBootsAgain(t *testing.T) {
 	env.WaitState(key, id, "ready")
 	node.Disconnect()
 	env.WaitState(key, id, "error")
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // as during its boot
 	// The machine's boot did not come up (its guest never answered), so the
 	// reconnect does not bring the sandbox back: a guest-ready report won
 	// the race against the failure event under load, and the failure was
@@ -401,6 +402,7 @@ func TestReconnectSweepRebootsBootTimeout(t *testing.T) {
 	env.WaitState(key, id, "ready")
 	node.Disconnect()
 	env.WaitState(key, id, "error")
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // as during its boot
 	node.SetVMState(id, proto.VMError, false, "boot timeout: guest agent not healthy after 3m0s")
 	if err := node.Connect(); err != nil {
 		t.Fatal(err)

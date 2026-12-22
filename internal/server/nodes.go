@@ -1013,16 +1013,12 @@ func (s *Server) afterNodeConnect(ctx context.Context, c *NodeConn) {
 		cancel()
 		var ne *NodeError
 		switch {
-		case err == nil && st.State == proto.VMError && strings.HasPrefix(st.Error, "boot timeout"):
-			// A boot that never came up holds nothing newer: boot it again,
-			// as the failure event does. Whichever of the two arrives first
-			// decides, so both must (bugs-r8-opus 2).
-			s.restartLostMachine(id, c.ID)
 		case err == nil && st.State == proto.VMError:
-			// The machine did not survive the node's restart: say so instead
-			// of node_offline (opus-22 m3); recover keeps its disk.
-			_, _ = s.DB.Exec(`UPDATE sandboxes SET error=?, health_reason='machine_error' WHERE id=? AND state='error' AND error='node_offline'`,
-				"machine_error: "+firstNonEmpty(st.Error, "the machine stopped while its node was offline"), id)
+			// As the failure event does: whichever of the two arrives first
+			// decides (bugs-r8-opus 2).
+			if sb, err := s.SandboxByID(id); err == nil && sb.NodeID == c.ID {
+				s.failedWhileAway(sb, st.Error)
+			}
 		case err == nil:
 			if st.SandboxID == "" {
 				st.SandboxID = id
@@ -1055,6 +1051,21 @@ func (s *Server) chainTip(sb *Sandbox) string {
 		}
 	}
 	return sb.HeadSnapshotID
+}
+
+// failedWhileAway: node_offline sandbox sb's node is back and says that its
+// machine failed. A boot that never came up (a lazy boot whose chain reads
+// broke while the node was down) holds nothing newer: boot it again. Any other
+// machine keeps its disk for resume and recover, also one with a "boot
+// timeout": the node waits for the guest too after it took a running machine
+// over (its daemon restarted) and after a reboot.
+func (s *Server) failedWhileAway(sb *Sandbox, msg string) {
+	if strings.HasPrefix(msg, "boot timeout") && !workOnNode(sb) {
+		s.restartLostMachine(sb.ID, sb.NodeID)
+		return
+	}
+	_, _ = s.DB.Exec(`UPDATE sandboxes SET error=?, health_reason='machine_error' WHERE id=? AND state='error' AND error='node_offline'`,
+		"machine_error: "+firstNonEmpty(msg, "the machine stopped while its node was offline"), sb.ID)
 }
 
 // restartLostMachine (opus-22 m3): a node_offline sandbox whose node came

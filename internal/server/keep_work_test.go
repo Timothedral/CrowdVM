@@ -232,6 +232,41 @@ func waitError(env *servertest.Env, id, prefix string) {
 	})
 }
 
+// The node was away and its daemon restarted, so it waited for the guest of
+// the running machine again and gave up: "boot timeout" of a machine that was
+// in use. Its disk stays, and a resume goes on from it.
+func TestBootTimeoutAfterNodeReturnKeepsTheWork(t *testing.T) {
+	for _, event := range []bool{false, true} { // told by the sweep of the reconnect, or by the failure event
+		env, a, b, id, save := awayEnv(t, servertest.NodeOptions{})
+		key := env.AdminKey
+		env.S.Cfg.NodeLostGrace = time.Minute
+		const msg = "boot timeout: guest agent not healthy after 3m0s"
+		a.Disconnect()
+		env.WaitState(key, id, "error")
+		if event {
+			a.SetVMState(id, proto.VMRunning, false, "")
+		} else {
+			a.SetVMState(id, proto.VMError, false, msg)
+		}
+		if err := a.Connect(); err != nil {
+			t.Fatal(err)
+		}
+		if event {
+			time.Sleep(200 * time.Millisecond)
+			a.SetVMState(id, proto.VMError, false, msg)
+		}
+		waitError(env, id, "machine_error: boot timeout")
+		if _, ok := a.VM(id); !ok || bootsOf(a) != 1 || bootsOf(b) != 0 {
+			t.Fatalf("event=%v: the machine is gone: %v", event, a.Calls())
+		}
+		env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+		env.WaitState(key, id, "ready")
+		if h := head(env, id); h == save || h == "" {
+			t.Fatalf("event=%v: went back to the old save", event)
+		}
+	}
+}
+
 func bootsOf(n *servertest.FakeNode) (k int) {
 	for _, c := range n.Calls() {
 		if c == "POST /v1/vms" {
