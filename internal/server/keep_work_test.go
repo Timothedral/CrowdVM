@@ -85,6 +85,32 @@ func TestHalfFinishedStopIsFinished(t *testing.T) {
 	}
 }
 
+// The node died in a stop and came back with the machine off: the next attempt
+// saves its disk. It used to ask for a live save first, and gave the stop up
+// when that failed.
+func TestStopGoesOnWithoutTheMachine(t *testing.T) {
+	env, a, _, id, save := awayEnv(t, servertest.NodeOptions{})
+	key := env.AdminKey
+	a.DieOnNext("POST /v1/vms/" + id + "/stop")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.Eventually("the node is gone", func() bool { return env.S.NodeConn(a.ID) == nil })
+	a.SetVMState(id, proto.VMError, false, "qemu not running after node restart")
+	for range 1000 {
+		a.RefuseNext("POST /v1/vms/"+id+"/snapshot", 500, map[string]any{"error": "vm not running"})
+	}
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.Eventually("the stop ends", func() bool {
+		_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)
+		env.S.Reap()
+		return env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state") == "archived"
+	})
+	if h := head(env, id); h == save || h == "" {
+		t.Fatal("the stop kept the old save, not the disk")
+	}
+}
+
 func TestLostBootAnswerKeepsTheMachine(t *testing.T) {
 	for _, used := range []bool{true, false} {
 		env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
