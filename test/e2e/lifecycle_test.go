@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -630,8 +631,10 @@ func testDeployAfterMerge(t *testing.T, c *cluster) {
 // direction the test can slow down, so that an upload race does not depend
 // on how busy the machine's disk is. One per cluster, closed on teardown.
 type nodeLink struct {
-	l    net.Listener
-	rate atomic.Int64 // node→server bytes per second; 0: full speed
+	l     net.Listener
+	rate  atomic.Int64 // node→server bytes per second; 0: full speed
+	down  atomic.Bool
+	conns sync.Map // the open net.Conn of nodes
 }
 
 func (c *cluster) nodeLink(t testing.TB) *nodeLink {
@@ -653,6 +656,14 @@ func (k *nodeLink) url() string { return "http://" + k.l.Addr().String() }
 func (k *nodeLink) slow(t testing.TB) { k.rate.Store(16 << 20); t.Cleanup(k.full) }
 func (k *nodeLink) full()             { k.rate.Store(0) }
 
+// cut closes the link's connections and refuses new ones until cut(false).
+func (k *nodeLink) cut(down bool) {
+	k.down.Store(down)
+	if down {
+		k.conns.Range(func(c, _ any) bool { c.(net.Conn).Close(); return true })
+	}
+}
+
 func (k *nodeLink) serve(target string) {
 	for {
 		in, err := k.l.Accept()
@@ -661,6 +672,11 @@ func (k *nodeLink) serve(target string) {
 		}
 		go func() {
 			defer in.Close()
+			k.conns.Store(in, nil)
+			defer k.conns.Delete(in)
+			if k.down.Load() {
+				return
+			}
 			out, err := net.Dial("tcp", target)
 			if err != nil {
 				return
