@@ -310,3 +310,22 @@ func TestDownloadHasToFitBelowTheLimit(t *testing.T) {
 	env.StartNode(servertest.NodeOptions{Name: "c"}).SetDisk(24, 60)
 	env.WaitState(key, id, "ready")
 }
+
+// Its machine is lost and it starts on another node: the layer that had to wait
+// is what that boot needs.
+func TestBootBringsItsWaitingLayer(t *testing.T) {
+	env, a, id := smallServerDrive(t)
+	key := env.AdminKey
+	b := env.StartNode(servertest.NodeOptions{Name: "b"})
+	l := waitingLayer(t, env, a, id)
+	a.SetVMState(id, proto.VMError, false, "qemu exited")
+	env.WaitState(key, id, "error")
+	a.DropVM(id)
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", map[string]any{"placement": map[string]any{"node": "b"}}); r.Status != 202 {
+		t.Fatalf("resume: %s", r)
+	}
+	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.state", 15*time.Second, "ready")
+	if !stored(env, l)() || !b.HasSnapshot(l) {
+		t.Fatalf("booted without %s", l)
+	}
+}
