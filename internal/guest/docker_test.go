@@ -201,8 +201,8 @@ func TestDockerBackAfterFailedStop(t *testing.T) {
 // A stop tried again while the containers of the failed one are still being
 // started must not take what runs then for the list.
 func TestDockerRecordKeptByARepeatedStop(t *testing.T) {
-	e := newEnv(t, proto.GuestConfig{})
 	d := fakeDocker(t, "c1 true db\nc2 true web\n")
+	e := newEnv(t, proto.GuestConfig{})
 	e.mustOK("POST", "/v1/internal/prepare-stop", nil)
 	down := filepath.Join(d, "down")
 	os.WriteFile(down, nil, 0o644)
@@ -224,8 +224,8 @@ func TestDockerRecordKeptByARepeatedStop(t *testing.T) {
 func TestPrepareStopUndoneAfterTheFreeze(t *testing.T) {
 	for name, gone := range map[string]bool{"caller gone": true, "no thaw": false} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, proto.GuestConfig{})
 			d := fakeDocker(t, "c1 true db\n")
+			e := newEnv(t, proto.GuestConfig{})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			e.a.frz.mounts = func() []string {
