@@ -15,7 +15,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -161,7 +163,7 @@ func (s *Server) tryPlace(id string) bool {
 		exclude = "" // the evacuation is over: its node may take it again (bugs-r13-opus 10)
 	}
 	req := schedReq{Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(chainFrom), ImageID: sb.ImageID, Exclude: exclude, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
-	req.Resume, req.Refused = pb.Kind == proto.BootResume, pb.Refused
+	req.Resume, req.Refused, req.Waiting = pb.Kind == proto.BootResume, pb.Refused, true
 	var placeErr error
 	if pb.Prefer != "" {
 		req.Only = pb.Prefer
@@ -170,6 +172,9 @@ func (s *Server) tryPlace(id string) bool {
 	}
 	if pb.Prefer == "" || placeErr != nil {
 		_, placeErr = s.placeSandbox(id, pb.State, req)
+	}
+	if errors.Is(placeErr, errInUse) {
+		return false
 	}
 	if placeErr != nil {
 		if store.Now() > pb.Deadline {
@@ -217,13 +222,17 @@ func (s *Server) continueBoot(sb *Sandbox, nodeID string) {
 	}
 	pb := bootIn(sb, "boot") // missing: an older server, or one killed right after the placement
 	switch {
-	case sb.FirstBootDone && sb.HeadSnapshotID != "" && (pb == nil || workOnNode(sb)):
+	// Also when it is about an older boot (0.1.4 ran in between and does not
+	// write it): never start below the last save.
+	case sb.FirstBootDone && sb.HeadSnapshotID != "" && (pb == nil || workOnNode(sb) || !slices.Contains(s.snapshotChain(pb.Parent), sb.HeadSnapshotID)):
 		pb = &pendingBoot{Kind: proto.BootResume, Parent: s.chainTip(sb)}
+		s.wentBack(sb, pb.Parent)
 	case pb == nil:
 		s.failSandbox(sb.ID, "machine_lost: the server restarted before this sandbox started; resume it to start it again")
 		return
 	}
-	pb.Prefer, pb.Cleanup, pb.Reason = nodeID, nodeID, "server_restarted"
+	pb.Prefer, pb.Cleanup, pb.Reason = nodeID, nodeID, firstNonEmpty(pb.Reason, "server_restarted")
+	s.closeRun(sb.ID) // it has no machine while it waits
 	s.queueBoot(sb.ID, *pb)
 	s.Log.Info("continuing a boot that a server restart cut off", "sandbox", sb.ID, "node", nodeID)
 }

@@ -1086,11 +1086,22 @@ func (s *Server) restartLostMachine(id, nodeID string) {
 	}
 	tip := s.chainTip(sb)
 	s.queueBoot(id, pendingBoot{Kind: proto.BootResume, Parent: tip, Prefer: nodeID, Cleanup: nodeID, Reason: "machine_lost"})
-	if sn, err := s.SnapshotByID(tip); err == nil && workOnNode(sb) {
-		s.notifySandbox(sb, "went_back", "warning", time.Minute, "Sandbox went back to its last save",
-			"The machine of "+sb.Name+" was lost on its node, so it starts again from its save of "+clockDay(store.T(sn.CreatedAt))+". Work since then is lost.")
-	}
+	s.wentBack(sb, tip)
 	s.Log.Info("restarting a sandbox whose node came back without its machine", "sandbox", id, "node", nodeID)
+}
+
+// wentBack tells the owner of sb, as it was before, that its machine was lost
+// with work on it: it goes on from the save tip.
+func (s *Server) wentBack(sb *Sandbox, tip string) {
+	if !workOnNode(sb) {
+		return
+	}
+	title, msg := "Sandbox lost its work", "The machine of "+sb.Name+" was lost on its node. It was never saved, so its work is lost."
+	if sn, err := s.SnapshotByID(tip); err == nil {
+		title = "Sandbox went back to its last save"
+		msg = "The machine of " + sb.Name + " was lost on its node, so it goes on from its save of " + clockDay(store.T(sn.CreatedAt)) + ". Work since then is lost."
+	}
+	s.notifySandbox(sb, "went_back", "warning", time.Minute, title, msg)
 }
 
 // ---------------------------------------------------------------------------

@@ -69,14 +69,17 @@ func (s *Server) clearSandboxErrorNotice(id string) {
 		OR NOT EXISTS (SELECT 1 FROM stops st WHERE st.id=b.stop_id AND st.status='failing') AND notices.kind IN ('stop_failing','stop_failing_warning')))`, id, id)
 }
 
+// nodeBackGrace: a node that is back gets this long to save its disks.
+var nodeBackGrace = time.Hour
+
 // awaitsNode: the disk of sb could not be saved yet: the node is away, or back
-// for less than an hour. No stop is forced meanwhile.
+// for less than nodeBackGrace. No stop is forced meanwhile.
 func (s *Server) awaitsNode(sb *Sandbox) bool {
 	if !s.newerOnNode(sb) || s.nodeLost(sb) {
 		return false
 	}
 	c := s.nodes.get(sb.NodeID)
-	return c == nil || time.Since(c.connectedAt) < time.Hour
+	return c == nil || time.Since(c.connectedAt) < nodeBackGrace
 }
 
 // reapHolds runs from the reaper.
@@ -139,6 +142,9 @@ func (s *Server) reapHolds() {
 		sb, err := s.SandboxByID(x.sb)
 		if err != nil {
 			continue
+		}
+		if c := s.nodes.get(sb.NodeID); c != nil { // 3 days of attempts, not of waiting for the node
+			x.req = max(x.req, c.connectedAt.UnixMilli())
 		}
 		switch {
 		case s.awaitsNode(sb):

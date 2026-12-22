@@ -272,7 +272,7 @@ type bootOpts struct {
 }
 
 func (s *Server) startBoot(sb *Sandbox, o bootOpts) {
-	_ = s.SetSandboxExtra(sb.ID, "boot", pendingBoot{Run: s.startedAt, Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: o.Parent, LiveFrom: o.LiveFrom, State: sb.State})
+	_ = s.SetSandboxExtra(sb.ID, "boot", pendingBoot{Run: s.startedAt, Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: o.Parent, LiveFrom: o.LiveFrom, State: sb.State, Reason: map[bool]string{true: "evacuated"}[o.Evacuated]})
 	s.Go(func(ctx context.Context) {
 		if err := s.boot(ctx, sb.ID, o); err != nil {
 			if ctx.Err() != nil {
@@ -304,7 +304,7 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 		return true
 	}
 	state := sb.State
-	if nf.offline && sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID == nf.node && sb.Extra["neverUp"] != nil {
+	if nf.offline && !o.FailFast && sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID == nf.node && sb.Extra["neverUp"] != nil {
 		// The server noticed the node's death first: the boot never ran, so
 		// it is placed again rather than left in error. Not when only the
 		// answer got lost: the guest was up and may hold work.
@@ -1039,6 +1039,11 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	if reason != "evacuated" && sb.Extra["evacuateFrom"] != nil {
 		_ = s.SetSandboxExtra(sb.ID, "evacuateFrom", nil)
 	}
+	// The same for a resume that waited for an earlier stop, unless that stop
+	// is only forced now.
+	if reason != "evacuated" && reason != "stop_failing_3_days" && sb.Extra["resumeAfterStop"] != nil {
+		_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", nil)
+	}
 	if sb.State == api.StateArchiving && sb.StopID != "" {
 		o, err := s.stopByID(sb.StopID)
 		if err == nil && force && !o.Forced {
@@ -1069,6 +1074,9 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 		return nil, ErrD(409, "sandbox_not_ready", "The sandbox was cancelled before it ever ran; there is nothing to stop. Resume it to try again, or delete it.", map[string]any{"retryable": false, "state": sb.State})
 	}
 	if sb.State == api.StateArchived {
+		if force && s.chainReachable(s.snapshotChain(sb.HeadSnapshotID)) != nil {
+			s.fallBackToStoredHead(sb) // its last layer is on a node that is away
+		}
 		if sb.StopID != "" {
 			if o, err := s.stopByID(sb.StopID); err == nil {
 				return o, nil
@@ -1086,7 +1094,7 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	// disk may hold work the stop is retried, and waits for the node (sonnet-21);
 	// --force, or removing the node, ends it at once with the last snapshot.
 	errored := sb.State == api.StateError && sb.Error != "node_offline"
-	if errored && !workOnNode(sb) {
+	if errored && !s.newerOnNode(sb) {
 		force = true
 	}
 	if reason != "" {
@@ -1419,6 +1427,9 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 				return
 			}
 			s.finishStop(sb, op, "", true) // machine already gone: keep the last snapshot
+			if !op.Forced {
+				s.wentBack(sb, sb.HeadSnapshotID)
+			}
 			return
 		}
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_status='failed' WHERE id=?`, sbID)
@@ -1651,7 +1662,7 @@ func (s *Server) handleStop(c *Ctx) error {
 			return Err(403, "owner_only", "Only the creator (or the organization owner) can run a stop that deletes data.")
 		}
 	}
-	if req.Force && s.savedAt(sb) == 0 { // nothing to resume from afterwards
+	if req.Force && sb.SnapshotsEnabled && s.savedAt(sb) == 0 { // nothing to resume from afterwards
 		if err := s.nodeAway(sb); err != nil {
 			return err
 		}

@@ -52,3 +52,27 @@ func (s *Server) NodeLost(id string) bool {
 
 // ResumePendingStops: what the server does with unfinished stops at its start.
 func (s *Server) ResumePendingStops() { s.resumePendingStops() }
+
+// SetNodeBackGrace sets nodeBackGrace and returns the restore function (tests;
+// call before servertest.New).
+func SetNodeBackGrace(d time.Duration) func() {
+	old := nodeBackGrace
+	nodeBackGrace = d
+	return func() { nodeBackGrace = old }
+}
+
+// HoldPlacement keeps every placement waiting until release.
+func (s *Server) HoldPlacement() (release func()) {
+	s.schedMu.Lock()
+	return s.schedMu.Unlock
+}
+
+// TryPlace is one attempt to place the waiting sandbox id.
+func (s *Server) TryPlace(id string) bool { return s.tryPlace(id) }
+
+// LoseFailFastAnswer is LoseBootAnswer of a boot with failFast.
+func (s *Server) LoseFailFastAnswer(id string) {
+	if sb, err := s.SandboxByID(id); err == nil {
+		s.requeueBoot(id, bootOpts{Kind: "resume", FailFast: true}, &nodeFullError{parent: sb.HeadSnapshotID, node: sb.NodeID, offline: true})
+	}
+}
