@@ -409,7 +409,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 	if o.Cleanup != "" {
 		if c := s.nodes.get(o.Cleanup); c != nil {
 			cctx, cancel := context.WithTimeout(ctx, time.Minute)
-			_ = c.Do(cctx, "DELETE", "/v1/vms/"+id, nil, nil)
+			removeOldVM(cctx, c, id)
 			cancel()
 		}
 	}
@@ -554,7 +554,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 		// A machine of this sandbox is already there: an earlier POST the
 		// node served late (bugs-r2-opus 2), or one left behind. It may not
 		// run this boot's disk, so it goes and the boot runs once more.
-		_ = node.Do(cctx, "DELETE", "/v1/vms/"+id, nil, nil)
+		removeOldVM(cctx, node, id)
 		st = proto.VMStatus{}
 		err = node.Do(cctx, "POST", "/v1/vms", vs, &st)
 	}
@@ -693,6 +693,17 @@ var vmStarts sync.Map
 // and it must not fail that boot.
 var vmFailures sync.Map
 
+// removingVMs: per node and sandbox, a boot removes the machine before it. The
+// node may report that one as running until it is gone; it is as good as failed.
+var removingVMs sync.Map
+
+func removeOldVM(ctx context.Context, c *NodeConn, id string) {
+	key := c.ID + "/" + id
+	removingVMs.Store(key, struct{}{})
+	defer removingVMs.Delete(key)
+	_ = c.Do(ctx, "DELETE", "/v1/vms/"+id, nil, nil)
+}
+
 func failureSeen(nodeID string, st proto.VMStatus) {
 	if st.State == proto.VMError && !st.StartedAt.IsZero() {
 		vmFailures.Store(nodeID+"/"+st.SandboxID, st.StartedAt)
@@ -721,6 +732,12 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 	}
 	sb, err := s.SandboxByID(st.SandboxID)
 	if err == nil && sb.starting() && (st.State == proto.VMRunning || st.State == proto.VMStarting) {
+		if _, old := removingVMs.Load(nodeID + "/" + sb.ID); old {
+			if !st.StartedAt.IsZero() {
+				vmFailures.Store(nodeID+"/"+sb.ID, st.StartedAt)
+			}
+			return
+		}
 		if seen, ok := vmFailures.Load(nodeID + "/" + sb.ID); ok && st.StartedAt.Equal(seen.(time.Time)) {
 			return // written before the failure that led to this boot, read after it: that machine is dead
 		}

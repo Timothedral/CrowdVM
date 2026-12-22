@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crowdvm/crowdvm/internal/proto"
 	"github.com/crowdvm/crowdvm/internal/server"
 	"github.com/crowdvm/crowdvm/internal/server/servertest"
 )
@@ -60,6 +61,30 @@ func TestScrubEndsAfterRequeue(t *testing.T) {
 		if state != "provisioning" || on != "" || !queued || !scrub {
 			t.Errorf("scrub fails %v: state %s, node %q, queued %v, scrub pending %v", fails, state, on, queued, scrub)
 		}
+	}
+}
+
+// A queued boot goes to the node that came back with the machine of the lost
+// one, before that node's first report. Reports while the boot removes that
+// machine do not make the sandbox ready: the boot would stop there and leave it
+// without a machine.
+func TestReportOfMachineTheBootRemoves(t *testing.T) {
+	env := servertest.New(t)
+	node := env.StartNode(servertest.NodeOptions{HeartbeatInterval: time.Hour, RemoveDelay: 500 * time.Millisecond})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	old, _ := node.VM(id)
+	if _, err := env.S.DB.Exec(`UPDATE sandboxes SET state='provisioning', node_id=NULL, extra=json_set(extra,'$.pendingBoot',json_object('kind','create','firstBoot',json('true'),'cleanup',?,'state','provisioning','deadline',?)) WHERE id=?`,
+		node.ID, time.Now().Add(time.Hour).UnixMilli(), id); err != nil {
+		t.Fatal(err)
+	}
+	env.Eventually("the boot removes the old machine", func() bool { return node.Called("DELETE /v1/vms/" + id) })
+	env.S.ReconcileVMNow(node.ID, old) // the node lists it until it is gone
+	time.Sleep(1200 * time.Millisecond)
+	r := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil)
+	if st, ok := node.VM(id); !ok || st.State != proto.VMRunning || bootsOf(node) != 2 || r.Str("sandbox.state") != "ready" {
+		t.Fatalf("sandbox %s with machine %v (%s) after %d boots", r.Str("sandbox.state"), ok, st.State, bootsOf(node))
 	}
 }
 
