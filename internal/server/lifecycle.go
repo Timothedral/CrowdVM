@@ -1433,10 +1433,10 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 				s.finishStop(sb, op, snapID, false)
 				return
 			}
-			s.finishStop(sb, op, "", true) // machine already gone: keep the last snapshot
-			if !op.Forced {
+			if !op.Forced { // first: whoever sees the end of the stop finds the reason too
 				s.wentBack(sb, sb.HeadSnapshotID)
 			}
+			s.finishStop(sb, op, "", true) // machine already gone: keep the last snapshot
 			return
 		}
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_status='failed' WHERE id=?`, sbID)
