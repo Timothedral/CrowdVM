@@ -85,6 +85,8 @@ type Agent struct {
 	mu    sync.Mutex
 	procs map[int]*proc // detached commands by processId (pid)
 
+	startMu sync.Mutex // one start with a key at a time (startOnce)
+
 	sshReady   chan struct{} // closed once SSH host keys exist (this boot)
 	clonesDone chan struct{} // closed once this boot's repo clones ran (LIFE-009)
 	clonesOnce sync.Once

@@ -36,9 +36,9 @@ idempotent across agent restarts), `agents/` (integrated agents).
 
 | Endpoint | Notes |
 |---|---|
-| `POST /v1/commands` | `{command, cwd?, timeoutSeconds? (1-600, default 30), detached?, stream?, env?}`. Sync → `command.finished`; `stream:true` → NDJSON `started`/`stdout`/`stderr`/`exit`/`error`; `detached:true` → `command.started` (`processId` = pid, no time limit). `env` is a CrowdVM extension. A sync command does not wait for background children (`cmd &`). |
+| `POST /v1/commands` | `{command, cwd?, timeoutSeconds? (1-600, default 30), detached?, stream?, env?}`. Sync → `command.finished`; `stream:true` → NDJSON `started`/`stdout`/`stderr`/`exit`/`error`; `detached:true` → `command.started` (`processId` = pid, no time limit); with `startKey` a repeated request gets the command of the first one, and `start-<key>` works as `{processId}` (unknown key: 404 `start_not_found`). `env` is a CrowdVM extension. A sync command does not wait for background children (`cmd &`). |
 | `GET /v1/commands/{processId}` | `command.status`; `tailBytes`, or `stdoutOffset`/`stderrOffset` (+ `*NextOffset`, `more`). Also returns `commandId`. |
-| `GET /v1/commands/{processId}/stream` | NDJSON attach: `attached`, `stdout`/`stderr` (+`nextOffset`), `heartbeat` (15 s idle), `exit`, `reconnect` (after 10 min). |
+| `GET /v1/commands/{processId}/stream` | NDJSON attach: `attached`, `stdout`/`stderr` (+`nextOffset`), `heartbeat` (15 s idle), `exit` (+`commandId`, `timedOut`, `oomKilled`, `cwd`, times), `reconnect` (after 10 min). |
 | `DELETE /v1/commands/{processId}` | SIGTERM to the process group, SIGKILL after 5 s → `command.stopped` with the record. |
 | `GET /v1/command-history` | `mode` (`sync,stream,detached,process,commands`), `q`, `limit` (1-100), `cursor` → `{commands, nextCursor}` newest first. |
 | `GET /v1/command-history/{commandId}` | `command.info` |
