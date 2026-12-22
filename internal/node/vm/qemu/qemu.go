@@ -35,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/crowdvm/crowdvm/internal/api"
 	"github.com/crowdvm/crowdvm/internal/node/bench"
 	"github.com/crowdvm/crowdvm/internal/node/vm"
 	"github.com/crowdvm/crowdvm/internal/node/vm/netstack"
@@ -485,15 +486,17 @@ func (d *Driver) freeze(m *machine, snapID string) (proto.SnapshotRef, error) {
 	if err != nil {
 		return ref, err
 	}
+	d.store.retireMerged(ref)
 	d.mu.Lock()
 	m.rec.Disk, m.rec.Parent = "", snapID // the disk now belongs to the store
 	d.mu.Unlock()
 	return ref, nil
 }
 
-// addLayer records the frozen overlay rel as snapshot snapID, then erases
-// the periodic layers it merged away (qemu flushed its data before: the
-// stream or rebase finished and the overlay was switched or closed).
+// addLayer records the frozen overlay rel as snapshot snapID. The caller may
+// then erase the periodic layers it merged away (retireMerged; qemu flushed
+// its data before: the stream or rebase finished and the overlay was
+// switched or closed).
 func (d *Driver) addLayer(sandboxID, snapID, rel, parent, imageID string, level int, supersedes []string, periodic bool) (proto.SnapshotRef, error) {
 	p := d.store.abs(rel)
 	info, err := d.store.info(p)
@@ -502,11 +505,7 @@ func (d *Driver) addLayer(sandboxID, snapID, rel, parent, imageID string, level 
 	}
 	os.Chmod(p, 0o444)
 	ref := proto.SnapshotRef{ID: snapID, ParentID: parent, ImageID: imageID, SizeBytes: fileSize(p), CreatedAt: time.Now().UTC(), Supersedes: supersedes, SandboxID: sandboxID}
-	if err := d.store.addSnapshot(ref, rel, info.VirtualSize, level, periodic); err != nil {
-		return ref, err
-	}
-	d.store.retireMerged(ref)
-	return ref, nil
+	return ref, d.store.addSnapshot(ref, rel, info.VirtualSize, level, periodic)
 }
 
 // mergePlan is the tiered chain compaction policy. levels are the levels
@@ -673,6 +672,9 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 	}
 	d.mu.Unlock()
 	d.saveRec(m)
+	if err == nil { // after vm.json names the new overlay: erasing is slow on a busy disk
+		d.store.retireMerged(ref)
+	}
 	return ref, err
 }
 
@@ -1873,7 +1875,9 @@ func (d *Driver) dialAdopt(rec vmRecord, ours bool) (*qmp, error) {
 }
 
 // reconcileDisk fixes vm.json when the node died between a live snapshot and
-// recording it: qemu's active overlay is the truth.
+// recording it: qemu's active overlay is the truth. The frozen layer keeps
+// its snapshot id, or gets one: the server refuses every later snapshot that
+// builds on a hidden layer. Nothing is erased here, as not all VMs are known.
 func (d *Driver) reconcileDisk(m *machine, q *qmp) {
 	var blocks []struct {
 		Device   string `json:"device"`
@@ -1894,8 +1898,18 @@ func (d *Driver) reconcileDisk(m *machine, q *qmp) {
 		if err != nil {
 			return
 		}
-		m.rec.Parent = d.hideLayer(m.rec.Disk, m.rec.Parent, m.rec.ImageID)
-		m.rec.Disk = filepath.ToSlash(rel)
+		frozen := lazyLayer{ID: d.store.snapshotOn(m.rec.Disk), File: m.rec.Disk}
+		if frozen.ID == "" {
+			frozen.ID = api.NewID(api.PrefixSnapshot, 20)
+			if _, err := d.addLayer(m.id, frozen.ID, frozen.File, m.rec.Parent, m.rec.ImageID, 0, nil, true); err != nil {
+				d.opt.Logf("qemu: %s: record the layer of an interrupted snapshot: %v", m.id, err)
+				frozen.ID = d.hideLayer(frozen.File, m.rec.Parent, m.rec.ImageID)
+			}
+		}
+		if m.rec.Lazy != nil { // as in Snapshot
+			m.rec.LazyTop = append([]lazyLayer{frozen}, m.rec.LazyTop...)
+		}
+		m.rec.Parent, m.rec.Disk = frozen.ID, filepath.ToSlash(rel)
 		writeJSON(filepath.Join(d.vmDir(m.id), "vm.json"), m.rec)
 	}
 }

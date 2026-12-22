@@ -451,6 +451,20 @@ func (s *store) addSnapshot(ref proto.SnapshotRef, rel string, vsize int64, leve
 	return nil
 }
 
+// snapshotOn returns the snapshot whose layer is the disk file rel ("" =
+// none). A deleted one comes first: gc removes the file with it unless the
+// caller builds on it.
+func (s *store) snapshotOn(rel string) (id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.snaps {
+		if m.File == rel && (id == "" || m.Deleted) {
+			id = m.Ref.ID
+		}
+	}
+	return id
+}
+
 func (s *store) saveSnap(m *snapMeta) error {
 	return writeJSON(filepath.Join(s.dir, "snapshots", m.Ref.ID+".json"), m)
 }
