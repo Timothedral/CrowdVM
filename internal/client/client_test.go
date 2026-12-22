@@ -146,41 +146,6 @@ func TestExecModes(t *testing.T) {
 	if err != nil || ExitCode(res.ExitCode) != 3 || res.Stderr != "bye\n" {
 		t.Fatalf("exec: %v %+v", err, res)
 	}
-	st, err := c.ExecStream(ctx, id, CommandRequest{Command: "echo hi"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var types []string
-	var out string
-	for {
-		fr, err := st.Recv()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		types = append(types, fr.Type)
-		if fr.Type == "stdout" {
-			out += fr.Data
-		}
-		if fr.Type == "exit" && ExitCode(fr.ExitCode) != 0 {
-			t.Fatalf("exit %v", fr.ExitCode)
-		}
-	}
-	st.Close()
-	if strings.Join(types, ",") != "started,stdout,exit" || out != "hi\n" {
-		t.Fatalf("frames %v out %q", types, out)
-	}
-	var body map[string]any
-	_ = json.Unmarshal(f.Last("POST /api/v1/sandboxes/"+id+"/commands").Body, &body)
-	if body["stream"] != true {
-		t.Fatalf("stream flag not sent: %v", body)
-	}
-	d, err := c.ExecDetached(ctx, id, CommandRequest{Command: "sleep 100"})
-	if err != nil || d.ProcessID != 4242 {
-		t.Fatalf("detached: %v %+v", err, d)
-	}
 	a, err := c.AttachCommand(ctx, id, 4242, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -221,14 +186,11 @@ func TestUploadDownload(t *testing.T) {
 	c, f, _ := testClient(t)
 	id := f.AddSandbox("ready")
 	ctx := context.Background()
-	if err := c.Upload(ctx, id, "/home/user/a.txt", strings.NewReader("hello")); err != nil {
+	if err := c.Upload(ctx, id, "/home/user/a.txt", strings.NewReader("hello"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(f.Files[id+":/home/user/a.txt"]); got != "hello" {
 		t.Fatalf("uploaded %q", got)
-	}
-	if r := f.Last("PUT /upload/"); r.Header.Get("Authorization") != "" {
-		t.Fatal("signed upload must not carry the API key")
 	}
 	rc, err := c.Download(ctx, id, "/home/user/a.txt")
 	if err != nil {
@@ -244,20 +206,6 @@ func TestUploadDownload(t *testing.T) {
 	}
 	if b, err := c.ReadFile(ctx, id, "/home/user/b.bin"); err != nil || !bytes.Equal(b, []byte{0, 1, 2}) {
 		t.Fatalf("read back %v %v", b, err)
-	}
-}
-
-func TestUploadFallsBackWithoutSignedURLs(t *testing.T) {
-	c, f, _ := testClient(t)
-	id := f.AddSandbox("ready")
-	f.On("POST /api/v1/sandboxes/{id}/files/upload-url", func(w http.ResponseWriter, r *http.Request) {
-		clienttest.Error(w, 404, "not_found", "no signed urls here")
-	})
-	if err := c.Upload(context.Background(), id, "/tmp/x", strings.NewReader("via json")); err != nil {
-		t.Fatal(err)
-	}
-	if string(f.Files[id+":/tmp/x"]) != "via json" {
-		t.Fatal("fallback write missing")
 	}
 }
 

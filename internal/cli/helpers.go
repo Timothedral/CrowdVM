@@ -76,6 +76,9 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 				if sb != nil && isNodeOffline(sb) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					return sb, offlineErr(sb)
 				}
+				if client.Unreachable(err) {
+					a.info("%s goes on starting without this command; look with: crowdvm info %s\n", id, id)
+				}
 				return nil, err
 			}
 		} else {

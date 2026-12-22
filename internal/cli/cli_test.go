@@ -8,15 +8,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,6 +239,7 @@ func attachFrames(e *env, frames ...map[string]any) func(...map[string]any) {
 
 func TestExecSyncExitCodeAndQuoting(t *testing.T) {
 	e := newEnv(t)
+	e.f.OldGuest = true // its answer to a start has no output: the CLI attaches
 	id := e.f.AddSandbox("ready")
 	set := attachFrames(e, map[string]any{"type": "stderr", "data": "bye\n"}, map[string]any{"type": "exit", "exitCode": 3})
 	r := e.run("exec", id, "exit 3")
@@ -258,6 +262,7 @@ func TestExecSyncExitCodeAndQuoting(t *testing.T) {
 
 func TestExecStream(t *testing.T) {
 	e := newEnv(t)
+	e.f.OldGuest = true // its answer to a start has no output: the CLI attaches
 	id := e.f.AddSandbox("ready")
 	attachFrames(e, map[string]any{"type": "stdout", "data": "streamed\n"}, map[string]any{"type": "exit", "exitCode": 0})
 	r := e.run("exec", id, "--stream", "--json=false", "echo streamed")
@@ -284,7 +289,7 @@ func TestExecDetachStatusKillAttach(t *testing.T) {
 	if b := reqBody(t, e.f.Last("POST /api/v1/sandboxes/"+id+"/commands")); b["detached"] != true {
 		t.Fatalf("detached not sent %v", b)
 	}
-	r = e.mustRun("exec", id, "--status", "4242", "--json=false")
+	r = e.mustRun("exec", id, "--status", "99", "--json=false")
 	if !strings.Contains(r.out, "process 4242: exited (exit 3)") || !strings.Contains(r.out, "tail") {
 		t.Fatalf("status %q", r.out)
 	}
@@ -292,34 +297,36 @@ func TestExecDetachStatusKillAttach(t *testing.T) {
 	if e.f.Last("DELETE /api/v1/sandboxes/"+id+"/commands/4242") == nil {
 		t.Fatal("kill not sent")
 	}
-	r = e.run("exec", id, "--attach", "4242", "--json=false")
+	r = e.run("exec", id, "--attach", "99", "--json=false")
 	if r.code != 7 || r.out != "part1\npart2\n" {
 		t.Fatalf("attach: %d %q %q", r.code, r.out, r.err)
 	}
-	if last := e.f.Last("GET /api/v1/sandboxes/" + id + "/commands/4242/stream"); !strings.Contains(last.Query, "stdoutOffset=6") {
+	if last := e.f.Last("GET /api/v1/sandboxes/" + id + "/commands/99/stream"); !strings.Contains(last.Query, "stdoutOffset=6") {
 		t.Fatalf("reconnect offsets %q", last.Query)
 	}
 	// --timeout 0 runs detached and follows.
 	r = e.run("exec", id, "--timeout", "0", "--json=false", "make test")
-	if r.code != 7 || r.out != "part1\npart2\n" {
+	if r.code != 0 || r.out != "ran: make test\n" {
 		t.Fatalf("long: %d %q %q", r.code, r.out, r.err)
 	}
 }
 
 func TestExecClientTimeoutKills(t *testing.T) {
 	e := newEnv(t)
+	e.f.OldGuest = true // its answer to a start has no output: the CLI attaches
 	id := e.f.AddSandbox("ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	e.f.On("GET /api/v1/sandboxes/{id}/commands/{pid}/stream", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.(http.Flusher).Flush()
+		time.AfterFunc(50*time.Millisecond, cancel)
 		<-r.Context().Done()
 	})
 	e.f.On("GET /api/v1/sandboxes/{id}/commands/{pid}", func(w http.ResponseWriter, r *http.Request) {
 		clienttest.OK(w, "command.status", map[string]any{"processId": 4242, "status": "running", "running": true})
 	})
 	// Ctrl-C (context cancel) while following a long command kills it.
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
 	r := e.runCtx(ctx, "", "exec", id, "--timeout", "0", "--json=false", "sleep 999")
 	if r.code != 130 {
 		t.Fatalf("interrupt: %d %q", r.code, r.err)
@@ -403,12 +410,41 @@ func TestDeleteNeedsYes(t *testing.T) {
 	if r.code != 1 || r.last(t)["code"] != "confirmation_required" {
 		t.Fatalf("%d %s", r.code, r.out)
 	}
-	r = e.mustRun("delete", id, "--yes")
-	if l := r.lines(t); l[0]["event"] != "deleting" || l[len(l)-1]["event"] != "deleted" {
+	r = e.mustRun("delete", id, "--yes", "--no-wait")
+	if l := r.lines(t); len(l) != 1 || l[0]["event"] != "deleting" {
 		t.Fatalf("delete events %v", l)
 	}
-	if e.f.Sandboxes[id] != nil {
-		t.Fatal("not deleted")
+	if e.f.Sandboxes[id] != nil || e.f.Count("GET /api/v1/deletion-operations") != 0 {
+		t.Fatal("not deleted, or waited for")
+	}
+}
+
+// On a full node the place of a deleted sandbox is free once its machine is
+// gone. delete waits for that, but not forever for a slow or silent node.
+func TestDeleteWaitsShortly(t *testing.T) {
+	defer func(d time.Duration) { deleteWait = d }(deleteWait)
+	e := newEnv(t)
+	var asked, slow atomic.Int32
+	e.f.On("DELETE /api/v1/sandboxes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		clienttest.OK(w, "sandbox.deleting", map[string]any{"operation": map[string]any{"id": "bdop_1", "targetId": r.PathValue("id"), "status": "processing"}})
+	})
+	e.f.On("GET /api/v1/deletion-operations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		st := "processing"
+		if asked.Add(1) > slow.Load() {
+			st = "completed"
+		}
+		clienttest.OK(w, "deletion_operation.info", map[string]any{"operation": map[string]any{"id": "bdop_1", "status": st}})
+	})
+	slow.Store(3)
+	r := e.mustRun("delete", e.f.AddSandbox("ready"), "--yes")
+	if l := r.lines(t); l[0]["event"] != "deleting" || l[len(l)-1]["event"] != "deleted" || asked.Load() != 4 {
+		t.Fatalf("asked %d times: %s", asked.Load(), r.out)
+	}
+	deleteWait = 50 * time.Millisecond
+	slow.Store(1 << 30)
+	r = e.mustRun("delete", e.f.AddSandbox("ready"), "--yes", "--json=false")
+	if !strings.Contains(r.out, "crowdvm deletion status bdop_1") {
+		t.Fatalf("%q %q", r.out, r.err)
 	}
 }
 
@@ -465,7 +501,7 @@ func TestPushSendsArchive(t *testing.T) {
 		t.Fatalf("archive entries %v", names)
 	}
 	cmd := reqBody(t, e.f.Last("POST /api/v1/sandboxes/"+id+"/commands"))["command"].(string)
-	if !strings.Contains(cmd, "d=/home/user/proj") || !strings.Contains(cmd, "tar -xzf /tmp/crowdvm-upload-") {
+	if !strings.Contains(cmd, "d=/home/user/proj") || !strings.Contains(cmd, "cat /tmp/crowdvm-upload-") {
 		t.Fatalf("extract command %q", cmd)
 	}
 }
@@ -516,6 +552,48 @@ func TestScpAPIFallback(t *testing.T) {
 	}
 }
 
+// What the files API must not lose: the content of a pipe and the file mode.
+func TestScpAPIFaithful(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no modes, no named pipes")
+	}
+	e := newEnv(t)
+	id := e.f.AddSandbox("ready")
+	dir := t.TempDir()
+	r, w, err := os.Pipe() // as in crowdvm scp <(cmd) ID:out
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	w.WriteString("piped")
+	w.Close()
+	e.mustRun("scp", "--api", fmt.Sprintf("/dev/fd/%d", r.Fd()), id+":out")
+	if got := string(e.f.Files[id+":/home/user/out"]); got != "piped" {
+		t.Fatalf("a pipe arrived as %q", got)
+	}
+	secret := filepath.Join(dir, "secret")
+	os.WriteFile(secret, []byte("s"), 0o600)
+	var perm any
+	e.f.On("POST /api/v1/sandboxes/{id}/files/permissions", func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		json.NewDecoder(r.Body).Decode(&b)
+		perm = b["mode"]
+		clienttest.OK(w, "file.permissions", nil)
+	})
+	e.mustRun("scp", "--api", secret, id+":secret")
+	if perm != "600" {
+		t.Fatalf("mode %v instead of 600", perm)
+	}
+	e.f.On("GET /api/v1/sandboxes/{id}/files/info", func(w http.ResponseWriter, r *http.Request) {
+		clienttest.OK(w, "file.stat", map[string]any{"path": "/home/user/secret", "size": 1, "mode": "0600"})
+	})
+	back := filepath.Join(dir, "back")
+	e.mustRun("scp", "--api", id+":secret", back)
+	if st, err := os.Stat(back); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("%v %v", st.Mode(), err)
+	}
+}
+
 func TestSSHAndScpUseSystemTools(t *testing.T) {
 	e := newEnv(t)
 	e.tools["ssh"], e.tools["scp"] = true, true
@@ -538,6 +616,10 @@ func TestSSHAndScpUseSystemTools(t *testing.T) {
 	kh, _ := os.ReadFile(filepath.Join(e.dir, "known_hosts"))
 	if !strings.HasPrefix(string(kh), id+" ssh-ed25519 ") {
 		t.Fatalf("known_hosts %q", kh)
+	}
+	e.mustRun("scp", "a.txt", id+":a.txt")
+	if args = strings.Join(e.ran[len(e.ran)-1].Args, " "); !strings.HasSuffix(args, "a.txt user@"+id+":a.txt") {
+		t.Fatalf("scp args %s", args)
 	}
 	e.mustRun("scp", "-r", "./dir", id+":/srv/")
 	args = strings.Join(e.ran[len(e.ran)-1].Args, " ")
@@ -677,6 +759,12 @@ func TestSnapshotsCommands(t *testing.T) {
 
 func TestRunCreatesExecsDeletes(t *testing.T) {
 	e := newEnv(t)
+	e.f.Exec = func(_, cmd string) (string, string, int) {
+		if cmd == "make test" {
+			return "part1\npart2\n", "", 7
+		}
+		return "", "", 0
+	}
 	r := e.run("run", "--json=false", "--", "make", "test")
 	if r.code != 7 || r.out != "part1\npart2\n" || !strings.Contains(r.err, "exit 7 ·") || !strings.Contains(r.err, "deleted") {
 		t.Fatalf("run: %d %q %q", r.code, r.out, r.err)

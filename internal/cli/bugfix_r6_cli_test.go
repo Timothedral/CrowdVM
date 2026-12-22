@@ -222,10 +222,13 @@ func TestResumeNodeOfflineTimesOut(t *testing.T) {
 // detached (only those have a process id) and the interrupt calls the kill API.
 func TestExecInterruptKillsDefaultTimeoutCommand(t *testing.T) {
 	e := newEnv(t)
+	e.f.OldGuest = true // its answer to a start has no output: the CLI attaches
 	id := e.f.AddSandbox("ready")
+	following := make(chan struct{}, 1)
 	e.f.On("GET /api/v1/sandboxes/{id}/commands/{pid}/stream", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.(http.Flusher).Flush()
+		following <- struct{}{}
 		<-r.Context().Done()
 	})
 	e.f.On("GET /api/v1/sandboxes/{id}/commands/{pid}", func(w http.ResponseWriter, r *http.Request) {
@@ -236,14 +239,15 @@ func TestExecInterruptKillsDefaultTimeoutCommand(t *testing.T) {
 		{"exec", id, "--timeout", "60", "--json=false", "exec sleep 777"},   // explicit 1..600
 		{"exec", id, "--stream", "--json=false", "--timeout", "5", "sleep"}, // --stream text
 	} {
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		before := e.f.Count("DELETE /api/v1/sandboxes/" + id + "/commands/4242")
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { <-following; cancel() }()
+		before := e.f.Count("DELETE /api/v1/sandboxes/" + id + "/commands/")
 		r := e.runCtx(ctx, "", args...)
 		cancel()
 		if r.code != 130 {
 			t.Fatalf("%v: interrupt: %d %q", args, r.code, r.err)
 		}
-		if e.f.Count("DELETE /api/v1/sandboxes/"+id+"/commands/4242") != before+1 {
+		if e.f.Count("DELETE /api/v1/sandboxes/"+id+"/commands/") != before+1 {
 			t.Fatalf("%v: interrupted command was not killed", args)
 		}
 	}

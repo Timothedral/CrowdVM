@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 )
 
 // PageInfo is returned by cursor-paginated lists.
@@ -257,6 +258,11 @@ type CommandRequest struct {
 	// KillAfterSeconds (detached): the sandbox kills the command after this
 	// long (CrowdVM extension; the CLI's backstop for its own --timeout).
 	KillAfterSeconds int `json:"killAfterSeconds,omitempty"`
+	// StartKey (detached) names this start: a second request with the same
+	// key gets the command of the first. Guests up to 0.1.4 ignore it.
+	StartKey string `json:"startKey,omitempty"`
+	// StartWithin is how long StartCommand tries (default: a minute).
+	StartWithin time.Duration `json:"-"`
 }
 
 type CommandResult struct {
@@ -300,6 +306,7 @@ type CommandStarted struct {
 }
 
 type CommandStatus struct {
+	CommandID        string `json:"commandId,omitempty"`
 	ProcessID        int    `json:"processId"`
 	PID              int    `json:"pid,omitempty"`
 	Status           string `json:"status"` // running, exited, lost
@@ -345,6 +352,14 @@ type AttachFrame struct {
 	// OutputTruncated (exit): the command wrote more than the sandbox keeps
 	// per stream; the rest was dropped.
 	OutputTruncated bool `json:"outputTruncated,omitempty"`
+	// From guests newer than 0.1.4: CommandID also in attached, the rest in
+	// exit only.
+	CommandID  string `json:"commandId,omitempty"`
+	TimedOut   bool   `json:"timedOut,omitempty"` // killAfterSeconds ended it
+	OOMKilled  bool   `json:"oomKilled,omitempty"`
+	Cwd        string `json:"cwd,omitempty"`
+	StartedAt  string `json:"startedAt,omitempty"`
+	FinishedAt string `json:"finishedAt,omitempty"`
 }
 
 type CommandStopResult struct {
@@ -455,13 +470,6 @@ type FileReplaceResult struct {
 		Replacements int    `json:"replacements"`
 		Error        string `json:"error,omitempty"`
 	} `json:"results"`
-}
-
-type FileURL struct {
-	URL       string `json:"url"`
-	Method    string `json:"method"`
-	Path      string `json:"path"`
-	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
 // --- access ---

@@ -24,6 +24,7 @@ type meta struct {
 	BootID   string `json:"bootId,omitempty"`
 	PID      int    `json:"pid,omitempty"`
 	PIDStart uint64 `json:"pidStart,omitempty"` // /proc/<pid>/stat starttime, guards pid reuse
+	StartKey string `json:"startKey,omitempty"` // the client's name for this start (startOnce)
 
 	// export state (history/export + ack)
 	Rev    int      `json:"rev,omitempty"`    // bumped on every record change
@@ -183,6 +184,19 @@ func (h *history) byProcessID(pid int) *meta {
 		}
 	}
 	return best
+}
+
+// byStartKey returns the command started with key; one that failed to start
+// does not count, so a repeated request tries again.
+func (h *history) byStartKey(key string) *meta {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, m := range h.m {
+		if m.StartKey == key && key != "" && m.ProcessID != nil && m.Status != "failed" {
+			return m
+		}
+	}
+	return nil
 }
 
 func (h *history) all() []*meta {

@@ -24,7 +24,7 @@ func (c *Client) Tunnel(ctx context.Context, id string, port int) (net.Conn, err
 	c.setHeaders(h)
 	h.Del("Accept")
 	for attempt := 0; ; attempt++ {
-		ws, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.HTTP, HTTPHeader: h})
+		ws, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.tunnelHTTP, HTTPHeader: h})
 		if err == nil {
 			ws.SetReadLimit(-1)
 			// NetConn's context governs the conn lifetime, not the dial.

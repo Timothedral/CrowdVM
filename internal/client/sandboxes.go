@@ -80,7 +80,12 @@ func (c *Client) UpdateSandbox(ctx context.Context, id string, req *UpdateSandbo
 func (c *Client) DeleteSandbox(ctx context.Context, id string) (*DeletionOperation, error) {
 	r := del(p("sandboxes", id), nil)
 	r.Header = confirmHeader(id)
-	return opResult(ctx, c, r)
+	op, err := opResult(ctx, c, r)
+	if r.sentBefore && IsStatus(err, 404) {
+		// The answer to an earlier attempt was lost: that one deleted it.
+		return &DeletionOperation{Kind: "sandbox", TargetID: id, Status: "processing"}, nil
+	}
+	return op, err
 }
 
 func confirmHeader(id string) http.Header {

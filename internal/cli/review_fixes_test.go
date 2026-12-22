@@ -138,7 +138,7 @@ func TestDeleteBlockedIsNotDeleted(t *testing.T) {
 			"status": "blocked", "lastError": "node_removed: 5 snapshot copy(ies) stayed on a removed node"}})
 	})
 	start := time.Now()
-	r := e.run("delete", id, "--yes")
+	r := e.run("delete", id, "--yes", "--wait")
 	if r.last(t)["code"] != "deletion_blocked" || r.last(t)["status"] != float64(409) || r.code == 0 || time.Since(start) > 30*time.Second || !strings.Contains(r.out, `"deletion_blocked"`) || strings.Contains(r.out, `"event":"deleted"`) {
 		t.Fatalf("blocked deletion: exit %d after %s\n%s%s", r.code, time.Since(start), r.out, r.err)
 	}

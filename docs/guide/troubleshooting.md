@@ -29,7 +29,7 @@ tries again.
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `sandbox_starting` | Still booting | Retry in a few seconds |
+| `sandbox_starting` | Still booting | Retry; `crowdvm exec` has done so for a minute already |
 | `sandbox_securing` | The server removes secrets before handing the sandbox over (`--no-env`, a saved snapshot from someone else) | Retry; after 3 failures the sandbox goes to `error` |
 | `machine_not_running` | Stopped | `crowdvm resume ID` |
 | `snapshot_data_expired` | The stopped sandbox's snapshots were deleted (or expired), so there is no disk to resume or fork | Deploy a saved snapshot or create a new sandbox |

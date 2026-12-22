@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,8 +16,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crowdvm/crowdvm/internal/client"
 )
@@ -46,13 +50,17 @@ func (a *App) pushFiles(dir string) ([]pushFile, error) {
 			}
 			var files []pushFile
 			seen := map[string]bool{}
+			lstat := lstatIn(dir)
 			for _, name := range strings.Split(out.String(), "\x00") {
 				if name == "" || seen[name] {
 					continue
 				}
 				seen[name] = true
-				if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); err != nil {
-					continue // deleted locally
+				// Deleted here, or something else by now than the index says: a file that
+				// became a folder, or one in a folder that became a link. The only
+				// folders in the list are submodules and nested repositories.
+				if st, err := lstat(name); err != nil || st.IsDir() && modes[name] != 0o160000 && !strings.HasSuffix(name, "/") {
+					continue
 				}
 				files = append(files, pushFile{rel: name, gitMode: modes[name]})
 			}
@@ -84,7 +92,8 @@ type pushFile struct {
 
 // writeTarGz writes the files under root as a gzipped tar. Directories in
 // the list are walked recursively. prefix is prepended to entry names.
-func writeTarGz(w io.Writer, root string, files []pushFile, prefix string) (n int, size int64, err error) {
+// The SHA-256 of each file's content as packed goes into sums (may be nil).
+func writeTarGz(w io.Writer, root string, files []pushFile, prefix string, sums map[string]string) (n int, size int64, err error) {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	add := func(full, name string, gitMode int64) error {
@@ -123,10 +132,14 @@ func writeTarGz(w io.Writer, root string, files []pushFile, prefix string) (n in
 			if err != nil {
 				return err
 			}
-			c, err := io.Copy(tw, f)
+			h := sha256.New()
+			c, err := io.Copy(tw, io.TeeReader(io.LimitReader(f, hdr.Size), h)) // a log may grow meanwhile
 			f.Close()
 			if err != nil {
 				return err
+			}
+			if sums != nil {
+				sums[name] = hex.EncodeToString(h.Sum(nil))
 			}
 			size += c
 			n++
@@ -167,12 +180,13 @@ func writeTarGz(w io.Writer, root string, files []pushFile, prefix string) (n in
 // (like scp -r).
 func (a *App) uploadTree(ctx context.Context, c *client.Client, id, root string, files []pushFile, dest string, scpSemantics bool) (int, int64, error) {
 	var buf bytes.Buffer
-	n, size, err := writeTarGz(&buf, root, files, "")
+	n, size, err := writeTarGz(&buf, root, files, "", nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	archive := "/tmp/crowdvm-upload-" + client.NewIdempotencyKey()[:12] + ".tgz"
-	if err := c.Upload(ctx, id, archive, &buf); err != nil {
+	parts, err := uploadParts(ctx, c, id, archive, bytes.NewReader(buf.Bytes()))
+	if err != nil {
 		return 0, 0, err
 	}
 	target := shellQuote(dest)
@@ -183,8 +197,8 @@ func (a *App) uploadTree(ctx context.Context, c *client.Client, id, root string,
 	// Outside /home/user (`push --to /srv/api`) the folder is made with sudo and given to the
 	// sandbox user; a folder the user cannot write is extracted with sudo (owners come from the archive).
 	script += "if ! mkdir -p \"$d\" 2>/dev/null; then sudo -n mkdir -p \"$d\" && sudo -n chown \"$(id -u):$(id -g)\" \"$d\" || exit 1; fi; " +
-		"if [ -w \"$d\" ]; then tar -xzf " + archive + " -C \"$d\"; else sudo -n tar -xzf " + archive + " -C \"$d\"; fi; rc=$?; rm -f " + archive + "; exit $rc"
-	res, err := c.Exec(ctx, id, client.CommandRequest{Command: script, TimeoutSeconds: 600})
+		"s=; [ -w \"$d\" ] || s='sudo -n'; set -o pipefail; cat " + parts + " | $s tar -xz -C \"$d\"; rc=$?; rm -f " + parts + "; exit $rc"
+	res, err := a.remote(ctx, c, id, script, c.Patience)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -192,6 +206,30 @@ func (a *App) uploadTree(ctx context.Context, c *client.Client, id, root string,
 		return 0, 0, fmt.Errorf("extract on the sandbox failed: %s", strings.TrimSpace(res.Stderr))
 	}
 	return n, size, nil
+}
+
+// partSize: a large file goes up in pieces of this size, so that a cut costs
+// one piece and not everything sent so far.
+const partSize = 8 << 20
+
+// uploadParts uploads r in pieces and returns their names for bash.
+func uploadParts(ctx context.Context, c *client.Client, id, path string, r client.Blob) (string, error) {
+	last := max(r.Size()-1, 0) / partSize
+	patience := time.Minute // for the first piece: until it arrived, nothing is lost
+	for i := range last + 1 {
+		part := io.NewSectionReader(r, i*partSize, min(partSize, r.Size()-i*partSize))
+		if err := c.Upload(ctx, id, path+"."+strconv.FormatInt(i, 10), part, patience); err != nil {
+			// Such as a full disk: take back what is there.
+			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			for ; i >= 0; i-- {
+				_ = c.DeleteFile(dctx, id, path+"."+strconv.FormatInt(i, 10), false)
+			}
+			return "", err
+		}
+		patience = 0
+	}
+	return fmt.Sprintf("%s.{0..%d}", shellQuote(path), last), nil
 }
 
 // --- scp ---
@@ -252,12 +290,13 @@ func (a *App) apiCopy(ctx context.Context, c *client.Client, srcs []location, ds
 			if dstIsDir {
 				target = path.Join(dpath, filepath.Base(s.path))
 			}
-			err = c.Upload(ctx, dst.id, target, f)
+			err = uploadFile(ctx, c, dst.id, target, f)
 			f.Close()
 			if err != nil {
 				return err
 			}
-			if st, err := os.Stat(s.path); err == nil && st.Mode()&0o111 != 0 {
+			// Windows has no modes to pass on.
+			if st, err := os.Stat(s.path); err == nil && st.Mode().IsRegular() && st.Mode().Perm() != 0o644 && runtime.GOOS != "windows" {
 				_ = c.SetFilePermissions(ctx, dst.id, target, fmt.Sprintf("%o", st.Mode().Perm()))
 			}
 			a.info("%s → %s:%s\n", s.path, dst.id, target)
@@ -291,8 +330,8 @@ func (a *App) apiCopy(ctx context.Context, c *client.Client, srcs []location, ds
 			return err
 		}
 		mode := os.FileMode(0o644)
-		if m, err := strconv.ParseUint(strings.TrimPrefix(st.Mode, "0"), 8, 32); err == nil && m&0o111 != 0 {
-			mode = 0o755
+		if m, err := strconv.ParseUint(strings.TrimPrefix(st.Mode, "0"), 8, 32); err == nil {
+			mode = os.FileMode(m).Perm() &^ 0o022
 		}
 		err = writeFile(target, rc, mode)
 		rc.Close()
@@ -302,6 +341,21 @@ func (a *App) apiCopy(ctx context.Context, c *client.Client, srcs []location, ds
 		a.info("%s:%s → %s\n", s.id, spath, target)
 	}
 	return nil
+}
+
+func uploadFile(ctx context.Context, c *client.Client, id, target string, f *os.File) error {
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if st.Mode().IsRegular() {
+		return c.Upload(ctx, id, target, io.NewSectionReader(f, 0, st.Size()), 0)
+	}
+	b, err := io.ReadAll(f) // a pipe says that it is empty
+	if err != nil {
+		return err
+	}
+	return c.Upload(ctx, id, target, bytes.NewReader(b), 0)
 }
 
 // uploadTreeDir uploads a local directory with scp -r semantics.
@@ -415,15 +469,18 @@ func (a *App) downloadDir(ctx context.Context, c *client.Client, id, rpath, loca
 	if parent == "" {
 		parent = "/"
 	}
-	res, err := c.Exec(ctx, id, client.CommandRequest{TimeoutSeconds: 600,
-		Command: "tar -czf " + archive + " -C " + shellQuote(parent) + " " + shellQuote(base)})
+	res, err := a.remote(ctx, c, id, "tar -czf "+archive+" -C "+shellQuote(parent)+" "+shellQuote(base), 0)
 	if err != nil {
 		return err
 	}
 	if client.ExitCode(res.ExitCode) != 0 {
 		return fmt.Errorf("archive on the sandbox failed: %s", strings.TrimSpace(res.Stderr))
 	}
-	defer func() { _ = c.DeleteFile(context.Background(), id, archive, false) }()
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = c.DeleteFile(dctx, id, archive, false)
+	}()
 	rc, err := c.Download(ctx, id, archive)
 	if err != nil {
 		return err

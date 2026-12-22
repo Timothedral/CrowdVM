@@ -30,7 +30,7 @@ servers and long-running agents, create a scoped API key and pass it in the envi
 crowdvm api-key create ci-runner --preset ci --ttl 30d    # prints cvm_... once
 export CROWDVM_API_BASE=http://192.168.1.10:8420
 export CROWDVM_API_KEY=cvm_...
-crowdvm status --check                                    # exit 1 = not signed in
+crowdvm status --check                                    # exit 1 = not signed in, 125 = no answer
 ```
 
 Presets are `read-only`, `full-sandbox`, `ci` and `admin`. `--sandbox ID` limits a key to
@@ -52,10 +52,16 @@ crowdvm stop "$id"                                       # keeps the disk; crowd
 ```
 
 - `exec` exits with the remote exit code. The default timeout is 30 s; `--timeout 0`
-  removes it and keeps the output streaming across network drops. Exit 124 means the
-  command timed out.
+  removes it. Exit 124 means the command timed out, 125 an error of CrowdVM and not of the
+  command. Commands and `push` survive cut connections, a restarting server and a sleeping
+  laptop for 10 minutes (`CROWDVM_PATIENCE=SECONDS`). A command that cannot start, for
+  example because its node is offline, fails after 1 minute, or after a shorter `--timeout`.
 - Long jobs and servers: `crowdvm exec "$id" --detach "npm run dev"` returns a process id;
   `--status`, `--attach` and `--kill` take it.
+- Waiting: `crowdvm wait "$id" "$pid"` returns the moment the job ends, with its last
+  output lines and its exit code. `crowdvm wait "$id" --until 'test -e done'` waits for
+  a condition in the sandbox. With `--timeout 540` it gives up before the time limit of
+  the agent's tool (exit 124) and the job runs on. Do not loop over `sleep`.
 - One-shot jobs: `crowdvm run --push . --type large -- make test` creates a sandbox,
   runs the command and deletes the sandbox.
 - Parallel work: prepare one sandbox, then `crowdvm fork "$id" --wait` as often as you
@@ -138,8 +144,8 @@ and the exit code is not 0. Codes worth handling:
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `sandbox_starting` | The sandbox is still booting | Retry after a few seconds |
-| `no_ready_machine` | No node has room (only with `--fail-fast`) | Retry, or use a smaller `--type` |
+| `sandbox_starting` | The sandbox is still booting | Retry; `exec` has done so for a minute already |
+| `no_ready_machine` | No node has room (only with `--fail-fast`) | Use the `--type` the message names, or retry |
 | `size_unavailable` | No node in the pool can ever host this `--type` (details list `availableTypes`) | Use one of the available sizes; `crowdvm limits` shows them |
 | `machine_not_running` | The sandbox is stopped | `crowdvm resume "$id"` |
 | `sandbox_securing` | The server is removing secrets before handing it over | Retry |

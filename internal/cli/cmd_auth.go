@@ -433,12 +433,21 @@ func (a *App) logoutCmd() *cobra.Command {
 	}
 }
 
+// checkPatience is how long status --check tries (a var for tests).
+var checkPatience = 15 * time.Second
+
 func (a *App) statusCmd() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
-		Use:   "status",
-		Short: "Show the server, the signed-in account and the config paths",
-		Args:  cobra.NoArgs,
+		Use:     "status",
+		Aliases: []string{"whoami"},
+		Short:   "Show the server, the signed-in account and the config paths",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usagef("status is about the server and your login; for a sandbox: crowdvm info %s", args[0])
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			srv := a.server()
 			out := map[string]any{
@@ -452,7 +461,11 @@ func (a *App) statusCmd() *cobra.Command {
 			api := map[string]any{"reachable": false}
 			if srv != "" {
 				c := a.newClient(srv, a.apiKey())
-				c.MaxRetries = 0
+				if check { // agents act on the answer: a short hiccup must not read as signed out
+					c.Patience = checkPatience
+				} else {
+					c.MaxRetries = 0
+				}
 				me, err := c.Me(cmd.Context())
 				switch {
 				case err == nil:
@@ -502,12 +515,16 @@ func (a *App) statusCmd() *cobra.Command {
 				a.printf("profile:  %s\nconfig:   %s\nbinary:   %s\n", a.profile, out["config"], a.Exe)
 			})
 			if check && account["signedIn"] != true {
+				if srv != "" && account["error"] == nil {
+					fmt.Fprintln(a.Err, "crowdvm: exit 125: the server did not answer, so the login could not be checked; do not sign in again for this")
+					return exitError{125}
+				}
 				return exitError{1}
 			}
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "exit 1 when this computer is not signed in")
+	cmd.Flags().BoolVar(&check, "check", false, "exit 1 when this computer is not signed in, 125 when the server does not answer")
 	return cmd
 }
 

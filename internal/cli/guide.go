@@ -20,11 +20,12 @@ runs untrusted or generated code, or must keep running after this session. Keep 
 commands local. Details: the ` + "`" + `crowdvm` + "`" + ` skill (` + "`" + `crowdvm skill install` + "`" + `) or
 ` + "`" + `crowdvm <command> --help` + "`" + `. Limits and credits: ` + "`" + `crowdvm limits` + "`" + `, never from memory.
 
-- Signed in? ` + "`" + `crowdvm status --check` + "`" + ` (exit 1: ask the human to run ` + "`" + `crowdvm login` + "`" + `)
+- Signed in? ` + "`" + `crowdvm status --check` + "`" + ` (exit 1: ask the human to run ` + "`" + `crowdvm login` + "`" + `; exit 125: the server does not answer, the login may be fine)
 - One-shot job: ` + "`" + `crowdvm run --push . --type large -- make test` + "`" + ` (new sandbox, copy this folder, run, delete; exits with the command's exit code)
 - Create: ` + "`" + `id=$(crowdvm new --type large --json=false)` + "`" + ` (prints the id when ready; sizes ` + "`" + `small` + "`" + `, ` + "`" + `default` + "`" + `, ` + "`" + `large` + "`" + `, ` + "`" + `xlarge` + "`" + `, or a custom shape like ` + "`" + `8c10g` + "`" + ` = 8 vCPU / 10 GiB; stops itself after 1 hour unless ` + "`" + `--ttl SECONDS` + "`" + `)
 - Run: ` + "`" + `crowdvm exec "$id" --push . --timeout 0 -- npm test` + "`" + ` (copies this folder to /home/user/<folder> and runs there; ` + "`" + `--timeout 0` + "`" + ` = no limit, the default cuts a command after 30 s)
-- Long job or server: ` + "`" + `pid=$(crowdvm exec "$id" --detach --json=false "npm run dev")` + "`" + `, then ` + "`" + `crowdvm exec "$id" --status "$pid"` + "`" + `
+- Long job: ` + "`" + `pid=$(crowdvm exec "$id" --detach --json=false "make test")` + "`" + `, then ` + "`" + `crowdvm wait "$id" "$pid"` + "`" + ` (returns the moment it ends, with its last output lines and exit code; run it in the background if your tool can, or add ` + "`" + `--timeout 540` + "`" + `: exit 124 = still running, wait again). Waiting for something else: ` + "`" + `crowdvm wait "$id" --until 'test -e done'` + "`" + `. Never loop over ` + "`" + `sleep` + "`" + ` and a look at the log
+- Exit code 125 = an error of CrowdVM, not of your command; the message says how to go on. Do not add your own retries: commands and ` + "`" + `push` + "`" + ` survive cut connections and a restarting server for 10 minutes
 - Files: ` + "`" + `crowdvm push "$id" .` + "`" + ` sends git-tracked and new, not-ignored files one way; ` + "`" + `crowdvm scp -r "$id":/home/user/<folder>/dist ./dist` + "`" + ` copies results back
 - Network: sandboxes reach the internet over TCP and DNS; other UDP is refused unless the server admin opened its destination
 - URL for a port: ` + "`" + `crowdvm host "$id" 3000` + "`" + ` (opens on the team's LAN or Tailscale)

@@ -66,6 +66,7 @@ Run and access:
   ssh                Open an SSH session in a sandbox, or run one command
   ssh-config         Write an OpenSSH config entry for a sandbox (for ssh, scp, VS Code, rsync)
   tunnel             Bridge stdin/stdout to a TCP port in the sandbox (ssh ProxyCommand)
+  wait               Wait until a background command ends or a check succeeds
 
 Snapshots:
   snapshot           Save a sandbox as a named snapshot, and manage saved snapshots
@@ -1397,6 +1398,9 @@ Flags:
 ```text
 Permanently delete a sandbox and the snapshots only it uses. This cannot be
 undone; to keep the data, use 'crowdvm stop'. Scripts must pass --yes.
+The server does the work, also without this command: it waits up to 10 seconds
+for the end, so that the place is free for a new sandbox. --wait waits longer,
+--no-wait not at all.
 With CROWDVM_LABEL set, it refuses a sandbox without those labels
 (CROWDVM_LABEL= crowdvm delete ID goes ahead anyway).
 
@@ -1408,7 +1412,8 @@ Aliases:
 
 Flags:
   -h, --help      help for delete
-      --no-wait   do not follow the deletion operation
+      --no-wait   return once the server accepted the deletion
+      --wait      wait up to 10 minutes until all its data is gone
   -y, --yes       do not ask for confirmation
 ```
 
@@ -1731,8 +1736,13 @@ Flags:
 Run a command through the API (no SSH). One argument is a shell command
 line; more arguments run as argv. The default timeout is 30 seconds; above 600
 or with 0 (no limit) the command runs in the background and its output streams
-live, surviving network cuts. Exit code 124 means the timeout hit. ID may also
-be the sandbox's name; without one the current sandbox runs the command.
+live. Cut connections, a restarting server or a sleeping laptop do not stop the
+command: exec reconnects for up to 10 minutes (CROWDVM_PATIENCE=SECONDS). Until
+the command has started it tries for 1 minute, or for a shorter --timeout.
+Exit codes: the command's own; 124 = the timeout hit; 125 = an error of CrowdVM,
+not of your command (the message on stderr says which, and how to go on; without
+one, 125 is the command's own). ID may also be the
+sandbox's name; without one the current sandbox runs the command.
 Stdin is not passed to the command (the API has no stdin); to pipe data in,
 use 'crowdvm ssh ID -- CMD'.
 
@@ -1744,10 +1754,10 @@ Examples:
   crowdvm exec bx_f7k2q9hd --cwd my-repo --timeout 0 -- make -j16 test
   pid=$(crowdvm exec bx_f7k2q9hd --detach "npm run dev" | jq -r .processId)
   crowdvm exec bx_f7k2q9hd --status "$pid"
-  crowdvm exec bx_f7k2q9hd --attach "$pid"
+  crowdvm wait bx_f7k2q9hd "$pid"
 
 Flags:
-      --attach int    follow a detached process's output until it ends
+      --attach int    print a detached process's output from its start until it ends (crowdvm wait prints only the end)
       --cwd string    working directory, relative to /home/user
       --detach        run in the background and print the process id
   -h, --help          help for exec
@@ -2018,6 +2028,9 @@ Show one sandbox: state, size, IP, desktop, TTL
 
 Usage:
   crowdvm info [ID] [flags]
+
+Aliases:
+  info, get, show, inspect
 
 Flags:
   -h, --help   help for info
@@ -2663,10 +2676,15 @@ Flags:
 ## crowdvm push
 
 ```text
-Copy a local directory into the sandbox as one archive. In a git repository
-only tracked files and new files that .gitignore does not exclude are sent
-(node_modules, build output and .git stay local). Default target:
-/home/user/<dir name>. Existing files are replaced; nothing is deleted.
+Copy a local directory into the sandbox. In a git repository only tracked files
+and new files that .gitignore does not exclude are sent (node_modules, build
+output and .git stay local). Default target: /home/user/<dir name>.
+
+Below /home/user only what differs from the last push is uploaded. Files that
+differ in the sandbox are replaced. A file you deleted here is deleted there
+too, but only if this directory was the last to push there, pushed that file,
+and nobody changed it since. While a command runs in that folder nothing is
+deleted; a later push does it. All other files in the sandbox stay.
 
 Usage:
   crowdvm push ID DIR [flags]
@@ -2802,8 +2820,11 @@ Flags:
 ```text
 Create a sandbox, optionally push a directory, run the command with live
 output, print time and credits, and delete the sandbox. Exits with the exit
-code of the command. Ctrl-C deletes the sandbox. The sandbox takes no periodic
-snapshots (it is deleted anyway); with --keep it snapshots as usual.
+code of the command; 124 = the timeout hit, 125 = an error of CrowdVM, not of
+your command. Ctrl-C deletes the sandbox. When the connection is lost for good, the
+command and its sandbox stay for up to 30 minutes and the message says how to
+get the result. The sandbox takes no periodic snapshots (it is deleted anyway);
+with --keep it snapshots as usual.
 
 Usage:
   crowdvm run [flags] [--] COMMAND...
@@ -3290,8 +3311,11 @@ Show the server, the signed-in account and the config paths
 Usage:
   crowdvm status [flags]
 
+Aliases:
+  status, whoami
+
 Flags:
-      --check   exit 1 when this computer is not signed in
+      --check   exit 1 when this computer is not signed in, 125 when the server does not answer
   -h, --help    help for status
 ```
 
@@ -3446,6 +3470,35 @@ Usage:
 
 Flags:
   -h, --help   help for version
+```
+
+## crowdvm wait
+
+```text
+Wait for commands started with 'exec --detach'. Returns the moment they end,
+prints the last lines of their output and exits with their exit code (of the
+first that failed). With --until it waits until a shell command in the sandbox
+succeeds, for example until a file exists; the check runs there every second.
+Use it instead of 'sleep' and a look at the log.
+A process id counts until the sandbox restarts; then it can be another command's.
+Waiting never stops a command: after --timeout seconds it exits with 124 and the
+command runs on. Cut connections do not end the wait, but --timeout does.
+125 = an error of CrowdVM.
+
+Usage:
+  crowdvm wait ID {PID... | --until COMMAND} [flags]
+
+Examples:
+  pid=$(crowdvm exec bx_f7k2q9hd --detach --json=false "make test > test.log 2>&1")
+  crowdvm wait bx_f7k2q9hd "$pid"
+  crowdvm wait bx_f7k2q9hd "$pid" --timeout 540
+  crowdvm wait bx_f7k2q9hd --until 'grep -q "Listening on" server.log'
+
+Flags:
+  -h, --help           help for wait
+      --lines int      how many of the last lines of output to print (default 20)
+      --timeout int    give up waiting after this many seconds and exit 124; 0 = no limit
+      --until string   wait until this shell command succeeds in the sandbox
 ```
 
 ## crowdvm webhook

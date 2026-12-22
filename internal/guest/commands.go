@@ -58,6 +58,10 @@ type commandRequest struct {
 	// enforces its own --timeout; this is the backstop for a CLI that died
 	// (kill -9) without stopping it (bugs-r9-opus 5).
 	KillAfterSeconds int `json:"killAfterSeconds"`
+	// StartKey (detached): a second request with the same key gets the
+	// command of the first. The CLI sends one, so that it can ask again when
+	// the answer was lost. "start-<key>" also works in place of the process id.
+	StartKey string `json:"startKey"`
 }
 
 // shellCmd builds `bash -lc command` running as the sandbox user with the
@@ -89,7 +93,7 @@ func (a *Agent) startCommand(req commandRequest, cwdReal, cwdVirt, mode string) 
 	m := &meta{CommandRecord: CommandRecord{
 		CommandID: newCommandID(), SandboxID: a.cfg.SandboxID, Command: text, Cwd: ptr(cwdVirt),
 		Mode: mode, Status: "running", StartedAt: time.Now().UTC(),
-	}, BootID: a.bootID}
+	}, BootID: a.bootID, StartKey: req.StartKey}
 	if err := a.hist.create(m); err != nil {
 		return nil, err
 	}
@@ -140,6 +144,33 @@ func (a *Agent) startCommand(req commandRequest, cwdReal, cwdVirt, mode string) 
 		a.finish(p, &ws)
 	}()
 	return p, nil
+}
+
+// startOnce is startCommand for a detached command, unless one with its start
+// key exists already.
+func (a *Agent) startOnce(req commandRequest, cwdReal, cwdVirt string) (p *proc, m *meta, started bool, err error) {
+	if req.StartKey != "" {
+		a.startMu.Lock()
+		defer a.startMu.Unlock()
+		if m := a.hist.byStartKey(req.StartKey); m != nil {
+			return a.procOf(m), m, false, nil
+		}
+	}
+	if p, err = a.startCommand(req, cwdReal, cwdVirt, "detached"); err != nil {
+		return nil, nil, false, err
+	}
+	return p, p.m, true, nil
+}
+
+// procOf returns the process of a detached command; nil when only the history
+// knows it (its process id may be another command's by now).
+func (a *Agent) procOf(m *meta) *proc {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p := a.procs[*m.ProcessID]; p != nil && p.m == m {
+		return p
+	}
+	return nil
 }
 
 // A command's stdout and stderr files are capped at Agent.outputCap bytes each
@@ -340,11 +371,12 @@ func (a *Agent) handleCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.Detached {
+		a.handleDetached(w, req, cwdReal, cwdVirt)
+		return
+	}
 	mode := "sync"
-	switch {
-	case req.Detached:
-		mode = "detached"
-	case req.Stream:
+	if req.Stream {
 		mode = "stream"
 	}
 	p, err := a.startCommand(req, cwdReal, cwdVirt, mode)
@@ -355,24 +387,6 @@ func (a *Agent) handleCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeErr(w, 500, "command_failed", "could not start command: "+err.Error())
-		return
-	}
-	if mode == "detached" {
-		if req.KillAfterSeconds > 0 {
-			time.AfterFunc(time.Duration(req.KillAfterSeconds)*time.Second, func() {
-				if !p.finished() {
-					p.timedOut.Store(true)
-					_ = syscall.Kill(-p.pid, syscall.SIGKILL)
-					a.killGroup(p.m.CommandID)
-				}
-			})
-		}
-		rec := a.hist.record(p.m)
-		ok(w, "command.started", map[string]any{
-			"success": true, "commandId": rec.CommandID, "processId": p.pid, "pid": p.pid,
-			"command": req.Command, "cwd": cwdVirt, "startedAt": rec.StartedAt,
-			"logPath": a.processLog(p.pid, ".log"), "errLogPath": a.processLog(p.pid, ".err.log"),
-		})
 		return
 	}
 	timer := time.AfterFunc(time.Duration(timeout)*time.Second, func() {
@@ -401,6 +415,30 @@ func (a *Agent) handleCommand(w http.ResponseWriter, r *http.Request) {
 		a.hist.update(p.m, func(m *meta) { m.OutputTruncated = true })
 	}
 	ok(w, "command.finished", res)
+}
+
+func (a *Agent) handleDetached(w http.ResponseWriter, req commandRequest, cwdReal, cwdVirt string) {
+	p, m, started, err := a.startOnce(req, cwdReal, cwdVirt)
+	if err != nil {
+		writeErr(w, 500, "command_failed", "could not start command: "+err.Error())
+		return
+	}
+	if started && req.KillAfterSeconds > 0 {
+		time.AfterFunc(time.Duration(req.KillAfterSeconds)*time.Second, func() {
+			if !p.finished() {
+				p.timedOut.Store(true)
+				_ = syscall.Kill(-p.pid, syscall.SIGKILL)
+				a.killGroup(p.m.CommandID)
+			}
+		})
+	}
+	rec := a.hist.record(m)
+	pid := *rec.ProcessID
+	ok(w, "command.started", map[string]any{
+		"success": true, "commandId": rec.CommandID, "processId": pid, "pid": pid,
+		"command": req.Command, "cwd": rec.Cwd, "startedAt": rec.StartedAt,
+		"logPath": a.processLog(pid, ".log"), "errLogPath": a.processLog(pid, ".err.log"),
+	})
 }
 
 func (a *Agent) resultFields(rec CommandRecord, timedOut bool) map[string]any {
@@ -451,9 +489,33 @@ func (a *Agent) streamCommand(w http.ResponseWriter, r *http.Request, p *proc) {
 	}
 }
 
-// lookupProc finds a detached command by process id (live or from history).
+// startRef marks a start key in place of a process id.
+const startRef = "start-"
+
+// notFoundRef answers for a start key without a command. The code tells the
+// client that this guest knows start keys, so it may start it (again).
+func notFoundRef(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.PathValue("processId"), startRef) {
+		writeErr(w, 404, "start_not_found", "no command was started with this key")
+		return
+	}
+	writeErr(w, 404, "process_not_found", "no detached command with this process id")
+}
+
+// lookupProc finds a detached command by process id or start key (live or
+// from history).
 func (a *Agent) lookupProc(r *http.Request) (*proc, *meta, int, bool) {
-	pid, err := strconv.Atoi(r.PathValue("processId"))
+	ref := r.PathValue("processId")
+	if key, ok := strings.CutPrefix(ref, startRef); ok {
+		a.startMu.Lock() // it may be starting right now
+		defer a.startMu.Unlock()
+		m := a.hist.byStartKey(key)
+		if m == nil {
+			return nil, nil, 0, false
+		}
+		return a.procOf(m), m, *a.hist.record(m).ProcessID, true
+	}
+	pid, err := strconv.Atoi(ref)
 	if err != nil || pid < 1 {
 		return nil, nil, 0, false
 	}
@@ -479,7 +541,7 @@ func apiStatus(s string) string {
 func (a *Agent) handleCommandStatus(w http.ResponseWriter, r *http.Request) {
 	p, m, pid, found := a.lookupProc(r)
 	if !found {
-		writeErr(w, 404, "process_not_found", "no detached command with this process id")
+		notFoundRef(w, r)
 		return
 	}
 	rec := a.hist.record(m)
@@ -523,7 +585,7 @@ func (a *Agent) handleCommandStatus(w http.ResponseWriter, r *http.Request) {
 func (a *Agent) handleCommandAttach(w http.ResponseWriter, r *http.Request) {
 	p, m, pid, found := a.lookupProc(r)
 	if !found {
-		writeErr(w, 404, "process_not_found", "no detached command with this process id")
+		notFoundRef(w, r)
 		return
 	}
 	var offs [2]int64
@@ -540,16 +602,15 @@ func (a *Agent) handleCommandAttach(w http.ResponseWriter, r *http.Request) {
 	}
 	fs := []*follower{{path: a.hist.path(m.CommandID, "stdout"), off: offs[0]}, {path: a.hist.path(m.CommandID, "stderr"), off: offs[1]}}
 	names := []string{"stdout", "stderr"}
-	done := func() bool {
-		if p != nil {
-			return p.finished()
-		}
-		return a.hist.record(m).Status != "running"
+	var ended chan struct{} // nil: never ready
+	done := func() bool { return a.hist.record(m).Status != "running" }
+	if p != nil {
+		ended, done = p.done, p.finished
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(200)
 	nd := newNDJSON(w)
-	nd.send(map[string]any{"type": "attached", "processId": pid, "stdoutOffset": offs[0], "stderrOffset": offs[1]})
+	nd.send(map[string]any{"type": "attached", "processId": pid, "commandId": m.CommandID, "stdoutOffset": offs[0], "stderrOffset": offs[1]})
 	deadline := time.Now().Add(a.attachMaxDuration)
 	lastSent := time.Now()
 	t := time.NewTicker(50 * time.Millisecond)
@@ -571,7 +632,9 @@ func (a *Agent) handleCommandAttach(w http.ResponseWriter, r *http.Request) {
 		if final {
 			rec := a.hist.record(m)
 			if nd.send(map[string]any{"type": "exit", "status": apiStatus(rec.Status), "exitCode": rec.ExitCode,
-				"signal": rec.Signal, "stdoutOffset": fs[0].emitted(), "stderrOffset": fs[1].emitted(), "outputTruncated": rec.OutputTruncated}) {
+				"signal": rec.Signal, "stdoutOffset": fs[0].emitted(), "stderrOffset": fs[1].emitted(), "outputTruncated": rec.OutputTruncated,
+				"commandId": rec.CommandID, "timedOut": rec.Status == "timed_out", "oomKilled": rec.OOMKilled,
+				"cwd": rec.Cwd, "startedAt": rec.StartedAt, "finishedAt": rec.FinishedAt}) {
 				a.hist.mu.Lock()
 				m.exitSent = true // makeRoom may drop it now
 				a.hist.mu.Unlock()
@@ -591,6 +654,7 @@ func (a *Agent) handleCommandAttach(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-ended:
 		case <-t.C:
 		}
 	}
@@ -615,7 +679,7 @@ func waitGroupGone(pgid int, d time.Duration) bool {
 func (a *Agent) handleCommandKill(w http.ResponseWriter, r *http.Request) {
 	p, m, pid, found := a.lookupProc(r)
 	if !found {
-		writeErr(w, 404, "process_not_found", "no detached command with this process id")
+		notFoundRef(w, r)
 		return
 	}
 	signaled := false

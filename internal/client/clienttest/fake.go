@@ -6,6 +6,7 @@
 package clienttest
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -46,6 +48,13 @@ type Fake struct {
 	Saved     map[string]map[string]any
 	// Exec decides the result of a command: stdout, stderr, exit code.
 	Exec func(sandbox, command string) (string, string, int)
+	// OldGuest makes the sandboxes answer like 0.1.4: no start keys.
+	OldGuest  bool
+	commands  map[int]*command
+	startKeys map[string]int
+	// DropNext
+	dropPrefix string
+	drops      int
 	// DevicePolls is how many polls stay pending before approval.
 	DevicePolls int
 	polls       int
@@ -61,6 +70,8 @@ func New(t testing.TB) *Fake {
 		Files:     map[string][]byte{},
 		Saved:     map[string]map[string]any{},
 		Exec:      defaultExec,
+		commands:  map[int]*command{},
+		startKeys: map[string]int{},
 	}
 	f.routes()
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -128,6 +139,14 @@ func (f *Fake) Count(prefix string) int {
 	return n
 }
 
+// DropNext does the work of the next n requests that start with prefix
+// ("POST /api/v1/sandboxes") and then cuts the connection instead of answering.
+func (f *Fake) DropNext(prefix string, n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dropPrefix, f.drops = prefix, n
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	var body []byte
 	if r.Body != nil && r.Header.Get("Upgrade") == "" {
@@ -137,7 +156,18 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.Requests = append(f.Requests, Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
 	h, pattern := f.overrides.Handler(r)
+	drop := f.drops > 0 && strings.HasPrefix(r.Method+" "+r.URL.Path, f.dropPrefix)
+	if drop {
+		f.drops--
+	}
 	f.mu.Unlock()
+	if drop {
+		if pattern == "" {
+			h = f.defaults
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		panic(http.ErrAbortHandler)
+	}
 	if pattern != "" {
 		h.ServeHTTP(w, r)
 		return
@@ -201,6 +231,39 @@ func (f *Fake) sandbox(w http.ResponseWriter, r *http.Request) map[string]any {
 		Error(w, 404, "sandbox_not_found", "no sandbox "+r.PathValue("id"))
 	}
 	return sb
+}
+
+// command is one started in the background; it ended at once.
+type command struct {
+	out, err string
+	code     int
+}
+
+func (f *Fake) command(pid string) (int, *command) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, err := strconv.Atoi(pid)
+	if key, ok := strings.CutPrefix(pid, "start-"); ok && !f.OldGuest {
+		n, err = f.startKeys[key], nil
+	}
+	if err != nil {
+		return 0, nil
+	}
+	return n, f.commands[n]
+}
+
+// stream answers like the guest: attached, the output from the offsets, exit.
+func (c *command) stream(w http.ResponseWriter, pid, so, eo int, id any) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	enc := json.NewEncoder(w)
+	enc.Encode(map[string]any{"type": "attached", "processId": pid, "commandId": id, "stdoutOffset": so, "stderrOffset": eo})
+	if so < len(c.out) {
+		enc.Encode(map[string]any{"type": "stdout", "data": c.out[so:], "offset": so, "nextOffset": len(c.out)})
+	}
+	if eo < len(c.err) {
+		enc.Encode(map[string]any{"type": "stderr", "data": c.err[eo:], "offset": eo, "nextOffset": len(c.err)})
+	}
+	enc.Encode(map[string]any{"type": "exit", "exitCode": c.code, "status": "exited", "commandId": id})
 }
 
 func (f *Fake) routes() {
@@ -330,7 +393,19 @@ func (f *Fake) routes() {
 		out, errOut, code := f.Exec(r.PathValue("id"), cmd)
 		switch {
 		case req["detached"] == true:
-			OK(w, "command.started", map[string]any{"processId": 4242, "pid": 4242, "command": cmd, "commandId": "cmd_1"})
+			key, _ := req["startKey"].(string)
+			f.mu.Lock()
+			pid := 0
+			if !f.OldGuest && key != "" {
+				pid = f.startKeys[key]
+			}
+			if pid == 0 {
+				pid = 4242 + len(f.commands)
+				f.commands[pid] = &command{out: out, err: errOut, code: code}
+				f.startKeys[key] = pid
+			}
+			f.mu.Unlock()
+			OK(w, "command.started", map[string]any{"processId": pid, "pid": pid, "command": cmd, "commandId": "cmd_1"})
 		case req["stream"] == true:
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			enc := json.NewEncoder(w)
@@ -347,12 +422,34 @@ func (f *Fake) routes() {
 		}
 	})
 	m.HandleFunc("GET "+v+"/sandboxes/{id}/commands/{pid}", func(w http.ResponseWriter, r *http.Request) {
-		OK(w, "command.status", map[string]any{"processId": 4242, "status": "exited", "known": true, "running": false, "exitCode": 3, "stdout": "tail\n"})
+		pid, c := f.command(r.PathValue("pid"))
+		key, byKey := strings.CutPrefix(r.PathValue("pid"), "start-")
+		switch {
+		case c != nil:
+			OK(w, "command.status", map[string]any{"processId": pid, "commandId": "cmd_1", "status": "exited", "known": true, "exitCode": c.code, "stdout": c.out, "stderr": c.err})
+		case byKey && !f.OldGuest:
+			Error(w, 404, "start_not_found", "no command was started with key "+key)
+		case byKey:
+			Error(w, 404, "process_not_found", "no such process")
+		default:
+			OK(w, "command.status", map[string]any{"processId": 4242, "status": "exited", "known": true, "running": false, "exitCode": 3, "stdout": "tail\n"})
+		}
 	})
 	m.HandleFunc("DELETE "+v+"/sandboxes/{id}/commands/{pid}", func(w http.ResponseWriter, r *http.Request) {
 		OK(w, "command.stopped", map[string]any{"processId": 4242, "running": false, "signaled": true})
 	})
 	m.HandleFunc("GET "+v+"/sandboxes/{id}/commands/{pid}/stream", func(w http.ResponseWriter, r *http.Request) {
+		if pid, c := f.command(r.PathValue("pid")); c != nil {
+			q := r.URL.Query()
+			so, _ := strconv.Atoi(q.Get("stdoutOffset"))
+			eo, _ := strconv.Atoi(q.Get("stderrOffset"))
+			var id any = "cmd_1"
+			if f.OldGuest { // it does not say which command it is
+				id = nil
+			}
+			c.stream(w, pid, so, eo, id)
+			return
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		enc := json.NewEncoder(w)
 		if r.URL.Query().Get("stdoutOffset") == "" {
@@ -401,6 +498,26 @@ func (f *Fake) routes() {
 			return
 		}
 		w.Write(b)
+	})
+	m.HandleFunc("PUT "+v+"/sandboxes/{id}/files/raw", func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		f.mu.Lock()
+		f.Files[r.PathValue("id")+":"+r.URL.Query().Get("path")] = b
+		f.mu.Unlock()
+		OK(w, "file.written", map[string]any{"path": r.URL.Query().Get("path"), "size": len(b)})
+	})
+	m.HandleFunc("GET "+v+"/sandboxes/{id}/files/raw", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		b, ok := f.Files[r.PathValue("id")+":"+r.URL.Query().Get("path")]
+		f.mu.Unlock()
+		if !ok {
+			Error(w, 404, "file_not_found", "no such file")
+			return
+		}
+		http.ServeContent(w, r, "", time.Unix(1700000000, 0), bytes.NewReader(b))
 	})
 	m.HandleFunc("GET "+v+"/sandboxes/{id}/files/info", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("path")

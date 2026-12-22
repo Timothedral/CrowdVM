@@ -352,9 +352,8 @@ func TestDetachedLogPath(t *testing.T) {
 	if d["logPath"] != "/home/user/.ascii/processes/"+strconv.Itoa(pid)+".log" {
 		t.Fatalf("logPath %v", d)
 	}
-	time.Sleep(300 * time.Millisecond)
-	b, err := os.ReadFile(filepath.Join(e.home, ".ascii/processes", strconv.Itoa(pid)+".err.log"))
-	if err != nil || string(b) != "err\n" {
-		t.Fatalf("err log %q %v", b, err)
-	}
+	pollUntil(t, func() bool {
+		b, _ := os.ReadFile(filepath.Join(e.home, ".ascii/processes", strconv.Itoa(pid)+".err.log"))
+		return string(b) == "err\n"
+	})
 }

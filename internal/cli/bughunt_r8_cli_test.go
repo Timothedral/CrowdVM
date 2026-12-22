@@ -35,6 +35,7 @@ func TestBughuntR8CancelSignals(t *testing.T) {
 // not only Ctrl-C and the timeout (bugs-r8-opus 5).
 func TestBughuntR8ExecStopsCommandWhenFollowFails(t *testing.T) {
 	e := newEnv(t)
+	e.f.OldGuest = true // its answer to a start has no output: the CLI attaches
 	id := e.f.AddSandbox("ready")
 	e.f.On("GET /api/v1/sandboxes/{id}/commands/{pid}/stream", func(w http.ResponseWriter, r *http.Request) {
 		clienttest.Error(w, 404, "not_found", "no such process")

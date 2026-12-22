@@ -8,15 +8,15 @@ Sources: all 219 pages in `.ref/pages/*.md` (one per docs.boat.dev page) and `.r
 
 | Classification | Rows |
 |---|---|
-| REQUIRED | 611 |
-| ADAPTED | 194 |
+| REQUIRED | 608 |
+| ADAPTED | 197 |
 | N/A | 26 |
 | **Total** | **831** |
 
 | Area | REQUIRED | ADAPTED | N/A | Total |
 |---|---|---|---|---|
 | Sandboxes & lifecycle | 33 | 15 | 2 | 50 |
-| Sizes / machines | 13 | 7 | 0 | 20 |
+| Sizes / machines | 12 | 8 | 0 | 20 |
 | Commands & processes | 27 | 0 | 0 | 27 |
 | Files | 15 | 1 | 0 | 16 |
 | SSH, SCP, port forwarding, editors | 10 | 5 | 0 | 15 |
@@ -38,14 +38,14 @@ Sources: all 219 pages in `.ref/pages/*.md` (one per docs.boat.dev page) and `.r
 | Evals / RL / Harbor / Eve / AgentEnv adapters | 5 | 2 | 0 | 7 |
 | Windows apps (Wine) | 6 | 2 | 1 | 9 |
 | SDKs (Python / TypeScript) | 8 | 1 | 0 | 9 |
-| CLI (`crowdvm`, mirrors `boat`) | 98 | 29 | 4 | 131 |
+| CLI (`crowdvm`, mirrors `boat`) | 96 | 31 | 4 | 131 |
 | API (every endpoint in `.ref/boat-v1.yaml`, plus API-wide behaviour) | 113 | 26 | 1 | 140 |
 | Security & isolation | 8 | 4 | 2 | 14 |
 | Pre-installed tools (base image) | 12 | 3 | 0 | 15 |
 | Install scripts | 5 | 5 | 1 | 11 |
 | Dashboard | 8 | 9 | 0 | 17 |
 | Docs for AI agents (from ai-tools page) | 0 | 4 | 1 | 5 |
-| **Total** | **611** | **194** | **26** | **831** |
+| **Total** | **608** | **197** | **26** | **831** |
 
 ## Classifications
 
@@ -755,13 +755,13 @@ Naming rule for this whole section: `boat` → `crowdvm`, `BOAT_*` env → `CROW
 | CLI-068 | `ssh ID [command]`, `ssh ID -- argv…`, `ssh -t/--tty`; managed key `~/.ssh/ascii_box_ed25519` | cli-reference | ADAPTED | `ProxyCommand` through coordinator tunnel; key `~/.ssh/crowdvm_ed25519`. |
 | CLI-069 | `exec ID [cmd…]` (1 arg = shell line, >1 = argv; exits with remote code) | cli-reference | REQUIRED | |
 | CLI-070 | `exec --cwd <dir>` (relative to /home/user) | cli-reference | REQUIRED | |
-| CLI-071 | `exec --timeout <s>` (default 30, exit 124; `0`=no limit; >600 or 0 → background + live stream with reconnect; Ctrl-C kills) | cli-reference | REQUIRED | |
+| CLI-071 | `exec --timeout <s>` (default 30, exit 124; `0`=no limit; >600 or 0 → background + live stream with reconnect; Ctrl-C kills) | cli-reference | REQUIRED | Every command starts in the background under a start key and is followed; a lost connection never stops it. |
 | CLI-072 | `exec --stream` (JSON frame per line with `--json`) | cli-reference | REQUIRED | |
-| CLI-073 | `exec --detach` (prints `processId`), `--status <pid>`, `--kill <pid>`, `--attach <pid>` (reconnect every 10 min, exits with its code) | cli-reference | REQUIRED | |
-| CLI-074 | `exec` while starting waits ≤60 s then `sandbox_starting` | cli-reference | REQUIRED | |
-| CLI-075 | `run [--from] [--type] [--push DIR] [--cwd] [--timeout] [-e]… [--environment] [--keep] [--personal] [--no-env] -- cmd` (create, push, run, print time+cost, delete; exit code passthrough; summary line on stderr; JSON `summary` frame) | cli-reference | REQUIRED | Cost shown in credits. Auto-stop 15 min ahead, pushed forward while running; no snapshots unless `--keep`; Ctrl-C deletes; `--personal` bills the personal wallet even with an org active. |
+| CLI-073 | `exec --detach` (prints `processId`), `--status <pid>`, `--kill <pid>`, `--attach <pid>` (reconnect every 10 min, exits with its code) | cli-reference | REQUIRED | Also `wait ID {PID… \| --until CMD}`: returns at the end of a background command or of a condition. |
+| CLI-074 | `exec` while starting waits ≤60 s then `sandbox_starting` | cli-reference | REQUIRED | Or for `--timeout`, if that is given and shorter. |
+| CLI-075 | `run [--from] [--type] [--push DIR] [--cwd] [--timeout] [-e]… [--environment] [--keep] [--personal] [--no-env] -- cmd` (create, push, run, print time+cost, delete; exit code passthrough; summary line on stderr; JSON `summary` frame) | cli-reference | REQUIRED | Cost shown in credits. Auto-stop 30 min ahead, pushed forward while running; no snapshots unless `--keep`; Ctrl-C deletes; `--personal` bills the personal wallet even with an org active. |
 | CLI-076 | `run` rejects unknown options before creating anything; `--` separator rule (also for `exec`/`ssh`) | cli-reference | REQUIRED | |
-| CLI-077 | `push ID DIR [--to PATH]` (git-tracked + untracked-not-ignored files, single archive over SSH; keeps exec bits/symlinks; deletions not propagated) | cli-reference | REQUIRED | |
+| CLI-077 | `push ID DIR [--to PATH]` (git-tracked + untracked-not-ignored files, single archive over SSH; keeps exec bits/symlinks; deletions not propagated) | cli-reference | ADAPTED | Uploads only the changes; deletes files this folder pushed last, unchanged there and gone here (`internal/cli/sync.go`). |
 | CLI-078 | `history ID [cmd-id] [--limit ≤100] [--mode commands,process,sync,stream,detached] [--stderr] [-f/--follow]` (works stopped) | cli-reference | REQUIRED | |
 | CLI-079 | `ps ID` (pid, CPU, mem, user, history record, cmdline; last sample when stopped) | cli-reference | REQUIRED | |
 | CLI-080 | `env list / info <n> / new <n> / rename <n> <new> / default <n> / rm <n>` | cli-reference | REQUIRED | |
@@ -812,7 +812,7 @@ Naming rule for this whole section: `boat` → `crowdvm`, `BOAT_*` env → `CROW
 | CLI-124 | `ci [--account] [--repo] [--state all\|active\|failed] [--limit] [--all]`, `ci repos`, `ci job <id>`, `ci logs <id> [--follow]` | ci | ADAPTED | Against the CrowdVM CI controller (CI-001). |
 | CLI-125 | `ci connect [--org] [--account]` | ci | ADAPTED | Registers git-host token (CI-002). |
 | CLI-126 | `ci public <account> [on\|off] [--users …] [--anyone]` | ci | REQUIRED | |
-| CLI-127 | Exit codes: `exec`/`run` propagate remote code; 124 on timeout; 1 on CLI errors; `status --check` 1 when signed out | cli-reference | REQUIRED | |
+| CLI-127 | Exit codes: `exec`/`run` propagate remote code; 124 on timeout; 1 on CLI errors; `status --check` 1 when signed out | cli-reference | ADAPTED | 125 for an error of CrowdVM and not of the command (`exec`, `run`, `wait`) or the server does not answer (`status --check`). |
 | CLI-128 | `stop` accepts `--yes/-y` (no-op) for script symmetry | cli-reference | REQUIRED | |
 | CLI-129 | Windows CLI quirks: `snapshot pull` symlink skip report; PowerShell stdin piping caveat | cli-reference, setup | REQUIRED | |
 | CLI-130 | Admin commands (users, nodes, join tokens, credit grants) | (CrowdVM) | REQUIRED | `crowdvm admin …`; replaces Boat staff/support actions. |

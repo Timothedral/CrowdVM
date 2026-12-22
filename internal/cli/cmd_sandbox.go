@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -291,7 +292,8 @@ func (a *App) announce(cmd *cobra.Command, c *client.Client, sb *client.Sandbox,
 	if a.jsonOut {
 		a.emit(map[string]any{"event": "ready", "id": ready.ID, "state": displayState(ready.State), "ip": ready.IP, "sandbox": ready})
 	} else {
-		a.info("ready %s\n", ready.ID)
+		// The bare id last: agents write id=$(crowdvm new 2>&1 | tail -1).
+		a.info("%s: ready\n%s\n", ready.ID, ready.ID)
 	}
 	return nil
 }
@@ -412,9 +414,10 @@ func stateGroup(s string) rune {
 
 func (a *App) infoCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "info [ID]",
-		Short: "Show one sandbox: state, size, IP, desktop, TTL",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "info [ID]",
+		Aliases: []string{"get", "show", "inspect"}, // what agents try first
+		Short:   "Show one sandbox: state, size, IP, desktop, TTL",
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, id, err := a.clientAndID(arg0(args))
 			if err != nil {
@@ -851,14 +854,22 @@ func (a *App) simpleAction(use, short, word string, fn func(*client.Client, *cob
 	}
 }
 
+// deleteWait is how long delete waits for the end of the deletion: mostly
+// enough for the machine to be gone, so that its place is free for a
+// `new --fail-fast` right after (a var so tests can shorten it).
+var deleteWait = 10 * time.Second
+
 func (a *App) deleteCmd() *cobra.Command {
-	var yes, noWait bool
+	var yes, wait, noWait bool
 	cmd := &cobra.Command{
 		Use:     "delete ID",
 		Aliases: []string{"rm"},
 		Short:   "Permanently delete a sandbox and its snapshots",
 		Long: `Permanently delete a sandbox and the snapshots only it uses. This cannot be
 undone; to keep the data, use 'crowdvm stop'. Scripts must pass --yes.
+The server does the work, also without this command: it waits up to 10 seconds
+for the end, so that the place is free for a new sandbox. --wait waits longer,
+--no-wait not at all.
 With CROWDVM_LABEL set, it refuses a sandbox without those labels
 (CROWDVM_LABEL= crowdvm delete ID goes ahead anyway).`,
 		Args: cobra.ExactArgs(1),
@@ -878,30 +889,39 @@ With CROWDVM_LABEL set, it refuses a sandbox without those labels
 				return err
 			}
 			a.forgetSandbox(id)
-			if a.jsonOut {
-				a.emit(map[string]any{"event": "deleting", "id": id, "operation": op})
-			} else {
+			err = a.result(map[string]any{"event": "deleting", "id": id, "operation": op}, func() {
 				a.printf("%s: deleting (%s)\n", id, op.ID)
+			})
+			if noWait || err != nil || op.ID == "" {
+				return err
 			}
-			if noWait || op.ID == "" {
-				return nil
+			limit := deleteWait
+			if wait {
+				limit = 10 * time.Minute
 			}
-			return a.followDeletion(cmd, c, op)
+			return a.followDeletion(cmd.Context(), c, op, limit)
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask for confirmation")
-	cmd.Flags().BoolVar(&noWait, "no-wait", false, "do not follow the deletion operation")
+	cmd.Flags().BoolVar(&wait, "wait", false, "wait up to 10 minutes until all its data is gone")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "return once the server accepted the deletion")
+	cmd.MarkFlagsMutuallyExclusive("wait", "no-wait")
 	return cmd
 }
 
-func (a *App) followDeletion(cmd *cobra.Command, c *client.Client, op *client.DeletionOperation) error {
-	deadline := time.Now().Add(10 * time.Minute)
+func (a *App) followDeletion(parent context.Context, c *client.Client, op *client.DeletionOperation, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
 	last := op.Status
-	for op.Status != "completed" && op.Status != "blocked" && time.Now().Before(deadline) {
-		if err := sleepCtx(cmd.Context(), a.Poll); err != nil {
-			return err
+	for op.Status != "completed" && op.Status != "blocked" {
+		var next *client.DeletionOperation
+		err := sleepCtx(ctx, min(a.Poll, 250*time.Millisecond))
+		if err == nil {
+			next, err = c.DeletionOperation(ctx, op.ID)
 		}
-		next, err := c.DeletionOperation(cmd.Context(), op.ID)
+		if err != nil && ctx.Err() != nil && parent.Err() == nil {
+			break // the server goes on without us
+		}
 		if err != nil {
 			if client.IsStatus(err, 404) { // gone: finished and cleaned up
 				op.Status = "completed"
