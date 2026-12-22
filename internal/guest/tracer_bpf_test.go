@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
@@ -19,7 +20,7 @@ type fakeProc struct {
 }
 
 func fakeClass(self int, procs map[int]fakeProc) *procClass {
-	return &procClass{self: self, cache: map[int]procVerdict{}, args: map[int]string{},
+	return &procClass{self: self, cache: map[int]procVerdict{}, args: map[int]string{}, ssh: map[int]bool{},
 		cgroup:     func(_ uint64, pid int) string { return procs[pid].cgroup },
 		service:    func(s string) string { return map[string]string{"3": "sshd", "c1": "login"}[s] },
 		ppid:       func(pid int) int { return procs[pid].ppid },
@@ -169,6 +170,57 @@ func TestWriteEvents(t *testing.T) {
 		if r.Status == "running" && !r.OutputTruncated {
 			t.Fatalf("kernel drop not flagged: %+v", r)
 		}
+	}
+}
+
+// A session that is over before userspace reads its events (no /proc, scope or
+// logind entry left) is recorded, with its exit status even when the reaper
+// runs between the last write and the exit event.
+func TestWriteEventsShortSSHSession(t *testing.T) {
+	const sshd, shell, child, other, scoped = 1 << 23, 1<<23 + 1, 1<<23 + 2, 1<<23 + 3, 1<<23 + 4 // above pid_max
+	e := newEnv(t, proto.GuestConfig{})
+	tr := e.a.tracer
+	c := fakeClass(1, map[int]fakeProc{scoped: {cgroup: "/user.slice/user-1000.slice/session-9.scope"}}) // logind forgot session 9
+	send := func(pid, ppid int, comm string, fd, kind int, data string) {
+		b := make([]byte, evHeader+len(data))
+		le := binary.LittleEndian
+		le.PutUint32(b, uint32(pid))
+		le.PutUint32(b[4:], uint32(ppid))
+		le.PutUint32(b[8:], uint32(fd))
+		le.PutUint32(b[12:], uint32(len(data)))
+		le.PutUint32(b[16:], uint32(kind))
+		le.PutUint32(b[20:], 2<<8)
+		copy(b[32:], comm)
+		copy(b[evHeader:], data)
+		tr.writeEvent(c, b, func(_, _ uint32) {}, func(uint32) {})
+	}
+	send(sshd, 1, "sshd", 3, evWrite, "protocol")
+	for _, pid := range []int{shell, scoped} {
+		send(pid, sshd, "bash", 0, evExec, "bash\x00-c\x00echo hi")
+		send(pid, sshd, "bash", 1, evWrite, "hi\n")
+	}
+	send(child, shell, "ls", 1, evWrite, "file\n")
+	send(other, 1, "x", 1, evWrite, "not ssh\n")
+	tr.reap(time.Now())
+	send(shell, sshd, "bash", 3<<8, evExit, "")
+	send(sshd, 1, "sshd", 0, evExit, "")
+	recs, _, _ := e.a.hist.list(map[string]bool{"process": true}, "", "", 100)
+	got := map[int]CommandRecord{}
+	for _, r := range recs {
+		got[*r.ProcessID] = r
+	}
+	if len(got) != 3 || got[shell].Command != "bash -c echo hi" || got[scoped].ProcessID == nil || got[child].ProcessID == nil {
+		t.Fatalf("records %+v", recs)
+	}
+	if r := got[shell]; r.ExitCode == nil || *r.ExitCode != 3 {
+		t.Fatalf("exit status lost to the reaper: %+v", r)
+	}
+	if c.ssh[shell] || c.ssh[sshd] {
+		t.Fatalf("exited processes still tracked: %v", c.ssh)
+	}
+	tr.reap(time.Now()) // no exit event came by the next tick
+	if r := e.a.hist.record(e.a.hist.get(got[child].CommandID)); r.Status != "exited" || r.ExitCode != nil {
+		t.Fatalf("lost process not finished: %+v", r)
 	}
 }
 

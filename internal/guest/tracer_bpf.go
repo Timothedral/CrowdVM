@@ -124,6 +124,7 @@ func (t *tracer) writeEvent(pc *procClass, b []byte, setMode func(pid, mode uint
 	}
 	data := b[evHeader : evHeader+n]
 	key := "pid:" + strconv.Itoa(ev.pid)
+	pc.track(ev)
 	switch kind {
 	case evExec:
 		if len(pc.args) >= cacheSize {
@@ -136,6 +137,7 @@ func (t *tracer) writeEvent(pc *procClass, b []byte, setMode func(pid, mode uint
 	case evExit:
 		delete(pc.cache, ev.pid)
 		delete(pc.args, ev.pid)
+		delete(pc.ssh, ev.pid)
 		if flags&fDropped != 0 {
 			t.truncated(key)
 		}
@@ -284,6 +286,7 @@ type procClass struct {
 	self    int
 	cache   map[int]procVerdict
 	args    map[int]string // argv seen at exec
+	ssh     map[int]bool   // sshd and its descendants, from the events
 	cgroup  func(id uint64, pid int) string
 	service func(session string) string // logind session -> PAM service
 	ppid    func(pid int) int
@@ -323,7 +326,7 @@ func newProcClass(self int) *procClass {
 		return string(b)
 	}
 	cg := &cgroupNames{root: cgroupRoot, m: map[uint64]string{}}
-	return &procClass{self: self, cache: map[int]procVerdict{}, args: map[int]string{},
+	return &procClass{self: self, cache: map[int]procVerdict{}, args: map[int]string{}, ssh: map[int]bool{},
 		cgroup: func(id uint64, pid int) string {
 			if p := cg.path(id); p != "" {
 				return p
@@ -385,6 +388,19 @@ func (c *procClass) classify(ev procEvent) procVerdict {
 	return procVerdict{mode: mode, command: cmd}
 }
 
+func isSSHD(comm string) bool { return comm == "sshd" || comm == "sshd-session" }
+
+// track notes sshd and its descendants. The events come in order, so this
+// holds for a session that ended before userspace could look at it.
+func (c *procClass) track(ev procEvent) {
+	if isSSHD(ev.comm) || c.ssh[ev.ppid] {
+		if len(c.ssh) >= cacheSize {
+			clear(c.ssh)
+		}
+		c.ssh[ev.pid] = true
+	}
+}
+
 func (c *procClass) mode(ev procEvent) int {
 	if ev.pid <= 1 || ev.pid == c.self || traceSkipIdent[ev.comm] {
 		return modeSkip
@@ -401,7 +417,8 @@ func (c *procClass) mode(ev procEvent) int {
 	}
 	base := cg[strings.LastIndexByte(cg, '/')+1:]
 	if id, ok := strings.CutPrefix(base, "session-"); ok && strings.HasSuffix(id, ".scope") {
-		if c.service(strings.TrimSuffix(id, ".scope")) == "sshd" {
+		service := c.service(strings.TrimSuffix(id, ".scope"))
+		if service == "sshd" || service == "" && c.ssh[ev.pid] {
 			return modeAll
 		}
 		return modeTTY
@@ -411,9 +428,12 @@ func (c *procClass) mode(ev procEvent) int {
 		if p == c.self {
 			return modeSkip
 		}
-		if comm := c.comm(p); comm == "sshd" || comm == "sshd-session" {
+		if isSSHD(c.comm(p)) {
 			return modeAll
 		}
+	}
+	if c.ssh[ev.pid] {
+		return modeAll // a short ssh session: its processes are gone already
 	}
 	return modeSkip
 }

@@ -51,6 +51,7 @@ type traced struct {
 	tokens float64
 	last   time.Time
 	seen   time.Time
+	dead   bool // the process was gone at the reaper's last tick
 }
 
 func newTracer(a *Agent) *tracer { return &tracer{a: a, recs: map[string]*traced{}} }
@@ -250,8 +251,9 @@ func (t *tracer) write(key string, pid int, command, stream, data string) {
 	f.Close()
 }
 
-// reaper finishes records whose process is gone (containers: no output for
-// 10 minutes and not running).
+// reaper finishes records whose process was gone at the last tick already: its
+// exit event, which has the exit status, did not come (containers: no output
+// for 10 minutes and not running).
 func (t *tracer) reaper(stop <-chan struct{}) {
 	tk := time.NewTicker(10 * time.Second)
 	defer tk.Stop()
@@ -292,7 +294,8 @@ func (t *tracer) reap(now time.Time) {
 	for k, tr := range t.recs {
 		gone := false
 		if tr.pid > 0 && !strings.HasPrefix(k, "ctr:") {
-			gone = !pidAlive(tr.pid, tr.m.PIDStart)
+			dead := !pidAlive(tr.pid, tr.m.PIDStart)
+			gone, tr.dead = dead && tr.dead, dead
 		} else {
 			gone = now.Sub(tr.seen) > 10*time.Minute
 			if strings.HasPrefix(k, "ctr:") {
