@@ -1160,7 +1160,7 @@ func (s *Server) nodeAway(sb *Sandbox) *api.Error {
 	if sb.State == api.StateArchiving {
 		then = "its stop ends"
 	}
-	msg += "The sandbox's work is safe there, and " + then + " by itself when the node is back. "
+	msg += "The sandbox's work is safe there, and " + then + " by itself when the node is back; retrying does not speed it up. Work that is easy to repeat can go on in a new sandbox. "
 	if at := s.savedAt(sb); at > 0 {
 		d["savedAt"] = ts(store.Time(at))
 		msg += "To give up the work since its last save (" + clockDay(at) + ") and go on without the node: crowdvm stop --force " + sb.ID + ", then crowdvm resume " + sb.ID

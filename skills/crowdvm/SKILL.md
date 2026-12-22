@@ -252,6 +252,7 @@ crowdvm stop self                  # stop yourself (your session ends)
 |---|---|
 | `sandbox_starting`, `sandbox_securing` | Retry; `exec` has done so for a minute already |
 | `machine_not_running` | `crowdvm resume "$id"` |
+| `node_offline` with `retryable: false` | Do not loop on it: the sandbox continues by itself when its node is back. Do repeatable work in a new sandbox. `crowdvm stop --force "$id"` and `resume` go on from the last save (`savedAt`) and lose what came after: only if that is worth nothing, or the user agrees |
 | `no_ready_machine` | Use the `--type` the message names, retry, or drop placement flags |
 | `size_unavailable` | No node can host this size: use a size from `crowdvm limits` |
 | `not_signed_in` | See [Sign in](#sign-in) |
