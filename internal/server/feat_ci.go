@@ -902,11 +902,8 @@ func (ci *ciState) track(ctx context.Context, l *ciLink) {
 		switch g.Status {
 		case "in_progress":
 			if j.State != "running" {
-				sets := map[string]any{"state": "running", "run_started_at": nzTime(ghTime(g.StartedAt)), "sandbox_state": "busy"}
-				if sb := ci.runnerSandbox(l, g.RunnerName); sb != "" {
-					sets["sandbox_id"] = sb // the sandbox that took it (opus-14 B1)
-				}
-				ci.setJob(j.ID, sets)
+				ci.swapSandbox(l, j, g.RunnerName)
+				ci.setJob(j.ID, map[string]any{"state": "running", "run_started_at": nzTime(ghTime(g.StartedAt)), "sandbox_state": "busy"})
 			}
 		case "completed":
 			state := g.Conclusion
@@ -922,19 +919,13 @@ func (ci *ciState) track(ctx context.Context, l *ciLink) {
 				fin = store.Now()
 			}
 			sets := map[string]any{"state": state, "finished_at": fin}
+			ci.swapSandbox(l, j, g.RunnerName)
 			started := ghTime(g.StartedAt)
 			if started > 0 {
 				sets["run_started_at"] = started
 				if sp, ok := api.SizeByName(j.Class); ok && j.SandboxID.Valid {
 					sets["cost"] = float64(fin-started) / 1000 / 3600 * sp.Multiplier
 				}
-			}
-			// A runner takes any queued job with its label, not necessarily
-			// the one its sandbox was booted for: act on the sandbox that
-			// actually ran this job (opus-14 B1).
-			if sb := ci.runnerSandbox(l, g.RunnerName); sb != "" && sb != j.SandboxID.String {
-				j.SandboxID.String, j.SandboxID.Valid = sb, true
-				sets["sandbox_id"] = sb
 			}
 			if !j.SandboxID.Valid {
 				ci.setJob(j.ID, sets)
@@ -953,6 +944,24 @@ func (ci *ciState) track(ctx context.Context, l *ciLink) {
 			ci.deleteSandbox(j.SandboxID.String)
 		}
 	}
+}
+
+// swapSandbox gives job j the sandbox that ran it: a runner takes any queued job
+// with its label, not necessarily the one its sandbox was booted for (opus-14
+// B1). The open job that had this sandbox gets j's in return, or none and boots
+// a new one. If it kept its entry, no job would name j's old sandbox any more:
+// the other job's runner would not be recognized, and the end of that job would
+// delete the wrong sandbox.
+func (ci *ciState) swapSandbox(l *ciLink, j *ciJobRow, runner string) {
+	sb := ci.runnerSandbox(l, runner)
+	if sb == "" || sb == j.SandboxID.String {
+		return
+	}
+	if _, err := ci.s.DB.Exec(`UPDATE ci_jobs SET sandbox_id=CASE id WHEN ?1 THEN ?2 ELSE ?3 END, sandbox_state=CASE id WHEN ?1 THEN 'live' ELSE ?4 END
+		WHERE id=?1 OR (link_id=?5 AND sandbox_id=?2 AND state IN ('queued','running'))`, j.ID, sb, j.SandboxID, j.SbState, l.ID); err != nil {
+		ci.s.Log.Error("ci: could not record which sandbox ran a job", "job", j.ID, "sandbox", sb, "err", err)
+	}
+	j.SandboxID, j.SbState = sql.NullString{String: sb, Valid: true}, sql.NullString{String: "live", Valid: true}
 }
 
 // runnerSandbox is the sandbox a job's runner names ("crowdvm-<id>"), or ""

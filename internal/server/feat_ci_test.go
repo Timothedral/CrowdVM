@@ -339,35 +339,40 @@ func TestCILabels(t *testing.T) {
 
 // A runner takes any queued job with its label: when jobs swap runners, each
 // job's completion deletes the sandbox that ran it, not the one booted for it
-// (opus-14 B1).
+// (opus-14 B1), whichever job the server sees first.
 func TestCIRunnerSwap(t *testing.T) {
-	gh := newFakeGitHub(t)
-	guest := &cmdGuest{FakeGuest: servertest.NewFakeGuest()}
-	env := servertest.New(t, func(c *server.Config) { c.CIPollInterval = 50 * time.Millisecond })
-	env.StartNode(servertest.NodeOptions{Guest: guest})
-	key := env.AdminKey
-	linkID := env.Do(key, "POST", "/api/v1/ci/connect", map[string]any{"token": "ghp_test", "apiUrl": gh.srv.URL}).Str("link.id")
-	env.Do(key, "POST", "/api/v1/ci/connect", map[string]any{"linkId": linkID, "confirm": true})
-	gh.addJob("2001", 1, "alice/api", "crowdvm")
-	gh.addJob("2002", 2, "alice/api", "crowdvm")
-	sb := map[string]string{}
-	env.Eventually("both jobs have sandboxes", func() bool {
-		for _, id := range []string{"2001", "2002"} {
-			sb[id] = env.Do(key, "GET", "/api/v1/ci/jobs/"+id, nil).Str("job.sandboxId")
-		}
-		return sb["2001"] != "" && sb["2002"] != ""
-	})
-	now := time.Now().UTC().Format(time.RFC3339)
-	gh.set("2001", "status", "in_progress", "started_at", now, "runner_name", "crowdvm-"+sb["2002"])
-	gh.set("2002", "status", "in_progress", "started_at", now, "runner_name", "crowdvm-"+sb["2001"])
-	env.WaitFor(key, "/api/v1/ci/jobs/2001", "job.state", 30*time.Second, "running")
-	env.WaitFor(key, "/api/v1/ci/jobs/2002", "job.state", 30*time.Second, "running")
-	gh.set("2001", "status", "completed", "conclusion", "success", "completed_at", now)
-	env.WaitFor(key, "/api/v1/ci/jobs/2001", "job.state", 30*time.Second, "success")
-	env.Eventually("the sandbox that ran 2001 is deleted", func() bool {
-		return env.Do(key, "GET", "/api/v1/sandboxes/"+sb["2002"], nil).Status == 404
-	})
-	if r := env.Do(key, "GET", "/api/v1/sandboxes/"+sb["2001"], nil); r.Status != 200 {
-		t.Fatalf("the sandbox still running 2002 was deleted: %s", r)
+	for _, first := range []string{"2001", "2002"} {
+		t.Run(first+" seen first", func(t *testing.T) {
+			gh := newFakeGitHub(t)
+			guest := &cmdGuest{FakeGuest: servertest.NewFakeGuest()}
+			env := servertest.New(t, func(c *server.Config) { c.CIPollInterval = 50 * time.Millisecond })
+			env.StartNode(servertest.NodeOptions{Guest: guest})
+			key := env.AdminKey
+			linkID := env.Do(key, "POST", "/api/v1/ci/connect", map[string]any{"token": "ghp_test", "apiUrl": gh.srv.URL}).Str("link.id")
+			env.Do(key, "POST", "/api/v1/ci/connect", map[string]any{"linkId": linkID, "confirm": true})
+			gh.addJob("2001", 1, "alice/api", "crowdvm")
+			gh.addJob("2002", 2, "alice/api", "crowdvm")
+			sb := map[string]string{}
+			env.Eventually("both jobs have sandboxes", func() bool {
+				for _, id := range []string{"2001", "2002"} {
+					sb[id] = env.Do(key, "GET", "/api/v1/ci/jobs/"+id, nil).Str("job.sandboxId")
+				}
+				return sb["2001"] != "" && sb["2002"] != ""
+			})
+			other := map[string]string{"2001": "2002", "2002": "2001"}
+			now := time.Now().UTC().Format(time.RFC3339)
+			for _, id := range []string{first, other[first]} {
+				gh.set(id, "status", "in_progress", "started_at", now, "runner_name", "crowdvm-"+sb[other[id]])
+				env.WaitFor(key, "/api/v1/ci/jobs/"+id, "job.state", 30*time.Second, "running")
+			}
+			gone := func(id string) bool { return env.Do(key, "GET", "/api/v1/sandboxes/"+sb[id], nil).Status == 404 }
+			gh.set("2001", "status", "completed", "conclusion", "success", "completed_at", now)
+			env.Eventually("the sandbox that ran 2001 is deleted", func() bool { return gone("2002") })
+			if gone("2001") {
+				t.Fatal("the sandbox still running 2002 was deleted")
+			}
+			gh.set("2002", "status", "completed", "conclusion", "success", "completed_at", now)
+			env.Eventually("the sandbox that ran 2002 is deleted", func() bool { return gone("2001") })
+		})
 	}
 }
