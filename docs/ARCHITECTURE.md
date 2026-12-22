@@ -204,13 +204,13 @@ per-command cgroups under the delegated transient unit
    it; every UI shows those. The sizes of running sandboxes may add up to 4
    (`proto.DiskSizesPerGiB`) × the space left below the limit, so fewer start as
    they write (`Node.capacity` on the server, `CreateVM` on the node). Whether a
-   size can ever fit is judged by 4 × the limit itself. A resume whose layers are
-   all on the node needs only 2 GiB above `disk-reserve`
+   size can ever fit does not go by the limit, which falls while the drive is short,
+   but by `Capacity.DiskGiB`, 1000 or more from nodes since 0.1.6 (`Node.everFits`).
+   A resume whose layers are all on the node needs only 2 GiB above `disk-reserve`
    (`Capacity.ResumeDiskGiB`; 0 from older nodes). Downloads that would eat into
    the reserve fail. A node whose owner set the limit (`Usage.DiskLimitSet`) gets no
    sandbox whose missing layers do not fit below it (`pickNode`): past the limit the
-   sandboxes there could write nothing. `Capacity.DiskGiB` is only read from nodes, and by servers,
-   before 0.1.6.
+   sandboxes there could write nothing.
    With less than 2 GiB left per running sandbox the server erases copies of stopped
    sandboxes on the node that it stores itself (`Capacity.DiskShortGiB`), longest
    stopped first. It keeps a copy while the node can still resume from it and no other

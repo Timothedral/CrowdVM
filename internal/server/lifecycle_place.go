@@ -84,7 +84,7 @@ func (s *Server) couldEverPlace(req schedReq) bool {
 		if len(req.Chain) > 0 && s.hasLocation(req.Chain[0], n.ID) {
 			c = req.onHolder(n, c)
 		}
-		if c.VCPU >= req.Size.VCPU && c.MemoryMiB >= req.Size.MemoryMiB && (c.DiskGiB == 0 || c.DiskGiB >= req.Size.DiskGiB) {
+		if n.everFits(c, req.Size) {
 			return true
 		}
 	}

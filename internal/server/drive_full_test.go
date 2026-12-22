@@ -346,3 +346,13 @@ func TestBootBringsItsWaitingLayer(t *testing.T) {
 		t.Fatalf("booted without %s", l)
 	}
 }
+
+// The files of a node's owner leave little room for the moment: a create waits
+// for it, as it does while other sandboxes use the room.
+func TestCreateWaitsForAShortDrive(t *testing.T) {
+	env := servertest.New(t)
+	env.StartNode(servertest.NodeOptions{}).SetDisk(8, 12)
+	if r := env.Do(env.AdminKey, "POST", "/api/v1/sandboxes", map[string]any{}); r.Status != 202 {
+		t.Fatalf("create: %s", r)
+	}
+}

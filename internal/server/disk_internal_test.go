@@ -7,8 +7,8 @@ import (
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
-// Sandbox sizes count against the space left, but a node short of disk right
-// now is no reason to call a size impossible: that goes by its limit.
+// Sandbox sizes count against the space left. What a node shares goes by its
+// limit.
 func TestDiskCapacity(t *testing.T) {
 	c := proto.Capacity{VCPU: 16, MemoryMiB: 65536, DiskGiB: 1000, ResumeDiskGiB: 1 << 20}
 	for _, k := range []struct {

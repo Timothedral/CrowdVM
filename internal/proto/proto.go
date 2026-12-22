@@ -402,8 +402,9 @@ const DiskSizesPerGiB = 4
 type Capacity struct {
 	VCPU      int `json:"vcpu"`
 	MemoryMiB int `json:"memoryMiB"`
-	// DiskGiB is what sandbox disk sizes may add up to, no real space. Only for
-	// servers before 0.1.6; later ones work it out from Usage.DiskLimitGiB.
+	// DiskGiB is what sandbox disk sizes may add up to, no real space. Servers
+	// since 0.1.6 work that out from Usage.DiskLimitGiB and take this only for the
+	// largest size that may ever fit.
 	DiskGiB      int `json:"diskGiB"`
 	MaxSandboxes int `json:"maxSandboxes"`
 	// ResumeDiskGiB is DiskGiB for a sandbox that resumes from layers the node

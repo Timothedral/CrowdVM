@@ -80,6 +80,8 @@ type schedReq struct {
 // capacity is what n shares, or with now what of it sandboxes may take right
 // now: disk sizes count against the space left below its owner's limit, which
 // falls as sandboxes write. Nodes before 0.1.6 only say Capacity.DiskGiB.
+// A drive that its owner fills lowers the limit too, so without now it does not
+// tell what may fit one day: see everFits.
 func (n *Node) capacity(now bool) proto.Capacity {
 	c, u := n.Info.Capacity, n.Usage
 	if u.DiskLimitGiB > 0 {
@@ -89,6 +91,13 @@ func (n *Node) capacity(now bool) proto.Capacity {
 		}
 	}
 	return c
+}
+
+// everFits: c, which n shares, is big enough for size. The disk a node of 0.1.6
+// shares calls no usual size impossible: its drive may only be short right now.
+func (n *Node) everFits(c proto.Capacity, size api.SizeSpec) bool {
+	disk := max(c.DiskGiB, n.Info.Capacity.DiskGiB)
+	return c.VCPU >= size.VCPU && c.MemoryMiB >= size.MemoryMiB && (disk == 0 || disk >= size.DiskGiB)
 }
 
 // onHolder is the capacity c of node n for req when n holds the disk to resume
@@ -440,7 +449,7 @@ func (s *Server) sizeAvailability() map[string]string {
 				continue
 			}
 			c := n.capacity(false)
-			fits := c.VCPU >= sz.VCPU && c.MemoryMiB >= sz.MemoryMiB && (c.DiskGiB == 0 || c.DiskGiB >= sz.DiskGiB)
+			fits := n.everFits(c, sz)
 			if n.Info.Paused {
 				if fits {
 					reason = "only a node its owner paused can host " + sz.Name + " (a request waits until it is resumed)"
