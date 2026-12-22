@@ -54,16 +54,13 @@ func TestR3OrgSafeguards(t *testing.T) {
 	if r.Status != 409 || r.Code() != "member_has_running_sandboxes" {
 		t.Fatalf("%s: %s", id, r)
 	}
-	// Remove the test sandbox and close its run without a VM or cluster.
-	if _, err := e.S.DB.Exec(`UPDATE sandboxes SET state='archived' WHERE id=?`, id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.S.DB.Exec(`UPDATE sandbox_runs SET ended_at=started_at WHERE sandbox_id=?`, id); err != nil {
-		t.Fatal(err)
-	}
-	if r := e.Do(e.AdminKey, "DELETE", "/api/v1/orgs/acme/members/"+bob.ID, nil); r.Status != 200 {
-		t.Fatal(r)
-	}
+	// Remove the test sandbox and close its run without a VM or cluster. Again
+	// until it lasts: its boot may still end and open a run.
+	e.Eventually("bob removed", func() bool {
+		_, _ = e.S.DB.Exec(`UPDATE sandboxes SET state='archived' WHERE id=?`, id)
+		_, _ = e.S.DB.Exec(`UPDATE sandbox_runs SET ended_at=started_at WHERE sandbox_id=?`, id)
+		return e.Do(e.AdminKey, "DELETE", "/api/v1/orgs/acme/members/"+bob.ID, nil).Status == 200
+	})
 	if err := e.S.GrantCredits(oid, 10, "test", ""); err != nil {
 		t.Fatal(err)
 	}
