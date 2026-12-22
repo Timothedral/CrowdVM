@@ -120,11 +120,11 @@ func TestNodeCacheEvictsStoppedDisks(t *testing.T) {
 		t.Fatal("a recently stopped sandbox's disk was evicted")
 	}
 
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET stopped_at=? WHERE id=?`, store.T(time.Now().Add(-25*time.Hour)), id)
 	// Not verified on the server: the node's copy may be the only good one.
 	var verified int64
 	_ = env.S.DB.QueryRow(`SELECT verified_at FROM snapshots WHERE id=?`, head).Scan(&verified)
 	_, _ = env.S.DB.Exec(`UPDATE snapshots SET verified_at=NULL WHERE id=?`, head)
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET stopped_at=? WHERE id=?`, store.T(time.Now().Add(-25*time.Hour)), id)
 	env.S.EvictStoppedCopies()
 	if !node.HasSnapshot(head) {
 		t.Fatal("evicted a disk the server has not verified")

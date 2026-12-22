@@ -309,8 +309,23 @@ func (c *cluster) joinNode(t *testing.T, i int) {
 	// 8 vCPU / 18 GiB / 2 sandboxes per node: at most 4 VMs per cluster.
 	c.nodeCmd(t, n, 3*time.Minute, "join", "--server", c.url, "--token", tok, "--name", n.name,
 		"--driver", "qemu", "--guest-binary", filepath.Join(c.bin, "crowdvm-guest"),
-		"--ui-addr", n.uiAddr, "--cpus", "8", "--memory", "18G", "--disk", "80G", "--max-sandboxes", "2",
+		"--ui-addr", n.uiAddr, "--cpus", strconv.Itoa(min(8, runtime.NumCPU())), "--memory", "18G", "--disk", "80G", "--max-sandboxes", "2",
 		"--snapshot-interval", "60s")
+	if runtime.NumCPU() < 8 { // this session may use fewer CPUs: the VMs share them, the groups count on 8
+		f, conf := filepath.Join(n.dir, "config.json"), map[string]any{}
+		b, err := os.ReadFile(f)
+		if err == nil {
+			err = json.Unmarshal(b, &conf)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		conf["cpus"] = 8
+		b, _ = json.Marshal(conf)
+		if err := os.WriteFile(f, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if i == 2 {
 		// Node 2's owner allows this host's LAN address (exact /32) so guests
 		// there can clone from a local git daemon (environments group). Node 1

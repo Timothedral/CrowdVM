@@ -161,10 +161,8 @@ func TestR11OpusStalledSnapshotDoesNotBlockOthers(t *testing.T) {
 // bugs-r11-opus 7: a guest that did not answer sync is not asked again every
 // round; its periodic snapshots go on (crash-consistent) meanwhile.
 func TestR11OpusSyncTimeoutBacksOff(t *testing.T) {
-	h, d := startR11(t)
 	var syncs atomic.Int32
-	target, _ := url.Parse(h.guest.srv.URL)
-	proxy := httputil.NewSingleHostReverseProxy(target)
+	var proxy *httputil.ReverseProxy
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/internal/sync" {
 			syncs.Add(1)
@@ -173,7 +171,10 @@ func TestR11OpusSyncTimeoutBacksOff(t *testing.T) {
 		}
 		proxy.ServeHTTP(w, r)
 	}))
-	defer front.Close()
+	t.Cleanup(front.Close) // after the node, which holds an event stream open through it
+	h, d := startR11(t)
+	target, _ := url.Parse(h.guest.srv.URL)
+	proxy = httputil.NewSingleHostReverseProxy(target)
 	d.syncAddr["bx_sync"] = front.Listener.Addr().String()
 	var _ vm.ChangeTracker = d
 	call(t, h.sess, "POST", "/v1/vms", spec("bx_sync"))
