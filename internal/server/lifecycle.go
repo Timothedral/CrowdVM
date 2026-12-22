@@ -720,6 +720,11 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 		}
 	}
 	sb, err := s.SandboxByID(st.SandboxID)
+	if err == nil && sb.starting() && (st.State == proto.VMRunning || st.State == proto.VMStarting) {
+		if seen, ok := vmFailures.Load(nodeID + "/" + sb.ID); ok && st.StartedAt.Equal(seen.(time.Time)) {
+			return // written before the failure that led to this boot, read after it: that machine is dead
+		}
+	}
 	if err == nil && sb.DeletedAt == nil && sb.NodeID == "" {
 		if s.adoptQueuedMachine(sb, nodeID, st) {
 			sb.NodeID = nodeID

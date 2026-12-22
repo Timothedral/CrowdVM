@@ -386,6 +386,39 @@ func TestMachineFailedAfterNodeReturnBootsAgain(t *testing.T) {
 	}
 }
 
+// A report that the machine runs, written before its failure and read after it,
+// does not end the boot that replaces the machine: the sandbox would wait for
+// a dead machine for ever.
+func TestOldRunningReportAfterFailure(t *testing.T) {
+	for _, queued := range []bool{true, false} {
+		env := servertest.New(t)
+		node := env.StartNode(servertest.NodeOptions{HeartbeatInterval: time.Hour})
+		key := env.AdminKey
+		id := createSandbox(t, env, key, nil)
+		env.WaitState(key, id, "ready")
+		old, _ := node.VM(id)
+		old.State, old.GuestReady = proto.VMRunning, false
+		node.SetVMState(id, proto.VMError, false, "boot timeout: guest agent not healthy after 3m0s")
+		env.WaitState(key, id, "error")
+		if _, err := env.S.DB.Exec(`UPDATE sandboxes SET state='provisioning', error=NULL WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+		if queued {
+			if _, err := env.S.DB.Exec(`UPDATE sandboxes SET node_id=NULL, extra=json_set(extra,'$.pendingBoot',json_object('kind','resume','cleanup',?)) WHERE id=?`, node.ID, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env.S.ReconcileVMNow(node.ID, old)
+		var state, on string
+		if err := env.S.DB.QueryRow(`SELECT state, COALESCE(node_id,'') FROM sandboxes WHERE id=?`, id).Scan(&state, &on); err != nil {
+			t.Fatal(err)
+		}
+		if state != "provisioning" || (on == "") != queued {
+			t.Fatalf("queued %v: state %s on %q after an old report", queued, state, on)
+		}
+	}
+}
+
 // bugs-r9-opus 1: resume right after the node dropped does not boot an
 // older snapshot elsewhere (the node's machine may have newer data); after
 // a forced stop, or once the node is given up, it does.
