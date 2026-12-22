@@ -1012,6 +1012,7 @@ func (s *Server) afterNodeConnect(ctx context.Context, c *NodeConn) {
 			// As the failure event does: whichever of the two arrives first
 			// decides (bugs-r8-opus 2).
 			if sb, err := s.SandboxByID(id); err == nil && sb.NodeID == c.ID {
+				failureSeen(c.ID, st)
 				s.failedWhileAway(sb, st.Error)
 			}
 		case err == nil:

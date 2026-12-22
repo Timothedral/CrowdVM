@@ -39,6 +39,9 @@ type NodeOptions struct {
 	Images          []string
 	// BootDelay is the time from POST /v1/vms to running+guestReady (default 30 ms).
 	BootDelay time.Duration
+	// RemoveDelay is the time a DELETE /v1/vms/{id} takes; the node lists the
+	// machine until then.
+	RemoveDelay time.Duration
 	// BootError makes boots fail with this vm.state error.
 	BootError string
 	// Guest serves guest calls (/v1/<rest>; header X-Sandbox-Id); default FakeGuest.
@@ -737,6 +740,7 @@ func (n *FakeNode) handler() http.Handler {
 		}()
 	})
 	m.HandleFunc("DELETE /v1/vms/{id}", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(n.opts.RemoveDelay)
 		n.mu.Lock()
 		_, ok := n.vms[r.PathValue("id")]
 		delete(n.vms, r.PathValue("id"))

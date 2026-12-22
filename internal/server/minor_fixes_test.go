@@ -391,13 +391,38 @@ func TestResumeWaitsForRecentlyOfflineNode(t *testing.T) {
 	}
 }
 
+// The failed machine of a sandbox stays in the node's reports until the next
+// boot has removed it. Those reports are about the failure that boot follows,
+// not about the boot: they failed it, and the sandbox stayed in error.
+func TestOldFailureDoesNotFailTheNextBoot(t *testing.T) {
+	env := servertest.New(t)
+	node := env.StartNode(servertest.NodeOptions{BootDelay: 300 * time.Millisecond, RemoveDelay: 500 * time.Millisecond}) // five reports
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	stopUntilArchived(t, env, key, id)
+	for _, boot := range []string{"its boot", "the boot after a failure"} {
+		if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 202 {
+			t.Fatalf("%s: %s", boot, r)
+		}
+		if boot == "its boot" {
+			env.Eventually("the machine is starting", func() bool { _, ok := node.VM(id); return ok })
+			node.SetVMState(id, proto.VMError, false, "qemu exited")
+			env.WaitState(key, id, "error")
+		}
+	}
+	if r := env.WaitState(key, id, "ready", "error"); r.Str("sandbox.state") != "ready" {
+		t.Fatalf("the report about the old machine failed the new boot: %s", r)
+	}
+}
+
 // The reconnect sweep (asking the returned node for each node_offline
 // sandbox) met a boot timeout and wrote machine_error, while the failure
 // event reboots the sandbox: whichever came first won, so under load the
 // sandbox could stay in error for good.
 func TestReconnectSweepRebootsBootTimeout(t *testing.T) {
 	env := servertest.New(t)
-	node := env.StartNode(servertest.NodeOptions{})
+	node := env.StartNode(servertest.NodeOptions{RemoveDelay: 300 * time.Millisecond})
 	key := env.AdminKey
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")

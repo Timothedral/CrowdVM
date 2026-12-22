@@ -681,6 +681,17 @@ func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string)
 // clock), to drop a previous machine's late stopped/error report.
 var vmStarts sync.Map
 
+// vmFailures: per node and sandbox, the start time of the machine whose failure
+// was dealt with. The node lists that machine until the next boot replaces it,
+// and it must not fail that boot.
+var vmFailures sync.Map
+
+func failureSeen(nodeID string, st proto.VMStatus) {
+	if st.State == proto.VMError && !st.StartedAt.IsZero() {
+		vmFailures.Store(nodeID+"/"+st.SandboxID, st.StartedAt)
+	}
+}
+
 func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 	if st.SandboxID == "" {
 		return
@@ -811,8 +822,14 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 		if billingPause(sb) == pauseStopRefused && strings.HasPrefix(st.Error, "stop:") {
 			return
 		}
+		if seen, ok := vmFailures.Load(nodeID + "/" + sb.ID); ok && sb.starting() && !st.StartedAt.After(seen.(time.Time)) {
+			return // the machine before this boot
+		}
 		if sb.starting() || sb.Usable() {
 			s.confirmVMDown(nodeID, sb.ID, firstNonEmpty(st.Error, "machine_error"))
+		}
+		if sb.State == api.StateError {
+			failureSeen(nodeID, st)
 		}
 		// Its node came back but the machine failed after all, rather than
 		// staying node_offline for good (bugs-r8-opus 2).
@@ -2372,6 +2389,7 @@ func (s *Server) confirmVMDown(nodeID, sbID, reason string) {
 			return
 		}
 		if sb, err := s.SandboxByID(sbID); err == nil && sb.NodeID == nodeID && (sb.starting() || sb.Usable()) {
+			failureSeen(nodeID, cur) // first: a resume may follow at once
 			if s.failSandbox(sbID, reason) && strings.HasPrefix(reason, "boot timeout") {
 				if s.bootTimedOut(nodeID, sbID, time.Now()) {
 					s.Log.Warn("boots keep timing out on this node; new sandboxes go elsewhere first", "node", nodeID)
