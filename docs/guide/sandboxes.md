@@ -137,7 +137,7 @@ full key.
 
 ```sh
 # The sandbox's own key (CROWDVM_API_KEY) may run up to 4 farm- sandboxes for 8 hours
-crowdvm new --name driver --fleet prefix=farm-,max=4,ttl=8h
+crowdvm new --name driver --ttl 28800 --fleet prefix=farm-,max=4,ttl=8h
 # then, inside it:
 crowdvm new --name farm-1 --type large
 crowdvm ssh-config ID; crowdvm extend ID --hours 2; crowdvm delete ID
@@ -154,7 +154,7 @@ crowdvm api-key create farm --ttl 1d --fleet prefix=farm-,label=job=7,max=4,vcpu
 | `label=KEY=VALUE` | The sandbox has this label (repeatable) |
 | `max=N` | At most `N` fleet sandboxes that are not stopped |
 | `vcpus=N` | At most `N` vCPUs across them |
-| `ttl=8h` | The fleet rights end then (default: when the key ends) |
+| `ttl=8h` | The fleet rights end then (default: when the key ends). A sandbox made with `crowdvm new --fleet` still stops after its own `--ttl` (default 1 hour) |
 
 In its fleet the key can create, read, extend, rename, stop, resume and delete
 sandboxes, run commands, copy files, use SSH and host ports. It cannot fork, save

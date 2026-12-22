@@ -2135,7 +2135,7 @@ Usage:
 Examples:
   crowdvm new --type large --ttl 7200
   crowdvm new --from web-stack --host 3000 --file workspace/.env=./session.env
-  crowdvm new --name driver --fleet prefix=farm-,max=4,ttl=8h
+  crowdvm new --name driver --ttl 28800 --fleet prefix=farm-,max=4,ttl=8h
   id=$(crowdvm new --json | jq -r 'select(.event=="ready") | .id')
 
 Flags:
