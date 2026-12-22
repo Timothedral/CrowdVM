@@ -785,12 +785,22 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		writeRawJSON(w, code, map[string]any{"ok": false, "error": msg})
 		return
 	}
+	// The upload names its layer: a layer the server does not know yet (it or
+	// the link died before the answer or the event that reports it) is recorded
+	// with it. Unrecorded, no chain could use it and GC would erase it.
+	record := func() {
+		if _, err := s.SnapshotByID(id); err != nil && kind == store.BlobSnapshot && ref.SandboxID != "" {
+			ref.ID = id
+			s.onSnapshotUploaded(nodeFrom(r).ID, ref.SandboxID, ref)
+		}
+	}
 	// A blob without a checksum: an older server crashed as it stored it.
 	if old, err := s.Blobs.Stat(kind, id); err == nil && old.SHA256 != "" {
 		if sha := blobSHA(r); sha == "" || !strings.EqualFold(sha, old.SHA256) {
 			writeRawJSON(w, 409, map[string]any{"ok": false, "error": "blob_exists: a stored " + kind + " is never replaced"})
 			return
 		}
+		record()
 		writeRawJSON(w, 200, old) // a retry of the same upload
 		return
 	}
@@ -830,6 +840,7 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		if n, _ := res.RowsAffected(); n > 0 {
 			s.afterSnapshotStored(id)
 		}
+		record()
 	}
 	writeRawJSON(w, 200, bi)
 }

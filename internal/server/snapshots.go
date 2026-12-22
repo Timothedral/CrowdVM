@@ -98,6 +98,8 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 		s.Log.Error("record snapshot", "err", err)
 		return
 	}
+	// Its upload may have recorded it first, without knowing what it is for.
+	_, _ = s.DB.Exec(`UPDATE snapshots SET kind=? WHERE id=? AND kind='periodic'`, kind, ref.ID)
 	if nodeID != "" {
 		s.addLocation(ref.ID, nodeID)
 	}
