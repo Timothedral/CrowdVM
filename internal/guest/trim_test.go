@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,5 +106,39 @@ func TestTrimDelaySpread(t *testing.T) {
 	}
 	if lo > trimEvery*2/3 || hi < trimEvery*4/3 {
 		t.Fatalf("delays %v..%v are not spread", lo, hi)
+	}
+}
+
+// Space freed inside goes back to the host soon, not up to 90 minutes later;
+// less than trimFreed waits for the hourly trim.
+func TestTrimAfterFreeing(t *testing.T) {
+	defer func(d time.Duration) { trimTick = d }(trimTick)
+	trimTick = 5 * time.Millisecond
+	dir := t.TempDir()
+	var used atomic.Int64
+	used.Store(30 << 30)
+	tr := trimmer{used: used.Load, argv: []string{"mktemp", filepath.Join(dir, "XXXXXX")}}
+	trims := func() int { ents, _ := os.ReadDir(dir); return len(ents) }
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() { tr.loop(&Agent{}, stop); close(done) }()
+	defer func() { close(stop); <-done }()
+
+	time.Sleep(50 * time.Millisecond)
+	used.Add(-trimFreed / 2)
+	time.Sleep(100 * time.Millisecond)
+	if n := trims(); n != 0 {
+		t.Fatalf("%d trims after 0.5 GiB was freed", n)
+	}
+	used.Add(4 << 30) // new data does not make up for what was freed
+	time.Sleep(50 * time.Millisecond)
+	used.Add(-trimFreed / 2)
+	for end := time.Now().Add(5 * time.Second); trims() == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no trim after 1 GiB was freed")
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := trims(); n != 1 {
+		t.Fatalf("%d trims for 1 GiB freed, want 1", n)
 	}
 }
