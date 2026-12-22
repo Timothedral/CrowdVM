@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,4 +140,53 @@ func mustList(t *testing.T, b *Blobs) []BlobInfo {
 		t.Fatal(err)
 	}
 	return l
+}
+
+// TestReservationsKeepTheirPromise: uploads on a small disk whose links break
+// at any point. Free space stays above what is kept free, an upload that got
+// its room is never refused later, and nothing stays reserved.
+func TestReservationsKeepTheirPromise(t *testing.T) {
+	defer func(f func(string) (uint64, error)) { free = f }(free)
+	const usable = 40 << 20
+	var used atomic.Int64
+	free = func(string) (uint64, error) { return uint64(blobReserveBytes + usable - used.Load()), nil }
+	b := &Blobs{Dir: t.TempDir()}
+	var stored, refused atomic.Int32
+	var wg sync.WaitGroup
+	for w := range 16 {
+		wg.Go(func() {
+			r := rand.New(rand.NewSource(int64(w)))
+			for range 40 {
+				size := r.Int63n(12 << 20)
+				room, err := b.Reserve(BlobSnapshot, size)
+				if err != nil {
+					refused.Add(1)
+					time.Sleep(time.Millisecond)
+					continue
+				}
+				if r.Intn(2) == 0 {
+					size = r.Int63n(size + 1) // the link breaks
+				}
+				var mine int64
+				for mine < size {
+					n := min(32<<10, size-mine)
+					if _, err := room.Write(make([]byte, n)); err != nil {
+						t.Errorf("refused although it had its room: %v", err)
+						break
+					}
+					mine += n
+					if u := used.Add(n); u > usable {
+						t.Errorf("%d KiB too much on the disk", (u-usable)>>10)
+					}
+				}
+				stored.Add(1)
+				room.Close()
+				used.Add(-mine)
+			}
+		})
+	}
+	wg.Wait()
+	if b.reserved != 0 || stored.Load() == 0 || refused.Load() == 0 {
+		t.Fatalf("still reserved %d; %d had room, %d not", b.reserved, stored.Load(), refused.Load())
+	}
 }
