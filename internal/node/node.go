@@ -303,6 +303,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.warmLoop(ctx)
 	go n.keepAwakeLoop(ctx)
 	go n.ioLoop(ctx)
+	go n.pressureLoop(ctx)
 	if n.bench.RanAt.IsZero() || n.bench.Network.Via == "" {
 		// First run (or joined without a network measurement): benchmark once
 		// connected so the network test can run.

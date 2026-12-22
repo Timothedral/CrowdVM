@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/crowdvm/crowdvm/internal/node/vm"
 )
 
 // diskMode is how qemu opens a sandbox's disk files. The zero value is
@@ -216,4 +218,42 @@ func (d *Driver) rethrottle(m *machine, q *qmp) {
 			d.opt.Logf("qemu: %s: disk limit of %s not updated: %v", m.id, b.Device, err)
 		}
 	}
+}
+
+// DiskCounters asks qemu what the VM's disk did.
+func (d *Driver) DiskCounters(ctx context.Context, id string) (vm.DiskCounters, error) {
+	d.mu.Lock()
+	m := d.vms[id]
+	if m == nil || m.run == nil || !m.run.alive() {
+		d.mu.Unlock()
+		return vm.DiskCounters{}, fmt.Errorf("%s: %w", id, vm.ErrNotFound)
+	}
+	q := m.run.q
+	d.mu.Unlock()
+	if !q.mu.TryLock() { // e.g. a snapshot, for minutes: no answer now
+		return vm.DiskCounters{}, errors.New("qmp is busy")
+	}
+	q.mu.Unlock()
+	var stats []struct {
+		Device string `json:"device"`
+		Stats  struct {
+			RdB  int64 `json:"rd_bytes"`
+			WrB  int64 `json:"wr_bytes"`
+			Rd   int64 `json:"rd_operations"`
+			Wr   int64 `json:"wr_operations"`
+			Fl   int64 `json:"flush_operations"`
+			RdNs int64 `json:"rd_total_time_ns"`
+			WrNs int64 `json:"wr_total_time_ns"`
+			FlNs int64 `json:"flush_total_time_ns"`
+		} `json:"stats"`
+	}
+	if err := q.cmd(ctx, "query-blockstats", nil, &stats); err != nil {
+		return vm.DiskCounters{}, err
+	}
+	for _, b := range stats {
+		if s := b.Stats; b.Device == "disk0" {
+			return vm.DiskCounters{ReadBytes: s.RdB, WriteBytes: s.WrB, Reads: s.Rd, Writes: s.Wr + s.Fl, ReadNs: s.RdNs, WriteNs: s.WrNs + s.FlNs}, nil
+		}
+	}
+	return vm.DiskCounters{}, errors.New("no disk0 in query-blockstats")
 }
