@@ -263,6 +263,7 @@ type bootOpts struct {
 	FailFast  bool         // a node that refuses for capacity fails the boot instead of queueing it
 	Retried   bool         // failFast: already placed again once after a refusal
 	Deadline  int64        // of the capacity wait this boot came from (0: none)
+	Evacuated bool         // an evacuation moves the sandbox
 }
 
 func (s *Server) startBoot(sb *Sandbox, o bootOpts) {
@@ -333,6 +334,13 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 		reason, deadline = "node_offline", 0
 	} else if strings.Contains(nf.msg, "disk") {
 		refused = nf.node
+	}
+	if o.Evacuated {
+		reason = "evacuated"
+	}
+	if deadline > 0 && store.Now() > deadline { // nodes that keep refusing do not hold it for ever
+		s.waitOver(sb, o.Kind, nf.parent, reason)
+		return true
 	}
 	s.Log.Info("node could not take the boot; placing it again", "sandbox", id, "node", nf.node, "reason", reason)
 	cleanup := o.Cleanup

@@ -171,11 +171,7 @@ func (s *Server) tryPlace(id string) bool {
 	if placeErr != nil {
 		if store.Now() > pb.Deadline {
 			_ = s.SetSandboxExtra(id, "pendingBoot", nil)
-			if pb.Reason == "evacuated" {
-				s.evacuationStranded(sb) // its disk is saved: stopped, not failed
-				return false
-			}
-			s.abortBoot(sb, pb.Kind, pb.Parent, "out_of_capacity: no node had room for this sandbox within "+s.Cfg.CapacityWait.String())
+			s.waitOver(sb, pb.Kind, pb.Parent, pb.Reason)
 		} else if pb.Refused != "" { // nowhere else either: ask that node again
 			pb.Refused = ""
 			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
@@ -187,12 +183,21 @@ func (s *Server) tryPlace(id string) bool {
 	if err != nil {
 		return false
 	}
-	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup}
+	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup, Evacuated: pb.Reason == "evacuated"}
 	if s.hasLocation(pb.Parent, sb.NodeID) { // boots at once: a node that keeps refusing does not extend the wait
 		o.Deadline = pb.Deadline
 	}
 	s.startBoot(sb, o)
 	return true
+}
+
+// waitOver ends a capacity wait at its deadline (reason: pendingBoot.Reason).
+func (s *Server) waitOver(sb *Sandbox, kind proto.BootKind, parent, reason string) {
+	if reason == "evacuated" {
+		s.evacuationStranded(sb) // its disk is saved: stopped, not failed
+		return
+	}
+	s.abortBoot(sb, kind, parent, "out_of_capacity: no node had room for this sandbox within "+s.Cfg.CapacityWait.String())
 }
 
 // abortBoot ends a boot that found no node: an aborted create or fork never

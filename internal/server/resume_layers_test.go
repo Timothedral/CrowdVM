@@ -99,4 +99,45 @@ func TestResumeAfterRefusalByHolder(t *testing.T) {
 			t.Fatalf("error %q", sb.Error)
 		}
 	})
+	t.Run("two in turns", func(t *testing.T) { // each time the other one is asked
+		env, a, _, id := stoppedOverBudget(t)
+		a.ReleaseUploads()
+		c := env.StartNode(servertest.NodeOptions{Name: "c"})
+		c.SetCapacity(overBudget)
+		sb, _ := env.S.SandboxByID(id)
+		if _, err := env.S.DB.Exec(`INSERT INTO snapshot_locations(snapshot_id,node_id) VALUES(?,?)`, sb.HeadSnapshotID, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		env.S.Cfg.CapacityWait = time.Second
+		for range 1000 {
+			refuse(a, "not enough free disk")
+			refuse(c, "not enough free disk")
+		}
+		if r := env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 202 {
+			t.Fatalf("resume: %s", r)
+		}
+		env.WaitState(env.AdminKey, id, "archived")
+		if sb, _ := env.S.SandboxByID(id); !strings.HasPrefix(sb.Error, "out_of_capacity: ") {
+			t.Fatalf("error %q", sb.Error)
+		}
+	})
+	t.Run("evacuated", func(t *testing.T) { // stopped with a notice, not failed
+		env, a, b := twoNodes(t, servertest.NodeOptions{})
+		id := createSandbox(t, env, env.AdminKey, map[string]any{"placement": map[string]any{"node": "a"}})
+		env.WaitState(env.AdminKey, id, "ready")
+		if _, err := env.S.DB.Exec(`UPDATE sandboxes SET placement='{}' WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+		env.S.Cfg.CapacityWait = time.Second
+		for range 1000 {
+			refuse(b, "not enough memory")
+		}
+		if r := env.Do(env.AdminKey, "POST", "/api/v1/nodes/"+a.ID+"/evacuate", map[string]any{"graceSec": 0}); r.Status != 200 {
+			t.Fatalf("evacuate: %s", r)
+		}
+		env.Eventually("stranded notice", func() bool { return noticeCount(t, env, id, "evacuation_stranded") == 1 })
+		if r := env.WaitState(env.AdminKey, id, "archived"); r.Get("sandbox.error") != nil || !b.Called("POST /v1/vms") {
+			t.Fatalf("stranded sandbox: %s", r)
+		}
+	})
 }
