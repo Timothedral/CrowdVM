@@ -55,6 +55,8 @@ export default async function (ctx) {
     const lim = [];
     if (Array.isArray(k.scope?.sandboxes)) lim.push(`${k.scope.sandboxes.length} sandbox${k.scope.sandboxes.length === 1 ? '' : 'es'}`);
     if (Array.isArray(k.scope?.environments)) lim.push(`${k.scope.environments.length} env`);
+    const f = k.scope?.fleet;
+    if (f) lim.push(['fleet ' + (f.namePrefix || '') + '*', ...Object.entries(f.labels || {}).map(([lk, lv]) => `${lk}=${lv}`)].join(' '));
     return h('div.row.wrap', { style: { gap: '4px' } },
       preset ? h('span.chip.plain', { class: preset[0] === 'admin' ? 'warn' : '' }, preset[1]) : a.includes('*') || !a.length ? h('span.chip.plain.warn', 'Admin') : h('span.chip.plain', { title: a.join(', ') }, `${a.length} actions`),
       lim.length ? h('span.faint.small', `on ${lim.join(', ')}`) : null);

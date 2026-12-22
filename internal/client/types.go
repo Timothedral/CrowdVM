@@ -160,6 +160,8 @@ type CreateSandboxRequest struct {
 	// NewDiskKey (CrowdVM, with From): the copy re-encrypts its encrypted
 	// disk to a key of its own on its first start.
 	NewDiskKey bool `json:"newDiskKey,omitempty"`
+	// Fleet (CrowdVM): the sandbox's own key gets these fleet rights.
+	Fleet *Fleet `json:"fleet,omitempty"`
 }
 
 // Placement (CrowdVM extension of create, resume and fork) pins a sandbox to
@@ -768,6 +770,7 @@ type APIKey struct {
 		Actions      []string `json:"actions,omitempty"`
 		Sandboxes    any      `json:"sandboxes,omitempty"`
 		Environments any      `json:"environments,omitempty"`
+		Fleet        *Fleet   `json:"fleet,omitempty"`
 	} `json:"scope,omitempty"`
 	CreatedResources []Object `json:"createdResources,omitempty"`
 }
@@ -784,6 +787,19 @@ type CreateAPIKeyRequest struct {
 	Actions        []string `json:"actions,omitempty"`
 	SandboxIDs     []string `json:"sandboxIds,omitempty"`
 	EnvironmentIDs []string `json:"environmentIds,omitempty"`
+	Fleet          *Fleet   `json:"fleet,omitempty"`
+}
+
+// Fleet limits a key to the sandboxes whose name starts with NamePrefix and
+// that carry all Labels, with optional caps. TTL (requests only) ends the
+// fleet rights; ExpiresAt (responses) is when.
+type Fleet struct {
+	NamePrefix string            `json:"namePrefix,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	MaxActive  int               `json:"maxActive,omitempty"`
+	MaxVCPUs   int               `json:"maxVcpus,omitempty"`
+	TTL        string            `json:"ttl,omitempty"`
+	ExpiresAt  string            `json:"expiresAt,omitempty"`
 }
 
 type APIKeySecret struct {

@@ -22,16 +22,23 @@ func (a *App) withClient(fn func(cmd *cobra.Command, c *client.Client, args []st
 
 func (a *App) apiKeyCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "api-key", Aliases: []string{"api-keys"}, Short: "Create and manage API keys (cvm_...)"}
-	var ttl, preset, actions string
+	var ttl, preset, actions, fleet string
 	var sandboxes, envs []string
 	create := &cobra.Command{
 		Use: "create NAME", Short: "Create a scoped API key (the secret is shown once)", Args: cobra.ExactArgs(1),
-		Example: "  crowdvm api-key create ci --ttl 90d --preset ci\n  crowdvm api-key create agent --ttl 7d --sandbox bx_123 --actions sandbox.read,exec",
+		Example: "  crowdvm api-key create ci --ttl 90d --preset ci\n  crowdvm api-key create agent --ttl 7d --sandbox bx_123 --actions sandbox.read,exec\n  crowdvm api-key create farm --ttl 1d --fleet prefix=farm-,max=4,vcpus=16",
 		RunE: a.withClient(func(cmd *cobra.Command, c *client.Client, args []string) error {
 			if preset != "" && actions != "" {
 				return usagef("--preset and --actions cannot be combined")
 			}
 			req := &client.CreateAPIKeyRequest{Name: args[0], TTL: ttl, Preset: preset, SandboxIDs: sandboxes, EnvironmentIDs: envs}
+			var err error
+			if req.Fleet, err = parseFleet(fleet); err != nil {
+				return err
+			}
+			if req.Fleet != nil && (preset != "" || actions != "" || len(sandboxes) > 0 || len(envs) > 0) {
+				return usagef("--fleet cannot be combined with --preset, --actions, --sandbox or --env")
+			}
 			if actions != "" {
 				req.Actions = strings.Split(actions, ",")
 			}
@@ -50,6 +57,7 @@ func (a *App) apiKeyCmd() *cobra.Command {
 	create.Flags().StringVar(&actions, "actions", "", "comma-separated actions (instead of --preset)")
 	create.Flags().StringArrayVar(&sandboxes, "sandbox", nil, "limit to this sandbox (repeatable)")
 	create.Flags().StringArrayVar(&envs, "env", nil, "limit to this environment id (repeatable)")
+	create.Flags().StringVar(&fleet, "fleet", "", "a fleet key: create and manage only these sandboxes: "+fleetHelp)
 	var all bool
 	list := &cobra.Command{
 		Use: "list", Aliases: []string{"ls"}, Short: "List keys: scope, expiry, last use", Args: cobra.NoArgs,
@@ -76,6 +84,12 @@ func (a *App) apiKeyCmd() *cobra.Command {
 				scope := "full"
 				if k.Scope != nil && len(k.Scope.Actions) > 0 {
 					scope = strings.Join(k.Scope.Actions, ",")
+				}
+				if k.Scope != nil && k.Scope.Fleet != nil {
+					scope = "fleet " + k.Scope.Fleet.NamePrefix + "*"
+					for lk, lv := range k.Scope.Fleet.Labels {
+						scope += " " + lk + "=" + lv
+					}
 				}
 				rows = append(rows, []string{k.ID, k.Name, k.KeyPrefix + "…" + k.KeyLastFour, truncate(scope, 30),
 					firstNonEmpty(k.ExpiresAt, "never"), firstNonEmpty(ago(k.LastUsedAt), "-"), strconv.Itoa(k.Usage.Requests)})

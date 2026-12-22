@@ -220,6 +220,17 @@ test("Boat names: xAsciiConfirmDelete, confirmDelete alias, xBoatOrg, Configurat
   assert.equal((await boat.browser({ sandboxId: "bx_x", profile: "/data/p" })).browserUrl, "http://b");
 }));
 
+test("fleet on create and createScopedApiKey", () => withServer(async (srv) => {
+  const { BoatApi, Configuration } = await import("../dist/index.js");
+  srv.route("POST", "/api/v1/sandboxes", ok({ sandbox: SB }, 202));
+  srv.route("POST", "/api/v1/api-keys/scoped", ok({ apiKey: { id: "key_1" }, secret: "cvm_s" }, 201));
+  const boat = new BoatApi(new Configuration({ basePath: srv.base, accessToken: "k" }));
+  await boat.create({ name: "driver", fleet: { namePrefix: "farm-", maxActive: 4 } });
+  await boat.createScopedApiKey({ name: "farm", fleet: { labels: { job: "7" }, ttl: "8h" } });
+  assert.deepEqual(srv.requests[0].json, { name: "driver", fleet: { namePrefix: "farm-", maxActive: 4 } });
+  assert.deepEqual(srv.requests[1].json, { name: "farm", fleet: { labels: { job: "7" }, ttl: "8h" } });
+}));
+
 test("Boat spellings: hostPort _public, ResponseError.response.json()", () => withServer(async (srv) => {
   srv.route("POST", "/api/v1/sandboxes/bx_x/host", ok({ url: "http://u" }));
   srv.route("GET", "/api/v1/sandboxes/bx_missing", err(404, "sandbox_not_found"));

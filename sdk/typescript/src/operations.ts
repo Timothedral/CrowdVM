@@ -188,7 +188,7 @@ export abstract class GeneratedOperations {
   }
 
   /** Create a scoped API key (`POST /api-keys/scoped`) */
-  createScopedApiKey(params: { createScopedApiKeyRequest?: Record<string, unknown>; } & { name?: string; ttl?: string; preset?: "read-only" | "full-sandbox" | "ci" | "admin"; actions?: string[]; sandboxIds?: string[]; environmentIds?: string[]; } = {}, options?: RequestOptions): Promise<T.ApiKeySecretResponse> {
+  createScopedApiKey(params: { createScopedApiKeyRequest?: Record<string, unknown>; } & { name?: string; ttl?: string; preset?: "read-only" | "full-sandbox" | "ci" | "admin"; actions?: string[]; sandboxIds?: string[]; environmentIds?: string[]; fleet?: T.FleetScope; } = {}, options?: RequestOptions): Promise<T.ApiKeySecretResponse> {
     return this._op(OPERATIONS.createScopedApiKey, params, options) as Promise<T.ApiKeySecretResponse>;
   }
 
@@ -442,7 +442,7 @@ export abstract class GeneratedOperations {
   path: string;
   content: string;
   encoding?: "utf8" | "base64";
-})[]; org?: string; teamId?: string; from?: string; newDiskKey?: boolean; nested?: boolean; placement?: T.Placement; } = {}, options?: RequestOptions): Promise<T.CreateSandboxResponse> {
+})[]; org?: string; teamId?: string; from?: string; newDiskKey?: boolean; fleet?: T.FleetScope; nested?: boolean; placement?: T.Placement; } = {}, options?: RequestOptions): Promise<T.CreateSandboxResponse> {
     return this._op(OPERATIONS.create, params, options) as Promise<T.CreateSandboxResponse>;
   }
 

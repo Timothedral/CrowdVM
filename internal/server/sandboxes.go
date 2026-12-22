@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -647,6 +648,9 @@ func (s *Server) handleUpdateSandbox(c *Ctx) error {
 		if err != nil {
 			return err
 		}
+		if k := c.P.Key; k != nil && k.Fleet != nil && strings.HasPrefix(n, k.Fleet.NamePrefix) != strings.HasPrefix(sb.Name, k.Fleet.NamePrefix) {
+			return Err(403, "fleet_name_required", "This API key cannot rename a sandbox into or out of its fleet (names starting with "+k.Fleet.NamePrefix+").")
+		}
 		sets["name"] = n
 	}
 	if req.TTLSeconds.Set {
@@ -767,6 +771,10 @@ type CreateSandboxRequest struct {
 	// NewDiskKey (with from): the copy re-encrypts its disk to a key of its
 	// own on its first start (encrypted chains only; bugs-r14-opus 1).
 	NewDiskKey bool `json:"newDiskKey"`
+	// Fleet gives the sandbox's own key (CROWDVM_API_KEY) rights on a fleet
+	// of sandboxes (issue #19).
+	// Decoded strictly: a misspelled cap must not give an uncapped key.
+	Fleet json.RawMessage `json:"fleet"`
 }
 
 func (s *Server) handleCreateSandbox(c *Ctx) error {
@@ -849,6 +857,30 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 			return err
 		}
 	}
+	var fleet *FleetScope
+	if len(req.Fleet) > 0 && string(req.Fleet) != "null" {
+		if !canManageKeys(c.P) {
+			return Err(403, "api_key_action_forbidden", "Giving a sandbox a fleet key needs a browser/CLI session or an admin key.")
+		}
+		if !s.scopedKeysEnabled() {
+			return Err(503, "api_key_creation_disabled", "An administrator turned API key creation off on this server.")
+		}
+		var fr fleetRequest
+		dec := json.NewDecoder(bytes.NewReader(req.Fleet))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&fr); err != nil {
+			if strings.Contains(err.Error(), "unknown field") {
+				return Err(400, "unknown_field", "Request has an unknown field in fleet: "+strings.TrimPrefix(err.Error(), "json: "))
+			}
+			return Err(400, "invalid_json", "Request body must be valid JSON: "+err.Error())
+		}
+		if fleet, err = fr.scope(); err != nil {
+			return err
+		}
+		if !covers(c.P, fleetKeyActions(), nil, nil, fleet.ExpiresAt) {
+			return Err(403, "api_key_scope_exceeded", "A fleet key cannot have more actions or a later expiry than the key that creates it.")
+		}
+	}
 
 	// Source: saved snapshot or share code.
 	var src *sourceSnap
@@ -881,9 +913,22 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	if src != nil && src.NoEnv {
 		noEnv = true
 	}
+	if k := c.P.Key; k != nil && k.Fleet != nil {
+		// Its sandboxes get no environment: no secrets, logins or key.
+		if req.Environment != "" {
+			return Err(403, "fleet_environment_forbidden", "A fleet key cannot pick an environment: its sandboxes start without one.")
+		}
+		noEnv = true
+	}
+	if fleet != nil && noEnv {
+		return Err(400, "fleet_without_key", "A sandbox without its environment gets no CROWDVM_API_KEY, so it cannot carry a fleet key.")
+	}
 	renv, err := s.resolveEnv(c, EnvRequest{User: u, Org: org, Name: req.Environment, NoEnv: noEnv, Op: "create"})
 	if err != nil {
 		return err
+	}
+	if fleet != nil && s.envWithholdsKey(&Sandbox{OwnerID: u.ID, OrgID: orgID(org), EnvironmentID: renv.ID, EnvironmentVersion: renv.Version, HoldsCreatorLogins: renv.HoldsLogins}) {
+		return Err(400, "fleet_without_key", "This environment does not pass CROWDVM_API_KEY into the sandbox, so it cannot carry a fleet key. Pick an environment that passes sandbox credentials.")
 	}
 
 	// Idempotency.
@@ -940,6 +985,15 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 			name = defaultName(now)
 		}
 	}
+	labels := req.Labels
+	if k := c.P.Key; k != nil && k.Fleet != nil {
+		if name, labels, err = fleetName(k.Fleet, name, req.Name != "", labels); err != nil {
+			return fail(err)
+		}
+	}
+	if err := s.checkFleetCaps(c.P.Key, "", req.Count, spec.VCPU*req.Count); err != nil {
+		return fail(err)
+	}
 	setup := ""
 	if req.SetupScript != nil {
 		setup = *req.SetupScript
@@ -975,7 +1029,7 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	for i := 0; i < req.Count; i++ {
 		sb := &Sandbox{
 			ID: api.NewID(api.PrefixSandbox, 8), Name: name, OwnerID: u.ID, OrgID: orgID(org), State: api.StateProvisioning,
-			Size: spec.Name, TTLSeconds: ttlp, CreatedAt: now, UpdatedAt: now, ImageID: image, Labels: req.Labels, Env: env,
+			Size: spec.Name, TTLSeconds: ttlp, CreatedAt: now, UpdatedAt: now, ImageID: image, Labels: labels, Env: env,
 			Nested: req.Nested || req.Placement.Nested, Placement: req.Placement, SetupScript: setup, Files: files,
 			Visibility: visibility, PrivateByCreator: privByCreator, HoldsCreatorLogins: renv.HoldsLogins, NoEnv: noEnv,
 			SnapshotsEnabled: snapsOn, Monitoring: monOn, Environment: renv.Name, EnvironmentID: renv.ID, EnvironmentVersion: renv.Version,
@@ -1022,6 +1076,16 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 			waiting[sb.ID] = true // SIZE-011: wait for capacity
 		}
 		created = append(created, sb)
+	}
+	if fleet != nil {
+		// The boot's rotateSandboxKey hands this key over as CROWDVM_API_KEY.
+		for _, sb := range created {
+			if _, _, err := s.createKey(u, keySpec{Name: "sandbox " + sb.ID, SandboxID: sb.ID, OrgID: sb.OrgID,
+				CreatedByKey: keyID(c.P), Fleet: fleet}); err != nil {
+				s.rollbackCreated(created)
+				return fail(err)
+			}
+		}
 	}
 	for range created {
 		s.recordStart(wallet, u.ID)

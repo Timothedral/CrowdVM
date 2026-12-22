@@ -889,10 +889,12 @@ Usage:
 Examples:
   crowdvm api-key create ci --ttl 90d --preset ci
   crowdvm api-key create agent --ttl 7d --sandbox bx_123 --actions sandbox.read,exec
+  crowdvm api-key create farm --ttl 1d --fleet prefix=farm-,max=4,vcpus=16
 
 Flags:
       --actions string        comma-separated actions (instead of --preset)
       --env stringArray       limit to this environment id (repeatable)
+      --fleet string          a fleet key: create and manage only these sandboxes: prefix=NAME_PREFIX,label=KEY=VALUE,max=N,vcpus=N,ttl=DURATION (prefix or label required)
   -h, --help                  help for create
       --preset string         read-only, full-sandbox, ci or admin
       --sandbox stringArray   limit to this sandbox (repeatable)
@@ -2133,6 +2135,7 @@ Usage:
 Examples:
   crowdvm new --type large --ttl 7200
   crowdvm new --from web-stack --host 3000 --file workspace/.env=./session.env
+  crowdvm new --name driver --fleet prefix=farm-,max=4,ttl=8h
   id=$(crowdvm new --json | jq -r 'select(.event=="ready") | .id')
 
 Flags:
@@ -2142,6 +2145,7 @@ Flags:
       --environment string       environment to start from (see: crowdvm env list)
       --fail-fast                fail with no_ready_machine instead of waiting for capacity
       --file stringArray         write SANDBOX_PATH=LOCAL_FILE before ready (repeatable)
+      --fleet string             let the sandbox's own key (CROWDVM_API_KEY) create and manage these sandboxes: prefix=NAME_PREFIX,label=KEY=VALUE,max=N,vcpus=N,ttl=DURATION (prefix or label required)
       --from string              start from a saved snapshot name or share code
       --gpu                      placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
   -h, --help                     help for new

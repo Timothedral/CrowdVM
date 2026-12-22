@@ -34,7 +34,9 @@ crowdvm status --check                                    # exit 1 = not signed 
 ```
 
 Presets are `read-only`, `full-sandbox`, `ci` and `admin`. `--sandbox ID` limits a key to
-specific sandboxes. Give an agent the smallest preset that works.
+specific sandboxes. Give an agent the smallest preset that works. An agent that starts its
+own sandboxes can use a fleet key instead: `--fleet prefix=farm-,max=4` lets it create and
+manage only sandboxes named `farm-…` (see [Fleet keys](sandboxes.md#fleet-keys)).
 
 ## The workflow
 

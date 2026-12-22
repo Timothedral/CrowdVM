@@ -22,6 +22,10 @@ curl -H "Authorization: Bearer $CROWDVM_API_KEY" http://192.168.1.10:8420/api/v1
 - API keys start with `cvm_`. Create them with `crowdvm api-key create` or in the
   dashboard (API keys). Pick a preset (`read-only`, `full-sandbox`, `ci`, `admin`) or a
   list of actions, and optionally limit a key to some sandboxes or environments.
+- A fleet key reaches only the sandboxes with a name prefix or labels, with optional
+  caps: `"fleet": {"namePrefix": "farm-", "labels": {...}, "maxActive": 4, "maxVcpus": 16, "ttl": "8h"}`
+  on `POST /api-keys/scoped` makes one; the same object on `POST /sandboxes` gives it to
+  the sandbox's own `CROWDVM_API_KEY`. See [Fleet keys](sandboxes.md#fleet-keys).
 - A CLI login stores a session token (`cvms_…`) that works the same way.
 - To act for an organization, add `X-CrowdVM-Org: <org id or name>` (Boat's
   `X-Boat-Org` works too) or `?org=`.

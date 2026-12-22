@@ -13,6 +13,10 @@ import (
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
+func init() {
+	store.Register("fleetkeys", store.Migration{Version: 1, SQL: `ALTER TABLE api_keys ADD COLUMN fleet TEXT`})
+}
+
 // Scope actions (Boat's catalog).
 var Actions = []string{
 	"sandbox.create", "sandbox.read", "sandbox.update", "sandbox.stop", "sandbox.resume", "sandbox.fork",
@@ -36,6 +40,38 @@ var Presets = map[string][]string{
 var sandboxKeyActions = []string{"sandbox.read", "sandbox.update", "sandbox.stop", "agent.prompt", "exec", "file.read",
 	"file.write", "ssh", "desktop", "host", "snapshot.read", "snapshot.write"}
 
+// fleetActions are the rights of a fleet key on the sandboxes of its fleet.
+var fleetActions = []string{"sandbox.create", "sandbox.read", "sandbox.update", "sandbox.stop", "sandbox.resume",
+	"sandbox.delete", "exec", "file.read", "file.write", "ssh", "host"}
+
+// FleetScope limits a key to its user's sandboxes whose name starts with
+// NamePrefix and that carry all Labels (issue #19). Sandboxes the key
+// creates must match; the caps count the matching ones that are not stopped.
+type FleetScope struct {
+	NamePrefix string            `json:"namePrefix,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	MaxActive  int               `json:"maxActive,omitempty"`
+	MaxVCPUs   int               `json:"maxVcpus,omitempty"`
+	ExpiresAt  *time.Time        `json:"expiresAt,omitempty"` // the fleet rights end; the key itself may live on
+}
+
+func (f *FleetScope) live() bool { return f.ExpiresAt == nil || time.Now().Before(*f.ExpiresAt) }
+
+// inFleet reports whether sb belongs to the key's fleet: the key's own
+// sandbox never does, and the fleet stays in the key's wallet.
+func (k *APIKey) inFleet(sb *Sandbox) bool {
+	f := k.Fleet
+	if f == nil || !f.live() || sb.ID == k.SandboxID || sb.OwnerID != k.UserID || sb.OrgID != k.OrgID || !strings.HasPrefix(sb.Name, f.NamePrefix) {
+		return false
+	}
+	for lk, lv := range f.Labels {
+		if v, ok := sb.Labels[lk]; !ok || v != lv {
+			return false
+		}
+	}
+	return true
+}
+
 const (
 	keyDefaultTTL = 90 * 24 * time.Hour
 	keyMaxTTL     = 365 * 24 * time.Hour
@@ -47,6 +83,7 @@ type APIKey struct {
 	Actions                                                                          []string
 	Sandboxes                                                                        []string // nil = all
 	Environments                                                                     []string // nil = all
+	Fleet                                                                            *FleetScope
 	CreatedAt                                                                        time.Time
 	ExpiresAt, LastUsedAt, RevokedAt                                                 *time.Time
 }
@@ -70,11 +107,15 @@ func (k *APIKey) Allows(action string) bool {
 
 // Restricted reports a key limited to some sandboxes or environments.
 func (k *APIKey) Restricted() bool {
-	return k.Sandboxes != nil || k.Environments != nil || k.SandboxID != ""
+	return k.Sandboxes != nil || k.Environments != nil || k.SandboxID != "" || k.Fleet != nil
 }
 
 // AllowsSandbox checks the key's sandbox/environment set and delete-own.
 func (k *APIKey) AllowsSandbox(sb *Sandbox, action string) bool {
+	if k.Fleet != nil {
+		return (k.SandboxID == sb.ID && slices.Contains(sandboxKeyActions, action)) ||
+			(slices.Contains(fleetActions, action) && k.inFleet(sb))
+	}
 	if k.SandboxID != "" && k.SandboxID != sb.ID {
 		return false
 	}
@@ -91,18 +132,30 @@ func (k *APIKey) AllowsSandbox(sb *Sandbox, action string) bool {
 	return true
 }
 
-const keyCols = `id,user_id,COALESCE(org_id,''),name,key_prefix,last_four,actions,sandbox_ids,environment_ids,preset,COALESCE(sandbox_id,''),COALESCE(created_by_key,''),lane,created_at,expires_at,last_used_at,revoked_at`
+const keyCols = `id,user_id,COALESCE(org_id,''),name,key_prefix,last_four,actions,sandbox_ids,environment_ids,preset,COALESCE(sandbox_id,''),COALESCE(created_by_key,''),lane,created_at,expires_at,last_used_at,revoked_at,COALESCE(fleet,'')`
 
 func scanKey(sc interface{ Scan(...any) error }) (*APIKey, error) {
 	k := &APIKey{}
-	var acts, sbs, envs string
+	var acts, sbs, envs, fleet string
 	var created int64
 	var exp, used, rev sql.NullInt64
 	if err := sc.Scan(&k.ID, &k.UserID, &k.OrgID, &k.Name, &k.Prefix, &k.LastFour, &acts, &sbs, &envs, &k.Preset,
-		&k.SandboxID, &k.CreatedByKey, &k.Lane, &created, &exp, &used, &rev); err != nil {
+		&k.SandboxID, &k.CreatedByKey, &k.Lane, &created, &exp, &used, &rev, &fleet); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(acts), &k.Actions)
+	if fleet != "" {
+		k.Fleet = &FleetScope{}
+		if json.Unmarshal([]byte(fleet), k.Fleet) != nil {
+			k.Fleet = &FleetScope{ExpiresAt: &time.Time{}} // unreadable: no fleet rights
+		}
+		// The row holds what an older server, which ignores fleet, may grant
+		// (see createKey); the fleet actions come from here.
+		k.Actions, sbs = fleetActions, "*"
+		if k.SandboxID != "" {
+			k.Actions = fleetKeyActions()
+		}
+	}
 	if sbs != "*" {
 		k.Sandboxes = []string{}
 		_ = json.Unmarshal([]byte(sbs), &k.Sandboxes)
@@ -134,6 +187,7 @@ type keySpec struct {
 	OrgID        string
 	SandboxID    string
 	CreatedByKey string
+	Fleet        *FleetScope
 }
 
 func newKeySecret() string { return api.PrefixAPIKey + randToken(40) }
@@ -148,6 +202,15 @@ func scopeJSON(v []string) string {
 // createKey stores a new key for u and returns it with its secret.
 func (s *Server) createKey(u *User, sp keySpec) (*APIKey, string, error) {
 	acts := sp.Actions
+	var fleet any
+	if sp.Fleet != nil {
+		// An older server ignores the fleet column: there the row is a plain
+		// per-sandbox key, or a read-only key on the sandboxes the key made.
+		fleet, acts, sp.Preset = mustJSON(sp.Fleet), sandboxKeyActions, ""
+		if sp.SandboxID == "" {
+			acts, sp.Sandboxes = []string{"sandbox.read"}, []string{}
+		}
+	}
 	if sp.Preset != "" {
 		p, ok := Presets[sp.Preset]
 		if !ok {
@@ -169,9 +232,9 @@ func (s *Server) createKey(u *User, sp keySpec) (*APIKey, string, error) {
 	if name == "" {
 		name = "key " + time.Now().UTC().Format("2006-01-02 15:04")
 	}
-	_, err := s.DB.Exec(`INSERT INTO api_keys(id,secret_hash,user_id,org_id,name,key_prefix,last_four,actions,sandbox_ids,environment_ids,preset,sandbox_id,created_by_key,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.DB.Exec(`INSERT INTO api_keys(id,secret_hash,user_id,org_id,name,key_prefix,last_four,actions,sandbox_ids,environment_ids,preset,sandbox_id,created_by_key,created_at,expires_at,fleet) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, hashToken(secret), u.ID, nz(sp.OrgID), name, secret[:12], secret[len(secret)-4:], mustJSON(acts),
-		scopeJSON(sp.Sandboxes), scopeJSON(sp.Environments), sp.Preset, nz(sp.SandboxID), nz(sp.CreatedByKey), store.Now(), store.NullMs(sp.ExpiresAt))
+		scopeJSON(sp.Sandboxes), scopeJSON(sp.Environments), sp.Preset, nz(sp.SandboxID), nz(sp.CreatedByKey), store.Now(), store.NullMs(sp.ExpiresAt), fleet)
 	if err != nil {
 		return nil, "", err
 	}
@@ -274,7 +337,7 @@ func covers(p *Principal, acts, sbs, envs []string, exp *time.Time) bool {
 	if k.ExpiresAt != nil && (exp == nil || exp.After(*k.ExpiresAt)) {
 		return false
 	}
-	return k.SandboxID == ""
+	return k.SandboxID == "" && k.Fleet == nil
 }
 
 func keyCovered(p *Principal, k *APIKey) bool {
@@ -282,6 +345,117 @@ func keyCovered(p *Principal, k *APIKey) bool {
 		return true
 	}
 	return covers(p, k.Actions, k.Sandboxes, k.Environments, k.ExpiresAt)
+}
+
+// fleetRequest is the "fleet" object of POST /api-keys and POST /sandboxes.
+type fleetRequest struct {
+	NamePrefix string            `json:"namePrefix"`
+	Labels     map[string]string `json:"labels"`
+	MaxActive  int               `json:"maxActive"`
+	MaxVCPUs   int               `json:"maxVcpus"`
+	TTL        string            `json:"ttl"`
+}
+
+func (r *fleetRequest) scope() (*FleetScope, error) {
+	if r.NamePrefix == "" && len(r.Labels) == 0 {
+		return nil, Err(400, "invalid_fleet", "fleet needs namePrefix, labels or both.")
+	}
+	if r.NamePrefix != strings.TrimSpace(r.NamePrefix) || len(r.NamePrefix) > 60 {
+		return nil, Err(400, "invalid_fleet", "fleet.namePrefix can have at most 60 bytes and no leading or trailing spaces.")
+	}
+	if err := validateLabels(r.Labels); err != nil {
+		return nil, err
+	}
+	if r.MaxActive < 0 || r.MaxVCPUs < 0 {
+		return nil, Err(400, "invalid_fleet", "fleet.maxActive and fleet.maxVcpus must not be negative.")
+	}
+	f := &FleetScope{NamePrefix: r.NamePrefix, Labels: r.Labels, MaxActive: r.MaxActive, MaxVCPUs: r.MaxVCPUs}
+	if r.TTL != "" {
+		d, never, err := parseTTL(r.TTL)
+		if err != nil {
+			return nil, err
+		}
+		if !never {
+			t := time.Now().Add(d).UTC()
+			f.ExpiresAt = &t
+		}
+	}
+	return f, nil
+}
+
+// fleetName checks the name and labels of a sandbox a fleet key creates:
+// the name must start with the prefix (a default name gets it) and the
+// fleet labels are added.
+func fleetName(f *FleetScope, name string, named bool, labels map[string]string) (string, map[string]string, error) {
+	if !f.live() {
+		return "", nil, Err(403, "api_key_fleet_expired", "The fleet rights of this API key have expired.")
+	}
+	if !strings.HasPrefix(name, f.NamePrefix) {
+		if named {
+			return "", nil, Err(403, "fleet_name_required", "This API key only creates sandboxes whose name starts with "+f.NamePrefix+".")
+		}
+		name, _ = validName(f.NamePrefix + name)
+	}
+	out := map[string]string{}
+	for k, v := range labels {
+		out[k] = v
+	}
+	for k, v := range f.Labels {
+		if old, ok := out[k]; ok && old != v {
+			return "", nil, Err(403, "fleet_label_required", "This API key only creates sandboxes labeled "+k+"="+v+".")
+		}
+		out[k] = v
+	}
+	return name, out, validateLabels(out)
+}
+
+// checkFleetCaps refuses a start by a fleet key that would take its fleet
+// past maxActive or maxVcpus: n more sandboxes with vcpus in all, besides
+// the fleet's sandboxes other than except that are not stopped (one in
+// error may come back). Call it under lockLimits.
+func (s *Server) checkFleetCaps(k *APIKey, except string, n, vcpus int) error {
+	if k == nil || k.Fleet == nil || (k.Fleet.MaxActive == 0 && k.Fleet.MaxVCPUs == 0) {
+		return nil
+	}
+	rows, err := s.DB.Query(`SELECT `+sbCols+` FROM sandboxes WHERE owner_id=? AND id<>? AND deleted_at IS NULL AND state NOT IN ('archived','cancelled')`, k.UserID, except)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		sb, err := scanSandbox(rows)
+		if err != nil {
+			return err
+		}
+		if k.inFleet(sb) {
+			spec, _ := api.SizeByName(sb.Size)
+			n, vcpus = n+1, vcpus+spec.VCPU
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	f := k.Fleet
+	if f.MaxActive > 0 && n > f.MaxActive {
+		return ErrD(429, "fleet_limit_reached", fmt.Sprintf("This API key can run at most %d sandboxes at once. Stop or delete one first.", f.MaxActive),
+			map[string]any{"maxActive": f.MaxActive})
+	}
+	if f.MaxVCPUs > 0 && vcpus > f.MaxVCPUs {
+		return ErrD(429, "fleet_limit_reached", fmt.Sprintf("This API key can run at most %d vCPUs at once. Stop or delete a sandbox first, or pick a smaller type.", f.MaxVCPUs),
+			map[string]any{"maxVcpus": f.MaxVCPUs})
+	}
+	return nil
+}
+
+// fleetKeyActions are the rights of an in-sandbox key with a fleet.
+func fleetKeyActions() []string {
+	acts := slices.Clone(sandboxKeyActions)
+	for _, a := range fleetActions {
+		if !slices.Contains(acts, a) {
+			acts = append(acts, a)
+		}
+	}
+	return acts
 }
 
 // ---------------------------------------------------------------------------
@@ -385,7 +559,7 @@ func (s *Server) keyJSON(k *APIKey) map[string]any {
 		"usage":     map[string]any{"requests": reqs, "windowDays": 30},
 		"resources": map[string]any{"total": nsb, "sandboxes": nsb, "agents": 0},
 		"expiresAt": exp, "expired": expired, "expiringSoon": soon,
-		"scope":  map[string]any{"expiresAt": exp, "actions": k.Actions, "sandboxes": sbs, "environments": envs, "grandfathered": false},
+		"scope":  map[string]any{"expiresAt": exp, "actions": k.Actions, "sandboxes": sbs, "environments": envs, "grandfathered": false, "fleet": k.Fleet},
 		"preset": nz(k.Preset), "org": nz(k.OrgID),
 	}
 	if k.RevokedAt != nil {
@@ -406,13 +580,14 @@ const (
 
 func (s *Server) handleCreateKey(c *Ctx) error {
 	var req struct {
-		Name           string    `json:"name"`
-		TTL            string    `json:"ttl"`
-		Preset         string    `json:"preset"`
-		Actions        []string  `json:"actions"`
-		SandboxIDs     *[]string `json:"sandboxIds"`
-		EnvironmentIDs *[]string `json:"environmentIds"`
-		Org            string    `json:"org"`
+		Name           string        `json:"name"`
+		TTL            string        `json:"ttl"`
+		Preset         string        `json:"preset"`
+		Actions        []string      `json:"actions"`
+		SandboxIDs     *[]string     `json:"sandboxIds"`
+		EnvironmentIDs *[]string     `json:"environmentIds"`
+		Org            string        `json:"org"`
+		Fleet          *fleetRequest `json:"fleet"`
 	}
 	if err := c.BindStrict(&req); err != nil {
 		return err
@@ -467,6 +642,16 @@ func (s *Server) handleCreateKey(c *Ctx) error {
 			envs = []string{}
 		}
 	}
+	var fleet *FleetScope
+	if req.Fleet != nil {
+		if req.Preset != "" || len(req.Actions) > 0 || req.SandboxIDs != nil || req.EnvironmentIDs != nil {
+			return Err(400, "fleet_with_scope", "A fleet key has fixed actions: drop preset, actions, sandboxIds and environmentIds.")
+		}
+		if fleet, err = req.Fleet.scope(); err != nil {
+			return err
+		}
+		acts = fleetActions
+	}
 	if !covers(c.P, acts, sbs, envs, exp) {
 		return Err(403, "api_key_scope_exceeded", "A new key cannot have more actions, sandboxes or a later expiry than the key that creates it.")
 	}
@@ -495,7 +680,7 @@ func (s *Server) handleCreateKey(c *Ctx) error {
 		}
 	}
 	k, secret, err := s.createKey(c.P.User, keySpec{Name: req.Name, Preset: req.Preset, Actions: acts, Sandboxes: sbs, Environments: envs,
-		ExpiresAt: exp, OrgID: orgID, CreatedByKey: keyID(c.P)})
+		ExpiresAt: exp, OrgID: orgID, CreatedByKey: keyID(c.P), Fleet: fleet})
 	if err != nil {
 		return err
 	}

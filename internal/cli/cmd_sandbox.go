@@ -109,7 +109,7 @@ func (s *sandboxFlags) bindData(cmd *cobra.Command) {
 
 func (a *App) newCmd() *cobra.Command {
 	var sf sandboxFlags
-	var setupFile, from, name, visibility string
+	var setupFile, from, name, visibility, fleet string
 	var count int
 	var personal, noWait bool
 	var hosts, files []string
@@ -120,6 +120,7 @@ func (a *App) newCmd() *cobra.Command {
 {"event":"created",...}, {"event":"state",...} and finally {"event":"ready","id":...}.`,
 		Example: `  crowdvm new --type large --ttl 7200
   crowdvm new --from web-stack --host 3000 --file workspace/.env=./session.env
+  crowdvm new --name driver --fleet prefix=farm-,max=4,ttl=8h
   id=$(crowdvm new --json | jq -r 'select(.event=="ready") | .id')`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -141,6 +142,9 @@ func (a *App) newCmd() *cobra.Command {
 			}
 			if sf.newKey && from == "" {
 				return usagef("--new-key needs --from (a new sandbox from the base image always gets its own key)")
+			}
+			if req.Fleet, err = parseFleet(fleet); err != nil {
+				return err
 			}
 			req.Snapshots = sf.snapshotsReq()
 			if sf.noMonitor {
@@ -229,6 +233,7 @@ func (a *App) newCmd() *cobra.Command {
 	f.StringArrayVar(&hosts, "host", nil, "host PORT (private URL) or PORT:public (repeatable)")
 	f.StringArrayVar(&files, "file", nil, "write SANDBOX_PATH=LOCAL_FILE before ready (repeatable)")
 	f.BoolVar(&noWait, "no-wait", false, "return after the create is accepted")
+	f.StringVar(&fleet, "fleet", "", "let the sandbox's own key (CROWDVM_API_KEY) create and manage these sandboxes: "+fleetHelp)
 	return cmd
 }
 
@@ -700,7 +705,8 @@ commands. --type, --environment and --no-env change a stopped sandbox.`,
 			}
 			res, err := c.ResumeSandbox(cmd.Context(), id, req)
 			// `crowdvm stop` returns before the disk is saved. A resume that
-			// changes the sandbox (size, placement, ...) waits for that.
+			// changes the sandbox (size, placement, ...) or uses a fleet key
+			// waits for that.
 			for waited := false; client.IsCode(err, "sandbox_stopping") && !sf.failFast; waited = true {
 				if e, _ := client.AsError(err); !e.Retryable() {
 					break

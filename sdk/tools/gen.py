@@ -43,9 +43,12 @@ EXTRA_OPS = [
 ]
 # CrowdVM request fields the Boat spec does not know (per operation id).
 NEW_DISK_KEY = {"type": "boolean", "description": "Copies only: re-encrypt the copy's encrypted disk to a key of its own on its first start (slow: rewrites the disk). Ignored for unencrypted disks."}
+FLEET = {"$ref": "#/components/schemas/FleetScope"}
 EXTRA_BODY_PROPS = {
     "create": {"nested": {"type": "boolean", "description": "Expose /dev/kvm (nested virtualization)."},
-                      "placement": {"$ref": "#/components/schemas/Placement"}},
+                      "placement": {"$ref": "#/components/schemas/Placement"},
+                      "fleet": FLEET},
+    "createScopedApiKey": {"fleet": FLEET},
     "fork": {"placement": {"$ref": "#/components/schemas/Placement"},
              "newDiskKey": NEW_DISK_KEY},
     "resume": {"placement": {"$ref": "#/components/schemas/Placement"}},
@@ -59,6 +62,13 @@ EXTRA_SCHEMAS = {
                                  "minTier": {"type": "string", "enum": ["bronze", "silver", "gold", "platinum"]},
                                  "categories": {"type": "object", "additionalProperties": {"type": "string"}},
                                  "node": {"type": "string"}}},
+    "FleetScope": {"type": "object", "description": "A fleet key (CrowdVM extension): create and manage only your sandboxes whose name starts with namePrefix and that carry all labels (one of the two is required). On createScopedApiKey: a key with fixed actions (no preset, actions, sandboxIds or environmentIds). On create: the sandbox's own key (CROWDVM_API_KEY) gets these rights.",
+                   "properties": {"namePrefix": {"type": "string"},
+                                  "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+                                  "maxActive": {"type": "integer", "description": "Most fleet sandboxes not stopped at once (0 = no cap)."},
+                                  "maxVcpus": {"type": "integer", "description": "Most vCPUs of those sandboxes together (0 = no cap)."},
+                                  "ttl": {"type": "string", "description": "Requests: when the fleet rights end (8h, 7d, seconds or never; default never)."},
+                                  "expiresAt": {"type": "string", "description": "Responses: when the fleet rights end."}}},
     "BrowserRequest": {"type": "object", "properties": {"profile": {"type": "string", "description": "Absolute path of the Chrome profile folder in the sandbox."}}},
     "BrowserResponse": {"type": "object", "additionalProperties": True,
                         "properties": {"ok": {"type": "boolean"}, "type": {"type": "string"}, "browserUrl": {"type": "string"},
@@ -71,6 +81,8 @@ EXTRA_SCHEMAS = {
 }
 SCHEMAS.update(EXTRA_SCHEMAS)
 SCHEMAS["CreateSandboxRequest"]["properties"]["newDiskKey"] = NEW_DISK_KEY
+SCHEMAS["CreateSandboxRequest"]["properties"]["fleet"] = FLEET
+SCHEMAS["ApiKey"]["properties"]["scope"]["properties"]["fleet"] = FLEET
 
 HEADER_RENAME = {}
 SKIP_HEADERS = set()

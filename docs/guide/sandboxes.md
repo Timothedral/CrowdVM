@@ -128,6 +128,60 @@ repositories with setup scripts, registry logins and AI credentials. Manage them
 `crowdvm env` or in the dashboard under Environments. `crowdvm new --environment NAME`
 picks one; `--no-env` passes nothing in.
 
+## Fleet keys
+
+A fleet key creates and manages only some of your sandboxes: those whose name starts
+with a prefix, those with certain labels, or both. Use one for a driver that runs for
+hours, starts a few sandboxes, works in them and deletes them, without handing it your
+full key.
+
+```sh
+# The sandbox's own key (CROWDVM_API_KEY) may run up to 4 farm- sandboxes for 8 hours
+crowdvm new --name driver --fleet prefix=farm-,max=4,ttl=8h
+# then, inside it:
+crowdvm new --name farm-1 --type large
+crowdvm ssh-config ID; crowdvm extend ID --hours 2; crowdvm delete ID
+
+# Or a key of its own, for a driver that runs somewhere else
+crowdvm api-key create farm --ttl 1d --fleet prefix=farm-,label=job=7,max=4,vcpus=16
+```
+
+`--fleet` takes comma-separated parts; `prefix` or `label` is required:
+
+| Part | Meaning |
+|---|---|
+| `prefix=P` | The name starts with `P` |
+| `label=KEY=VALUE` | The sandbox has this label (repeatable) |
+| `max=N` | At most `N` fleet sandboxes that are not stopped |
+| `vcpus=N` | At most `N` vCPUs across them |
+| `ttl=8h` | The fleet rights end then (default: when the key ends) |
+
+In its fleet the key can create, read, extend, rename, stop, resume and delete
+sandboxes, run commands, copy files, use SSH and host ports. It cannot fork, save
+snapshots, read or pick environments, make keys, or touch account, organization or
+billing settings.
+
+- A sandbox the key creates must match: a name without the prefix is refused, a
+  sandbox without a name gets the prefix, and the fleet's labels are added.
+- Sandboxes the key creates start without an environment: no secrets, logins or
+  `CROWDVM_API_KEY` (as with `--no-env`).
+- The key cannot see your other sandboxes, also not in `crowdvm list`, and cannot
+  rename a sandbox into or out of its fleet. Labels cannot be changed after creation.
+- Your own sandboxes that match are in the fleet too, and the key can read everything
+  in them, including logins their environment put there. Other people's sandboxes
+  never are.
+- The fleet stays in one wallet: a personal key creates and sees only personal
+  sandboxes, an organization key only that organization's.
+- The caps count every fleet sandbox that is not stopped, including ones in `error`.
+  They bind the key, not you.
+- The key can resume a sandbox only once its stop has finished; until then the API
+  answers `sandbox_stopping`. `crowdvm resume` waits for it.
+- With `crowdvm new --fleet`, the sandbox's key keeps its usual rights on its own
+  sandbox and gains the fleet. Its own sandbox is never part of the fleet, even when
+  its name matches. This needs your login or an admin key, and a sandbox that gets
+  `CROWDVM_API_KEY`: not with `--no-env` or an environment that withholds CrowdVM
+  credentials. Forks and copies of the sandbox do not get the fleet.
+
 ## Sizes
 
 | Size | vCPU | RAM | Credits per hour |

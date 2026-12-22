@@ -70,6 +70,7 @@ crowdvm usage ID [--since T] [--until T]  # machine time and credits used
 | `--no-wait` | Return once the create is accepted |
 | `--personal` | Bill your personal account even when an org is active |
 | `--visibility private\|shared` | Org sandboxes |
+| `--fleet prefix=P,label=K=V,max=N,vcpus=N,ttl=8h` | The sandbox's own key may also create and manage sandboxes named `P…` / labeled `K=V`, within the caps (needs your login or an admin key) |
 | placement flags | See [Placement](#nodes-and-placement) |
 
 `fork` takes `--name`, `--wait`, `--label`, `-e/--env`, `--environment`, `--no-env`, `--ttl`,
@@ -278,6 +279,7 @@ crowdvm billing [--all] | billing plan | billing extra-starts on|off [--monthly-
 crowdvm notices [--all] | notices dismiss [ID] [--all]
 crowdvm dashboard [--no-open]       # one-time 15-minute signed-in link
 crowdvm api-key create NAME [--preset read-only|full-sandbox|ci|admin | --actions A,B] [--ttl 90d] [--sandbox ID]... [--env ENV_ID]...
+crowdvm api-key create NAME --fleet prefix=P,label=K=V,max=N,vcpus=N,ttl=8h [--ttl 1d]  # only creates and manages its fleet
 crowdvm api-key list [--all] | revoke ID | rotate ID | usage ID [--verbose]
 crowdvm org [list|status|switch ORG|create NAME|members|invite [EMAIL] [--role R]|join CODE|...]
 crowdvm config list | get KEY | set KEY VALUE | unset KEY | path   # keys: server, profile, current, user, snapshots

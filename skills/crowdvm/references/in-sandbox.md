@@ -53,14 +53,16 @@ variable is missing (cron jobs, services without the sandbox env).
 | `CROWDVM_SANDBOX_ID` | This sandbox's id (`bx_...`) |
 | `CROWDVM_API_URL` | The server's API base, `<server>/api/v1` |
 | `CROWDVM_TOKEN`, `ASCII_TOKEN` | Neutral per-sandbox token: read this sandbox, host its ports. Always set |
-| `CROWDVM_API_KEY` | Per-sandbox CLI key when the environment passes CLI credentials (`env set --crowdvm-credentials true`, the default). Scoped to this sandbox: read, update, stop, exec, files, SSH, desktop, host, prompt, snapshots. Not: create, fork, resume, delete |
+| `CROWDVM_API_KEY` | Per-sandbox CLI key when the environment passes CLI credentials (`env set --crowdvm-credentials true`, the default). Scoped to this sandbox: read, update, stop, exec, files, SSH, desktop, host, prompt, snapshots. Not: create, fork, resume, delete. A sandbox made with `new --fleet` adds create, resume and delete for its fleet (names with the prefix, the labels), within the caps; the sandboxes it creates start without an environment |
 | `DISPLAY` | `:0` |
 | Your environment's variables | From `crowdvm env set-var` and `new -e KEY=VALUE` |
 
 The guest also writes `~/.config/crowdvm/config.json` (profile `default`: server and
 `CROWDVM_API_KEY`), so the CLI works in any shell. For actions the sandbox key lacks
 (fork, new, delete), ask the human for a key and run
-`crowdvm login --key-stdin <<< "$KEY"`; a key you add yourself is never overwritten.
+`crowdvm login --key-stdin <<< "$KEY"`; a key you add yourself is never overwritten. If
+you only need sandboxes of your own, the human can instead create this sandbox with
+`crowdvm new --fleet prefix=P,max=N`.
 
 ## Commands about this sandbox
 

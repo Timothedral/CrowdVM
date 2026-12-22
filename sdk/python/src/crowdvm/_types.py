@@ -130,6 +130,7 @@ class ApiKeyScope(TypedDict, total=False):
     sandboxes: Union[Literal["*"], List[str]]
     environments: Union[Literal["*"], List[str]]
     grandfathered: bool
+    fleet: FleetScope
 
 
 class _ApiKeyRequired(TypedDict):
@@ -427,7 +428,7 @@ class CreateSandboxRequestFilesItem(_CreateSandboxRequestFilesItemRequired, tota
     encoding: Literal["utf8", "base64"]
 
 
-CreateSandboxRequest = TypedDict("CreateSandboxRequest", {"type": "Literal[\"small\", \"default\", \"large\", \"xlarge\"]", "ttlSeconds": "Union[int, None]", "labels": "Dict[str, str]", "env": "Dict[str, str]", "environment": "str", "noEnv": "bool", "snapshots": "bool", "monitoring": "bool", "failFast": "bool", "count": "int", "setupScript": "str", "name": "str", "visibility": "Literal[\"private\", \"shared\"]", "hostedPorts": "List[HostPortRequest]", "files": "List[CreateSandboxRequestFilesItem]", "org": "str", "teamId": "str", "from": "str", "newDiskKey": "bool"}, total=False)
+CreateSandboxRequest = TypedDict("CreateSandboxRequest", {"type": "Literal[\"small\", \"default\", \"large\", \"xlarge\"]", "ttlSeconds": "Union[int, None]", "labels": "Dict[str, str]", "env": "Dict[str, str]", "environment": "str", "noEnv": "bool", "snapshots": "bool", "monitoring": "bool", "failFast": "bool", "count": "int", "setupScript": "str", "name": "str", "visibility": "Literal[\"private\", \"shared\"]", "hostedPorts": "List[HostPortRequest]", "files": "List[CreateSandboxRequestFilesItem]", "org": "str", "teamId": "str", "from": "str", "newDiskKey": "bool", "fleet": "FleetScope"}, total=False)
 
 class StopRequest(TypedDict, total=False):
     """Options for stopping a sandbox."""
@@ -1635,6 +1636,7 @@ class ApiKeyUsageResponseScope(TypedDict, total=False):
     sandboxes: Union[Literal["*"], List[str]]
     environments: Union[Literal["*"], List[str]]
     grandfathered: bool
+    fleet: FleetScope
 
 
 class _ApiKeyUsageResponseRequired(TypedDict):
@@ -2404,6 +2406,16 @@ class Placement(TypedDict, total=False):
     minTier: Literal["bronze", "silver", "gold", "platinum"]
     categories: Dict[str, str]
     node: str
+
+
+class FleetScope(TypedDict, total=False):
+    """A fleet key (CrowdVM extension): create and manage only your sandboxes whose name starts with namePrefix and that carry all labels (one of the two is required). On createScopedApiKey: a key with fixed actions (no…"""
+    namePrefix: str
+    labels: Dict[str, str]
+    maxActive: int
+    maxVcpus: int
+    ttl: str
+    expiresAt: str
 
 
 class BrowserRequest(TypedDict, total=False):

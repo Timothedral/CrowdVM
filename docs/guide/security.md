@@ -117,7 +117,7 @@ sandboxes then reach the internet through their nodes, as described in
 | Credential | Where | Removed by |
 |---|---|---|
 | Sandbox token (`CROWDVM_TOKEN`, `ASCII_TOKEN`) | environment | nothing; it can only read this sandbox and host its ports |
-| Your API key (`CROWDVM_API_KEY`), if the environment passes it | environment | `--no-env`, environment setting |
+| Your API key (`CROWDVM_API_KEY`), if the environment passes it; with `new --fleet` it also manages the [fleet](sandboxes.md#fleet-keys), whose new sandboxes start without an environment | environment | `--no-env`, environment setting |
 | Environment variables and secret files | environment, files | `--no-env` |
 | Git host tokens, registry logins | git, `gh` and Docker config in the home directory | `--no-env` |
 | Claude, Codex and other AI logins | `~/.claude`, `~/.codex`, … | `--no-env`, AI proxy |
@@ -125,6 +125,8 @@ sandboxes then reach the internet through their nodes, as described in
 ### Who can reach a sandbox
 
 - You, with your session or an API key whose scope covers the sandbox.
+- A [fleet key](sandboxes.md#fleet-keys), when the sandbox is yours and matches its
+  prefix and labels. It can read everything in the sandbox.
 - Members of your organization, when the sandbox is shared (`crowdvm share ID`). They then see its coding-agent prompts and answers, also those from while it was private; the command history of that time stays hidden.
 - Anyone holding a token URL:
 

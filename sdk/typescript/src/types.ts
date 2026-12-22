@@ -172,6 +172,7 @@ export interface ApiKey {
     sandboxes?: "*" | string[];
     environments?: "*" | string[];
     grandfathered?: boolean;
+    fleet?: FleetScope;
   };
 }
 
@@ -482,6 +483,7 @@ export interface CreateSandboxRequest {
   from?: string;
   /** Copies only: re-encrypt the copy's encrypted disk to a key of its own on its first start (slow: rewrites the disk). Ignored for unencrypted disks. */
   newDiskKey?: boolean;
+  fleet?: FleetScope;
 }
 
 /** Options for stopping a sandbox. */
@@ -2125,6 +2127,20 @@ export interface Placement {
   minTier?: "bronze" | "silver" | "gold" | "platinum";
   categories?: Record<string, string>;
   node?: string;
+}
+
+/** A fleet key (CrowdVM extension): create and manage only your sandboxes whose name starts with namePrefix and that carry all labels (one of the two is required). On createScopedApiKey: a key with fixed actions (no… */
+export interface FleetScope {
+  namePrefix?: string;
+  labels?: Record<string, string>;
+  /** Most fleet sandboxes not stopped at once (0 = no cap). */
+  maxActive?: number;
+  /** Most vCPUs of those sandboxes together (0 = no cap). */
+  maxVcpus?: number;
+  /** Requests: when the fleet rights end (8h, 7d, seconds or never; default never). */
+  ttl?: string;
+  /** Responses: when the fleet rights end. */
+  expiresAt?: string;
 }
 
 export interface BrowserRequest {

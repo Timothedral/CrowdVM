@@ -74,7 +74,7 @@ func (s *Server) envPlanFor(sb *Sandbox, boot bool) (*envPlan, error) {
 	// A shared org sandbox never receives its creator's personal logins.
 	personal := sb.OrgID == "" || sb.HoldsCreatorLogins
 	safe := cfg.SafeForThirdParties
-	p.WithholdKey = safe || !cfg.PassSandboxCredentials || !personal
+	p.WithholdKey = withholdsKey(cfg, sb)
 	if !safe && cfg.PassSecrets && (personal || orgEnv) {
 		for k, val := range envVars(cfg.EnvContents) {
 			p.Env[k] = val
@@ -118,6 +118,24 @@ func (s *Server) envPlanFor(sb *Sandbox, boot bool) (*envPlan, error) {
 		}
 	}
 	return p, nil
+}
+
+func withholdsKey(cfg envConfig, sb *Sandbox) bool {
+	personal := sb.OrgID == "" || sb.HoldsCreatorLogins
+	return cfg.SafeForThirdParties || !cfg.PassSandboxCredentials || !personal
+}
+
+// envWithholdsKey reports whether sb's environment keeps CROWDVM_API_KEY
+// out of it (envPrepareGuest then revokes the key).
+func (s *Server) envWithholdsKey(sb *Sandbox) bool {
+	if s.Hooks.ResolveEnvironment == nil { // the environments feature is off
+		return false
+	}
+	cfg := envDefaultConfig()
+	if _, v := s.envOf(sb); v != nil {
+		cfg = v.Config
+	}
+	return withholdsKey(cfg, sb)
 }
 
 // envGuestURL is the server URL as reachable from inside a VM: a loopback

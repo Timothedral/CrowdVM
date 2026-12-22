@@ -498,9 +498,17 @@ func (s *Server) deletionOpJSON(id string) (map[string]any, error) {
 }
 
 func (s *Server) handleGetDeletionOp(c *Ctx) error {
-	var owner string
-	if s.DB.QueryRow(`SELECT owner_id FROM deletion_ops WHERE id=?`, c.Param("operationId")).Scan(&owner) != nil || owner != c.P.User.ID {
+	var owner, kind, target string
+	if s.DB.QueryRow(`SELECT owner_id,kind,target_id FROM deletion_ops WHERE id=?`, c.Param("operationId")).Scan(&owner, &kind, &target) != nil || owner != c.P.User.ID {
 		return errNotFound("Deletion operation")
+	}
+	// A key without account.read follows only the deletion of a sandbox it
+	// may delete (a fleet key after crowdvm delete).
+	if k := c.P.Key; k != nil && !k.Allows("account.read") {
+		sb, err := s.SandboxByID(target)
+		if kind != "sandbox" || err != nil || !k.Allows("sandbox.delete") || !k.AllowsSandbox(sb, "sandbox.delete") {
+			return ErrD(403, "api_key_action_forbidden", "The API key does not allow account.read.", map[string]any{"action": "account.read"})
+		}
 	}
 	op, err := s.deletionOpJSON(c.Param("operationId"))
 	if err != nil {

@@ -196,7 +196,11 @@ crowdvm stop self                  # stop yourself (your session ends)
   sandbox and host ports. `CROWDVM_API_KEY` (there unless the environment withholds CLI
   credentials) adds stop, extend, exec, files, desktop and snapshots, for this sandbox
   only. Creating, forking or deleting sandboxes needs a broader key from the human
-  (`crowdvm login --api-key cvm_...`). A `403` means the key lacks the action.
+  (`crowdvm login --api-key cvm_...`), or a sandbox the human made with
+  `crowdvm new --fleet prefix=P,max=N`: its key also creates, extends, stops and deletes
+  sandboxes named `P…`, within the caps (they start without an environment, and
+  `--environment` is refused). A `403` means the key lacks the action;
+  `fleet_name_required` means the name needs the prefix.
 - **What a stop keeps.** The disk, and the same holds for resume, fork and
   `new --from`. That covers every home, folders you create at `/`, your changes in
   `/etc`, `/usr`, `/opt` and `/var` (packages, systemd units, databases), Docker

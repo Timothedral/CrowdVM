@@ -64,6 +64,16 @@ class BoatCompatTests(unittest.TestCase):
             self.assertEqual(srv.requests[1].json, {"placement": {"gpu": True}})
             self.assertEqual(srv.requests[2].json, {"profile": "/data/p"})
 
+    def test_fleet(self):
+        with FakeServer() as srv:
+            srv.route("POST", "/api/v1/sandboxes", lambda r: ok({"sandbox": SB}, 202))
+            srv.route("POST", "/api/v1/api-keys/scoped", lambda r: ok({"apiKey": {"id": "key_1"}, "secret": "cvm_s"}, 201))
+            boat = BoatApi(ApiClient(Configuration(host=srv.base, access_token="k")))
+            boat.create(name="driver", fleet={"namePrefix": "farm-", "maxActive": 4})
+            boat.create_scoped_api_key(name="farm", fleet={"labels": {"job": "7"}, "ttl": "8h"})
+            self.assertEqual(srv.requests[0].json, {"name": "driver", "fleet": {"namePrefix": "farm-", "maxActive": 4}})
+            self.assertEqual(srv.requests[1].json, {"name": "farm", "fleet": {"labels": {"job": "7"}, "ttl": "8h"}})
+
 
 class BoatPositionalModelTests(unittest.TestCase):
     """Boat's method table passes request models positionally (opus-1 review #5)."""

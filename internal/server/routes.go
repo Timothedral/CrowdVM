@@ -29,7 +29,7 @@ func (s *Server) routes() {
 		}
 		_, _ = w.Write([]byte(`{"ok":true,"version":` + strconv.Quote(Version) + `}` + "\n"))
 	}))
-	s.API("GET /deletion-operations/{operationId}", "account.read", s.handleGetDeletionOp)
+	s.API("GET /deletion-operations/{operationId}", ActionAny, s.handleGetDeletionOp) // account.read, or the sandbox's deleter
 
 	// Sandboxes.
 	s.API("GET /sandboxes", "sandbox.read", s.handleListSandboxes)

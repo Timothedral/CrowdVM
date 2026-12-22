@@ -41,6 +41,11 @@ tries again.
 | `agent_outdated` | The node boots an old guest agent | Stop and resume the sandbox; the node owner updates `crowdvm-node` |
 | `provider_not_configured` | `crowdvm prompt` for a harness without credentials | Add a key or sign-in under AI credentials, or `crowdvm ai` |
 | `rate_limited` (429) | Too many requests or starts | Wait `retryAfterSeconds` |
+| `fleet_limit_reached` (429) | A [fleet key](sandboxes.md#fleet-keys) is at its `max` or `vcpus` cap | Stop or delete a fleet sandbox, or pick a smaller `--type` |
+| `fleet_name_required`, `fleet_label_required` (403) | A fleet key may only create or rename sandboxes inside its fleet | Use a name with the fleet's prefix; keep its labels |
+| `api_key_fleet_expired` (403) | The fleet key's `ttl` has passed | Make a new fleet key |
+| `fleet_environment_forbidden` (403) | A fleet key asked for an environment | Leave out `--environment`; fleet sandboxes start without one |
+| `fleet_without_key` (400) | `new --fleet` with `--no-env` or an environment that withholds CrowdVM credentials | Pick an environment that passes them (`crowdvm env set ENV --crowdvm-credentials true`) |
 
 ## Connecting
 

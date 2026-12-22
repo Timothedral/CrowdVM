@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -482,6 +483,25 @@ func testAPIKeys(t *testing.T, c *cluster) {
 	expect(t, strings.Contains(in.out, a), "in-sandbox CLI info: %v", in)
 	in = c.execR(t, a, "crowdvm exec "+b+" -- echo cross 2>&1; echo rc=$?")
 	expect(t, !strings.Contains(in.out, "cross\n") || strings.Contains(in.out, "rc=1"), "sandbox token reached another sandbox: %q", in.out)
+
+	// Issue #19: a sandbox made with --fleet runs its own sandboxes, only those.
+	drv := c.newSandbox(t, "--name", "keys-driver", "--no-snapshots", "--fleet", "prefix=e2e-farm-,max=1")
+	in = c.execR(t, drv, "crowdvm new --name e2e-farm-1 --type small --no-snapshots --no-wait --json=false 2>&1")
+	farm := regexp.MustCompile(`bx_[a-z0-9]+`).FindString(in.out)
+	expect(t, farm != "", "fleet create in the sandbox: %v", in)
+	if farm != "" {
+		c.cleanupSandbox(t, farm)
+	}
+	in = c.execR(t, drv, "crowdvm new --name web --no-wait 2>&1; crowdvm new --name e2e-farm-2 --no-wait 2>&1; crowdvm exec "+a+" -- echo cross 2>&1; true")
+	expect(t, strings.Contains(in.out, "fleet_name_required") && strings.Contains(in.out, "fleet_limit_reached") && !strings.Contains(in.out, "cross\n"),
+		"fleet key out of scope or past its cap: %q", in.out)
+	in = c.execR(t, drv, "crowdvm list --all --json=false 2>&1")
+	expect(t, strings.Contains(in.out, farm) && strings.Contains(in.out, drv) && !strings.Contains(in.out, a) && !strings.Contains(in.out, b),
+		"fleet list shows the driver and its fleet only: %q", in.out)
+	in = c.execR(t, drv, "crowdvm delete "+farm+" --yes 2>&1; echo rc=$?")
+	expect(t, strings.Contains(in.out, "rc=0"), "fleet delete: %q", in.out)
+	in = c.execR(t, drv, "crowdvm delete "+drv+" --yes 2>&1; echo rc=$?")
+	expect(t, !strings.Contains(in.out, "rc=0"), "fleet key deleted its own sandbox: %q", in.out)
 }
 
 // ---------- organizations ----------

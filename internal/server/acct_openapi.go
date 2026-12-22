@@ -70,6 +70,24 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 
 var pathParamRe = wildRe
 
+// fleetBodies are the operations whose body takes "fleet" (FleetScope).
+var fleetBodies = map[string]bool{"POST /sandboxes": true, "POST /api-keys": true, "POST /api-keys/scoped": true}
+
+var fleetScopeSchema = map[string]any{"type": "object", "additionalProperties": false,
+	"description": "A fleet key: create and manage only the caller's sandboxes whose name starts with namePrefix and that carry all labels " +
+		"(one of the two is required). On POST /api-keys it makes a key with fixed actions (no preset, actions, sandboxIds or environmentIds). " +
+		"On POST /sandboxes the sandbox's own key (CROWDVM_API_KEY) gets these rights; that needs a session or an admin key. " +
+		"Sandboxes the key creates must match: a name without the prefix is refused (a default name gets it) and the labels are added. " +
+		"They start without an environment, and the key cannot pick one. The fleet stays in the key's wallet, and the key's own sandbox is never part of it. " +
+		"The key cannot rename a sandbox into or out of the fleet. The caps count the fleet's sandboxes that are not stopped.",
+	"properties": map[string]any{
+		"namePrefix": map[string]any{"type": "string", "maxLength": 60},
+		"labels":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+		"maxActive":  map[string]any{"type": "integer", "minimum": 0, "description": "Most sandboxes of the fleet not stopped at once (0 = no cap)."},
+		"maxVcpus":   map[string]any{"type": "integer", "minimum": 0, "description": "Most vCPUs of those sandboxes together (0 = no cap)."},
+		"ttl":        map[string]any{"type": "string", "description": "When the fleet rights end: 8h, 7d, seconds or never (default: never; a key's own ttl still applies)."},
+	}}
+
 func (s *Server) openAPIDoc() map[string]any {
 	boat := map[string]boatOp{}
 	for _, op := range boatOps {
@@ -124,7 +142,11 @@ func (s *Server) openAPIDoc() map[string]any {
 			op["parameters"] = params
 		}
 		if hasBody {
-			op["requestBody"] = map[string]any{"required": false, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "additionalProperties": true}}}}
+			schema := map[string]any{"type": "object", "additionalProperties": true}
+			if fleetBodies[method+" "+path] {
+				schema["properties"] = map[string]any{"fleet": map[string]any{"$ref": "#/components/schemas/FleetScope"}}
+			}
+			op["requestBody"] = map[string]any{"required": false, "content": map[string]any{"application/json": map[string]any{"schema": schema}}}
 		}
 		if action == ActionPublic {
 			op["security"] = []any{}
@@ -199,6 +221,7 @@ func (s *Server) openAPIDoc() map[string]any {
 			"securitySchemes": map[string]any{"bearer": map[string]any{"type": "http", "scheme": "bearer",
 				"description": "An API key (cvm_...; boat_/box_ prefixes are accepted), a CLI session token (cvms_...), or the dashboard cookie with X-CrowdVM-CSRF: 1."}},
 			"schemas": map[string]any{
+				"FleetScope": fleetScopeSchema,
 				"Envelope": map[string]any{"type": "object", "required": []any{"ok", "type"}, "additionalProperties": true, "properties": map[string]any{
 					"ok": map[string]any{"type": "boolean", "const": true}, "type": map[string]any{"type": "string"}}},
 				"Error": map[string]any{"type": "object", "required": []any{"code", "message", "status"}, "properties": map[string]any{

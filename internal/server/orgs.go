@@ -130,6 +130,13 @@ func (c *Ctx) Scope(bodyOrg string) (*Org, error) {
 		}
 		return o, nil
 	}
+	if k := c.P.Key; k != nil && k.Fleet != nil {
+		// A personal fleet key stays in the personal wallet.
+		if o, err := c.S.resolveOrgRef(c.P.User, ref); err != nil || o != nil {
+			return nil, Err(403, "api_key_org_mismatch", "This fleet key works only for personal sandboxes.")
+		}
+		return nil, nil
+	}
 	if !explicit {
 		if c.P.User.ActiveOrg == "" {
 			return nil, nil

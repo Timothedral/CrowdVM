@@ -40,6 +40,7 @@ var keyActionAny = map[string]string{
 	"POST /api/v1/api-keys":              "",
 	"DELETE /api/v1/api-keys/{}":         "",
 	"POST /api/v1/api-keys/{}/rotate":    "",
+	"GET /api/v1/deletion-operations/{}": "", // the handler checks the key
 	"POST /auth/logout":                  "",
 	"GET /auth/me":                       "",
 	"POST /agent/identity/claim":         "",

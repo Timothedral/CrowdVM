@@ -1516,6 +1516,9 @@ func (s *Server) handleResume(c *Ctx) error {
 	if err != nil {
 		return err
 	}
+	if k := c.P.Key; k != nil && k.Fleet != nil && req.Environment != "" {
+		return Err(403, "fleet_environment_forbidden", "A fleet key cannot pick an environment.")
+	}
 	if err := validateTTL(&req.TTLSeconds); err != nil {
 		return err
 	}
@@ -1563,8 +1566,10 @@ func (s *Server) handleResume(c *Ctx) error {
 		s.cancelRefusedStop(sb) // Boat: a resume cancels a refused stop
 		sb, _ = s.SandboxByID(sb.ID)
 		return c.OK(202, "sandbox.resuming", map[string]any{"id": sb.ID, "status": sb.State, "sandbox": s.SandboxJSON(sb, c.P)})
-	case sb.State == api.StateArchiving && changes:
-		return ErrD(409, "sandbox_stopping", "The sandbox is stopping. Wait until it is stopped, then resume it with the new size, environment or placement: crowdvm resume "+sb.ID, map[string]any{"retryable": true, "retryAfterSeconds": 5})
+	// A fleet key waits too: a boot queued behind the stop would start
+	// without checkFleetCaps, next to a create that took its place.
+	case sb.State == api.StateArchiving && (changes || c.P.Key != nil && c.P.Key.Fleet != nil):
+		return ErrD(409, "sandbox_stopping", "The sandbox is stopping. Wait until it is stopped, then resume it with the same options: crowdvm resume "+sb.ID, map[string]any{"retryable": true, "retryAfterSeconds": 5})
 	case sb.State == api.StateArchiving:
 		if !sb.SnapshotsEnabled {
 			return ErrD(409, "sandbox_stopping", "The sandbox has snapshots off and is being erased; it cannot be resumed.", map[string]any{"retryable": false})
@@ -1649,6 +1654,9 @@ func (s *Server) handleResume(c *Ctx) error {
 		placement = *req.Placement
 	}
 	spec, _ := api.SizeByName(newSize)
+	if err := s.checkFleetCaps(c.P.Key, sb.ID, 1, spec.VCPU); err != nil {
+		return err
+	}
 	sets := map[string]any{"no_env": boolInt(noEnv), "placement": mustJSON(placement), "error": nil, "stopped_at": nil,
 		"environment": nz(renv.Name), "environment_id": nz(renv.ID), "holds_creator_logins": boolInt(renv.HoldsLogins && !noEnv && !sb.WipePending)}
 	if renv.Version != nil {
