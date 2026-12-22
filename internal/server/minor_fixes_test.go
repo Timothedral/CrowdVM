@@ -355,7 +355,7 @@ func TestOTelSlowCollectorIsolatesLogs(t *testing.T) {
 // instead of staying node_offline.
 func TestMachineFailedAfterNodeReturnBootsAgain(t *testing.T) {
 	env := servertest.New(t)
-	node := env.StartNode(servertest.NodeOptions{})
+	node := env.StartNode(servertest.NodeOptions{HeartbeatInterval: time.Hour}) // one from before the disconnect, read late, would heal the sandbox
 	key := env.AdminKey
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")
@@ -479,7 +479,7 @@ func TestOldFailureDoesNotFailTheNextBoot(t *testing.T) {
 // sandbox could stay in error for good.
 func TestReconnectSweepRebootsBootTimeout(t *testing.T) {
 	env := servertest.New(t)
-	node := env.StartNode(servertest.NodeOptions{RemoveDelay: 300 * time.Millisecond})
+	node := env.StartNode(servertest.NodeOptions{RemoveDelay: 300 * time.Millisecond, HeartbeatInterval: time.Hour}) // as above
 	key := env.AdminKey
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")
