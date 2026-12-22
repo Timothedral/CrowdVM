@@ -1885,6 +1885,9 @@ func (s *Server) handleResume(c *Ctx) error {
 	}
 	waiting := false
 	if _, err := s.placeSandbox(sb.ID, api.StateProvisioning, sreq); err != nil {
+		if errors.Is(err, errInUse) {
+			return ErrD(409, "sandbox_resuming", "The sandbox just came back with its machine.", map[string]any{"retryable": true})
+		}
 		if req.FailFast {
 			return ErrD(503, "no_ready_machine", "No machine is ready right now; the sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
 		}

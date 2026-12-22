@@ -565,3 +565,19 @@ func TestFirstBootEndsWhileTheNodeIsAway(t *testing.T) {
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.Eventually("its disk is saved", func() bool { return a.Called("POST /v1/vms/" + id + "/stop") })
 }
+
+// The node comes back with the machine, and somebody works in it, just as a
+// resume that read the sandbox before starts it again: the machine stays.
+func TestResumeAsTheMachineComesBack(t *testing.T) {
+	env, a, _, id, _ := awayEnv(t, servertest.NodeOptions{HeartbeatInterval: time.Hour}, true)
+	if _, err := env.S.DB.Exec(`INSERT INTO stops(id,sandbox_id,status,requested_at,last_attempt_at) VALUES('stop_old',?1,'failing',?2,?2);
+		UPDATE sandboxes SET stop_id='stop_old', state='error', error='node_offline', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?1;
+		CREATE TRIGGER back AFTER UPDATE ON stops WHEN NEW.status='superseded' BEGIN UPDATE sandboxes SET state='ready', error=NULL WHERE id=NEW.sandbox_id; END`, id, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	r := env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	time.Sleep(100 * time.Millisecond)
+	if _, ok := a.VM(id); !ok || bootsOf(a) != 1 || r.Str("code") != "sandbox_resuming" {
+		t.Fatalf("machine there: %v, %d boots; %s", ok, bootsOf(a), r)
+	}
+}
