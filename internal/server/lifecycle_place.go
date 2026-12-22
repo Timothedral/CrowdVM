@@ -134,11 +134,16 @@ func (s *Server) queueBootFrom(id, node string, pb pendingBoot) {
 	if pb.Deadline == 0 {
 		pb.Deadline = now + s.Cfg.CapacityWait.Milliseconds()
 	}
-	if pb.State == "" {
+	if pb.State == "" || pb.State == api.StateProvisioned { // only a machine makes it provisioned, and nothing places it then
 		pb.State = api.StateProvisioning
 	}
-	_, _ = s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra, '$.pendingBoot', json(?)), node_id=NULL, state=?, error=NULL, updated_at=? WHERE id=?
+	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra, '$.pendingBoot', json(?)), node_id=NULL, state=?, error=NULL, updated_at=? WHERE id=?
 		AND (?='' OR node_id=? AND state IN ('provisioning','provisioned','cloning','error'))`, mustJSON(pb), pb.State, now, id, node, node)
+	if err == nil && node != "" {
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.closeRun(id) // provisioned: it was metered, and has no machine while it waits
+		}
+	}
 	s.Go(func(ctx context.Context) { s.tryPlace(id) })
 }
 

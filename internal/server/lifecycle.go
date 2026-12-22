@@ -786,7 +786,7 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 					s.transitionIf(sb.ID, startingOn(nodeID), api.StateProvisioned, nil)
 				}
 				s.ensureRun(sb.ID)
-				s.secureAsync(sb.ID)
+				s.secureAsync(sb.ID, nodeID)
 			case sb.starting():
 				s.markReady(sb)
 			case sb.State == api.StateError && sb.Error == "node_offline" && isSecuring(sb):
@@ -796,7 +796,7 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 				if _, done := s.transition(sb.ID, []string{api.StateError}, api.StateProvisioned, map[string]any{"error": nil, "health": "ok", "health_reason": nil, "degraded_since": nil}); done {
 					sb.NodeID = nodeID
 					s.ensureRun(sb.ID)
-					s.secureAsync(sb.ID)
+					s.secureAsync(sb.ID, nodeID)
 				}
 			case sb.State == api.StateError && sb.Error == "node_offline":
 				// Boat: sandbox.ready "includes recovery from an error";

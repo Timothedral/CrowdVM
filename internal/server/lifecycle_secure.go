@@ -146,25 +146,34 @@ func isSecuring(sb *Sandbox) bool {
 
 var securingRun sync.Map // sandbox id -> struct{} while secure() runs
 
-// secureAsync finishes securing a starting sandbox whose guest answers, then
-// marks it ready.
-func (s *Server) secureAsync(id string) {
+// secureAsync finishes securing a starting sandbox whose guest answers on node,
+// then marks it ready. Once its boot is queued again it is not about the
+// sandbox any more: the next machine is scrubbed itself.
+func (s *Server) secureAsync(id, node string) {
 	if _, busy := securingRun.LoadOrStore(id, struct{}{}); busy {
 		return
 	}
 	s.Go(func(ctx context.Context) {
 		defer securingRun.Delete(id)
+		here := func() (*Sandbox, bool) {
+			sb, err := s.SandboxByID(id)
+			return sb, err == nil && sb.DeletedAt == nil && sb.starting() && sb.NodeID == node
+		}
 		var err error
 		for attempt := 0; attempt < 3; attempt++ {
-			sb, e := s.SandboxByID(id)
-			if e != nil || sb.DeletedAt != nil || !sb.starting() {
+			sb, ok := here()
+			if !ok {
 				return
 			}
 			sc := pendingScrubOf(sb)
 			if sc == nil {
 				break
 			}
-			if err = s.runScrub(ctx, sb, sc); err == nil {
+			err = s.runScrub(ctx, sb, sc)
+			if _, ok := here(); !ok {
+				return
+			}
+			if err == nil {
 				_ = s.SetSandboxExtra(id, "pendingScrub", nil)
 				if sb.NoEnv || sb.WipePending {
 					_ = s.SetSandboxExtra(id, "envScrubbed", true)
@@ -182,7 +191,7 @@ func (s *Server) secureAsync(id string) {
 			return
 		}
 		_ = s.SetSandboxExtra(id, "securing", false)
-		if sb, e := s.SandboxByID(id); e == nil && sb.starting() {
+		if sb, ok := here(); ok {
 			s.markReady(sb)
 		}
 	})
