@@ -82,6 +82,7 @@ func (a *Agent) Boot(ctx context.Context) {
 	a.runScrub(cfg.Scrub)
 	if !a.unpriv && fresh {
 		a.setHostname()
+		acceptAptLabels("/etc/apt/apt.conf.d")
 		if a.cfg.Boot == proto.BootCreate || a.cfg.Boot == proto.BootFork {
 			a.newMachineID()
 		}
@@ -245,6 +246,14 @@ func (a *Agent) setHostname() {
 		lines = append(lines, "127.0.1.1 "+h)
 	}
 	_ = os.WriteFile("/etc/hosts", []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+}
+
+// acceptAptLabels lets `apt-get update` go on when a package source renames
+// itself, as the image's PHP source did. apt still checks the signatures.
+func acceptAptLabels(dir string) {
+	if _, err := os.Stat(dir); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "60crowdvm"), []byte("Acquire::AllowReleaseInfoChange::Label \"true\";\n"), 0o644)
+	}
 }
 
 var partRe = regexp.MustCompile(`^(/dev/(?:[a-z]+|nvme\d+n\d+|mmcblk\d+))p?(\d+)$`)
