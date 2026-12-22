@@ -633,6 +633,9 @@ With CROWDVM_LABEL set, it refuses a sandbox without those labels; run it as
 			if op != nil {
 				out["operation"] = op
 			}
+			if res.Message != "" {
+				out["message"] = res.Message
+			}
 			if a.jsonOut {
 				a.emit(out)
 			} else {
@@ -641,6 +644,9 @@ With CROWDVM_LABEL set, it refuses a sandbox without those labels; run it as
 					a.printf(" (%s)", op.ID)
 				}
 				a.printf("\n")
+				if res.Message != "" {
+					a.info("%s\n", res.Message)
+				}
 			}
 			if !wait {
 				return nil
@@ -729,9 +735,12 @@ commands. --type, --environment and --no-env change a stopped sandbox.`,
 				return err
 			}
 			if a.jsonOut {
-				a.emit(map[string]any{"event": "resuming", "id": id, "status": res.Status})
+				a.emit(map[string]any{"event": "resuming", "id": id, "status": res.Status, "message": res.Message})
 			} else {
 				a.info("%s: resuming\n", id)
+				if res.Message != "" {
+					a.info("%s\n", res.Message)
+				}
 			}
 			if noWait {
 				return nil

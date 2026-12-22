@@ -470,7 +470,7 @@ func TestWithheldSecretsDeletedOnResume(t *testing.T) {
 	}
 }
 
-// LIFE-041: a sandbox whose node is lost is rebuilt on another node from its
+// LIFE-041: a sandbox whose node was removed starts on another node from its
 // latest uploaded snapshot, and the owner is told.
 func TestRebuildAfterNodeLoss(t *testing.T) {
 	env := servertest.New(t, func(c *server.Config) { c.NodeLostGrace = 200 * time.Millisecond; c.NodeTimeout = time.Second })
@@ -484,12 +484,11 @@ func TestRebuildAfterNodeLoss(t *testing.T) {
 	}
 	env.WaitFor(key, "/api/v1/sandboxes/"+id+"/snapshots/latest", "snapshot.uploaded", 5*time.Second, "true")
 	b := env.StartNode(servertest.NodeOptions{Name: "b"})
-	env.Do(key, "PATCH", "/api/v1/nodes/"+a.ID, map[string]any{"labels": map[string]string{}})
 	a.Close()
 	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.state", 10*time.Second, "error")
-	// The pin to node a would keep it waiting; drop it the way a user would
-	// not need to: the test pins only to make the first placement certain.
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}' WHERE id=?`, id)
+	if r := env.Do(key, "DELETE", "/api/v1/nodes/"+a.ID+"?force=true", nil); r.Status != 200 {
+		t.Fatalf("remove the node: %s", r)
+	}
 	r := env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.state", 15*time.Second, "ready")
 	if r.Str("sandbox.nodeId") != b.ID {
 		t.Fatalf("rebuilt on %s", r.Str("sandbox.nodeId"))

@@ -36,8 +36,7 @@ A sandbox whose snapshots you deleted cannot be resumed or forked
 (`409 snapshot_data_expired`); CrowdVM never boots an empty disk in its place.
 
 A resume during `archiving` cancels the stop when the VM still runs. If a node goes
-offline for more than 3 minutes, the server rebuilds its sandboxes on another node from
-their latest uploaded snapshot.
+offline, its sandboxes wait for it and continue when it is back (see Snapshots).
 
 ## Auto-stop
 
@@ -61,6 +60,13 @@ While a sandbox runs, the node takes a live snapshot every 60 seconds when somet
 changed, and one more at stop. Each snapshot stores only the blocks that changed, and
 the node uploads it to the server. Resume and fork always use the newest snapshot;
 there is no point-in-time restore.
+
+The work since the last snapshot is only on the node. If the node goes offline, the
+sandbox waits and continues when the node is back, however long that takes. It never
+goes back to an older save by itself. When you don't want to wait: `crowdvm stop --force
+ID`, then `crowdvm resume ID` starts it elsewhere from the last save, without the newer
+work. A sandbox that was never saved has nothing to go on from: wait for its node, or
+delete it.
 
 Not saved: `/tmp`, `~/.cache`, the system journal, the Docker build cache, and paths
 matched by a `.crowdvmignore` file (gitignore syntax; `.boatignore` and `.boxignore`

@@ -75,15 +75,15 @@ func TestBughuntSolNoHeadRemovedHolderIsFinal(t *testing.T) {
 	}
 	node.Disconnect()
 	env.WaitState(key, id, "error")
+	if r := env.Do(key, "DELETE", "/api/v1/nodes/"+node.ID+"?force=true", nil); r.Status != 200 {
+		t.Fatal(r)
+	}
 	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", map[string]any{"force": true}); r.Status/100 != 2 {
 		t.Fatal(r)
 	}
 	env.WaitState(key, id, "archived")
 	if head := headOf(env, id); head != "" {
 		t.Fatalf("setup: unexpected stored head %q", head)
-	}
-	if r := env.Do(key, "DELETE", "/api/v1/nodes/"+node.ID+"?force=true", nil); r.Status != 200 {
-		t.Fatal(r)
 	}
 	for _, action := range []string{"resume", "fork"} {
 		r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/"+action, nil)

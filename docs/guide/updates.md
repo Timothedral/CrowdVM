@@ -60,8 +60,8 @@ The server judges each node by the generation it sends when it connects:
   like an [evacuation](node-owners.md#taking-the-machine-back). Updating the node ends
   all of this; the evacuation cannot be cancelled otherwise.
 - **Incompatible**: the server refuses the connection. The node's status shows the
-  reason and the command. Its sandboxes are rebuilt elsewhere like those of any node
-  that went offline.
+  reason and the command. Its sandboxes wait for it like those of any node that
+  went offline.
 
 ### Updating a node
 
@@ -140,3 +140,9 @@ Other HTTP clients (curl, browsers) send no generation and are never refused.
 - Going back to an older server after this one ran: the older binary would take the
   outdated nodes' evacuations for ones their owners started, and run them. Remove them
   first: `sqlite3 <data dir>/crowdvm.db "DELETE FROM node_evacuations WHERE reason='outdated'"`.
+- Going back to 0.1.4 or older loses work of every sandbox whose node is away or whose
+  machine failed: those servers start it from its last save after 3 minutes or at
+  the next `resume`. List them first: `sqlite3 <data dir>/crowdvm.db
+  "SELECT id,name,node_id,error FROM sandboxes WHERE state='error' AND deleted_at IS NULL"`.
+  Bring their nodes back and `crowdvm stop` each one, which saves its disk. Then change
+  the server, and leave no node off while you do.

@@ -406,6 +406,17 @@ func (s *Server) headSnapshotState(sb *Sandbox) (stored, verified *time.Time) {
 	return store.NullTime(up), store.NullTime(ver)
 }
 
+// savedAt is when the newest state of sb that the server holds was taken: what
+// is left when its node is lost (0: nothing). A stop's layer is the head
+// before its upload, so it is the newest layer with everything below it stored.
+func (s *Server) savedAt(sb *Sandbox) (at int64) {
+	_ = s.DB.QueryRow(`WITH RECURSIVE c(id,parent,at,stored,n) AS (
+			SELECT id,parent_id,created_at,uploaded_at IS NOT NULL AND purged_at IS NULL,0 FROM snapshots WHERE id=?
+			UNION ALL SELECT p.id,p.parent_id,p.created_at,p.uploaded_at IS NOT NULL AND p.purged_at IS NULL,c.n+1 FROM snapshots p JOIN c ON p.id=c.parent WHERE c.n<1000)
+		SELECT at FROM c WHERE n>COALESCE((SELECT MAX(n) FROM c WHERE NOT stored),-1) ORDER BY n LIMIT 1`, sb.HeadSnapshotID).Scan(&at)
+	return at
+}
+
 func (s *Server) chainSize(id string) int64 {
 	var total int64
 	for _, c := range s.snapshotChain(id) {

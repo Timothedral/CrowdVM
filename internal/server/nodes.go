@@ -1080,7 +1080,12 @@ func (s *Server) restartLostMachine(id, nodeID string) {
 	if _, ok := s.transition(id, []string{api.StateError}, api.StateProvisioning, map[string]any{"error": nil, "health": "degraded", "health_reason": "rebuilding"}); !ok {
 		return
 	}
-	s.queueBoot(id, pendingBoot{Kind: proto.BootResume, Parent: s.chainTip(sb), Prefer: nodeID, Cleanup: nodeID, Reason: "machine_lost"})
+	tip := s.chainTip(sb)
+	s.queueBoot(id, pendingBoot{Kind: proto.BootResume, Parent: tip, Prefer: nodeID, Cleanup: nodeID, Reason: "machine_lost"})
+	if sn, err := s.SnapshotByID(tip); err == nil && workOnNode(sb) {
+		s.notifySandbox(sb, "went_back", "warning", time.Minute, "Sandbox went back to its last save",
+			"The machine of "+sb.Name+" was lost on its node, so it starts again from its save of "+clockDay(store.T(sn.CreatedAt))+". Work since then is lost.")
+	}
 	s.Log.Info("restarting a sandbox whose node came back without its machine", "sandbox", id, "node", nodeID)
 }
 
@@ -1284,6 +1289,10 @@ func (s *Server) handleDeleteNode(c *Ctx) error {
 	}
 	if r := s.reservedOn(n.ID); r.VMs > 0 && c.Query("force") != "true" {
 		return Err(409, "node_busy", "The node still runs sandboxes. Stop them first or pass force=true.")
+	}
+	if k := len(s.sandboxesOn(n.ID, failedOnNode)); k > 0 && c.Query("force") != "true" {
+		return ErrD(409, "node_busy", fmt.Sprintf("The newest work of %d sandbox(es) that failed or wait for this node is only there. Bring the node back and stop them, or pass force=true (that work is lost; they start elsewhere from their last save).", k),
+			map[string]any{"sandboxes": k})
 	}
 	if only := s.onlyCopiesOn(n.ID); len(only) > 0 && c.Query("force") != "true" {
 		return ErrD(409, "node_holds_snapshots", fmt.Sprintf("%d snapshot(s) exist only on this node; wait for them to upload, or pass force=true (they are lost).", len(only)),

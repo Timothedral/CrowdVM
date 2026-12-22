@@ -8,9 +8,8 @@
 //	go build -o /tmp/kt/ ./cmd/crowdvm-node ./cmd/crowdvm-guest
 //	go run ./test/killtest -bin /tmp/kt -seed 1 -for 40s
 //
-// By default no periodic save falls into the run. -snap 1s adds them; with
-// -grace 3s nodes are also given up and sandboxes go on elsewhere from their
-// last save, so lost work is then only counted.
+// By default no periodic save falls into the run; -snap 1s adds them. Nodes are
+// away for longer than -grace, and nothing may go back to an old save.
 //go:build linux
 
 package main
@@ -52,7 +51,7 @@ var (
 	seed  = flag.Uint64("seed", 1, "random seed")
 	dur   = flag.Duration("for", 40*time.Second, "how long to break things")
 	snap  = flag.Duration("snap", 24*time.Hour, "periodic snapshots")
-	grace = flag.Duration("grace", time.Hour, "NodeLostGrace")
+	grace = flag.Duration("grace", time.Second, "NodeLostGrace")
 	count = flag.Int("sandboxes", 3, "sandboxes (forks add up to two), besides the one that is never saved")
 	rate  = flag.Int("rate", 4<<20, "each node's link, bytes/s")
 	verb  = flag.Bool("v", false, "print every step")
@@ -455,7 +454,7 @@ func (t *test) chaos(r *rand.Rand) {
 	i := r.IntN(len(t.nodes))
 	pause := time.Duration(r.IntN(1500)) * time.Millisecond
 	if r.IntN(3) == 0 {
-		pause = time.Duration(3000+r.IntN(3000)) * time.Millisecond // longer than -grace 3s
+		pause = time.Duration(3000+r.IntN(3000)) * time.Millisecond // longer than -grace
 	}
 	switch r.IntN(5) {
 	case 0:
@@ -785,7 +784,7 @@ func run() error {
 		}
 		lost, back, work = lost+x.lost, back+x.back, work+x.n
 	}
-	if back > 0 && *grace > time.Minute {
+	if back > 0 {
 		t.fail("work was lost")
 	}
 	if err := t.wait("the server is up again", 20*time.Second, func() bool { st, _ := t.do("GET", "/nodes", nil); return st == 200 }); err != nil {

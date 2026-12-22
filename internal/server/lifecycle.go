@@ -1063,9 +1063,8 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	}
 	// An errored machine cannot shut down cleanly: snapshot what is there. Not
 	// when only its node is offline: the machine may still run there. While the
-	// disk may hold work the stop is retried, and waits for the node up to
-	// NodeLostGrace (sonnet-21); --force, or removing the node, ends it at once
-	// with the last snapshot.
+	// disk may hold work the stop is retried, and waits for the node (sonnet-21);
+	// --force, or removing the node, ends it at once with the last snapshot.
 	errored := sb.State == api.StateError && sb.Error != "node_offline"
 	if errored && !workOnNode(sb) {
 		force = true
@@ -1092,15 +1091,54 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 
 var stopRunning sync.Map // stop id -> struct{} while an attempt runs
 
-// nodeLost: node id was removed, or has been offline longer than
-// NodeLostGrace (when the server also rebuilds its sandboxes elsewhere).
-func (s *Server) nodeLost(id string) bool {
-	seen, ok := s.seenAt(id)
-	if !ok {
-		return true
-	}
-	return seen > 0 && store.Now()-seen > s.Cfg.NodeLostGrace.Milliseconds()
+// nodeLost: the server gives up on the offline node of sb and goes back to its
+// last save. That save can be a day older than the disk on the node, however
+// long the node is away: only the user (stop --force) or the node's removal
+// decides that. Without newer work there it waits NodeLostGrace.
+func (s *Server) nodeLost(sb *Sandbox) bool {
+	seen, ok := s.seenAt(sb.NodeID)
+	return !ok || !s.newerOnNode(sb) && seen > 0 && store.Now()-seen > s.Cfg.NodeLostGrace.Milliseconds()
 }
+
+// newerOnNode: the node of sb holds a disk that the server does not have:
+// that of its machine, or the one a machine that never came up starts from.
+func (s *Server) newerOnNode(sb *Sandbox) bool {
+	return workOnNode(sb) || sb.NodeID != "" && sb.SnapshotsEnabled && sb.FirstBootDone &&
+		sb.HeadSnapshotID != "" && !s.snapshotChainStored(sb.HeadSnapshotID)
+}
+
+// nodeAway: sb waits for its node, and says so instead of starting from an
+// older save (nil: it does not).
+func (s *Server) nodeAway(sb *Sandbox) *api.Error {
+	if sb.NodeID == "" || s.nodes.get(sb.NodeID) != nil || sb.State == api.StateArchived || sb.State == api.StateCancelled || s.nodeLost(sb) {
+		return nil
+	}
+	since, name, then := "", sb.NodeID, "it continues"
+	if n, err := s.NodeByID(sb.NodeID); err == nil {
+		name = n.Name
+	}
+	if seen, _ := s.seenAt(sb.NodeID); seen > 0 {
+		since = " since " + clockDay(seen)
+	}
+	d := map[string]any{"retryable": !s.newerOnNode(sb), "node": name, "state": sb.State}
+	msg := "The node " + name + " of this sandbox is away" + since + ". "
+	if !s.newerOnNode(sb) {
+		return ErrD(409, "node_offline", msg+"Retry in a few minutes: crowdvm resume "+sb.ID, d)
+	}
+	if sb.State == api.StateArchiving {
+		then = "its stop ends"
+	}
+	msg += "The sandbox's work is safe there, and " + then + " by itself when the node is back. "
+	if at := s.savedAt(sb); at > 0 {
+		d["savedAt"] = ts(store.Time(at))
+		msg += "To give up the work since its last save (" + clockDay(at) + ") and go on without the node: crowdvm stop --force " + sb.ID + ", then crowdvm resume " + sb.ID
+	} else {
+		msg += "It was never saved, so there is nothing to go on from without the node. To give up all its work: crowdvm delete " + sb.ID
+	}
+	return ErrD(409, "node_offline", msg, d)
+}
+
+func clockDay(ms int64) string { return store.Time(ms).UTC().Format("2006-01-02 15:04") + " UTC" }
 
 // workOnNode: the disk of sb's machine can be newer than its last save.
 func workOnNode(sb *Sandbox) bool {
@@ -1120,15 +1158,12 @@ func (s *Server) hasMachine(ctx context.Context, node *NodeConn, id string) bool
 // oldHead: why a save or fork of sb may not use its last save (nil: it may):
 // its machine's disk is newer, and the server has not given up on it.
 func (s *Server) oldHead(sb *Sandbox) error {
-	neverUp, _ := sb.Extra["neverUp"].(bool)
+	if err := s.nodeAway(sb); err != nil && s.newerOnNode(sb) {
+		return err
+	}
 	switch {
-	case !(sb.Usable() || sb.State == api.StateError || sb.State == api.StateArchiving),
-		sb.NodeID == "" || !sb.SnapshotsEnabled || !sb.FirstBootDone,
-		neverUp && (sb.HeadSnapshotID == "" || s.snapshotChainStored(sb.HeadSnapshotID)),
-		s.nodes.get(sb.NodeID) == nil && s.nodeLost(sb.NodeID):
+	case !(sb.Usable() || sb.State == api.StateError || sb.State == api.StateArchiving) || !s.newerOnNode(sb) || s.nodes.get(sb.NodeID) == nil:
 		return nil
-	case s.nodes.get(sb.NodeID) == nil:
-		return ErrD(409, "node_offline", "The node running this sandbox is away and has newer data than the last save. Retry once it is back.", map[string]any{"retryable": true, "retryAfterSeconds": 60})
 	case sb.State == api.StateArchiving:
 		return ErrD(409, "sandbox_stopping", "The sandbox is stopping and its disk is not saved yet. Retry once it is stopped.", map[string]any{"retryable": true, "retryAfterSeconds": 5})
 	case sb.State == api.StateError:
@@ -1199,7 +1234,6 @@ func (s *Server) adoptQueuedMachine(sb *Sandbox, nodeID string, st proto.VMStatu
 		return false
 	}
 	_ = s.SetSandboxExtra(sb.ID, "pendingBoot", nil)
-	_ = s.SetSandboxExtra(sb.ID, "neverUp", nil) // set for the node that refused the rebuild
 	s.Log.Info("node came back with the machine of a queued rebuild; adopting it", "sandbox", sb.ID, "node", nodeID)
 	return true
 }
@@ -1274,7 +1308,7 @@ func (s *Server) runStop(ctx context.Context, sbID, stopID string) {
 		_, ok := s.transition(sb.ID, usableStates, api.StateArchiving, nil)
 		return ok
 	}
-	if node == nil && !op.Forced && sb.NodeID != "" && s.nodeLost(sb.NodeID) {
+	if node == nil && !op.Forced && sb.NodeID != "" && s.nodeLost(sb) {
 		op.Forced = true // the node is not coming back (soon): keep the last snapshot
 		_, _ = s.DB.Exec(`UPDATE stops SET forced=1 WHERE id=?`, op.ID)
 	}
@@ -1596,13 +1630,22 @@ func (s *Server) handleStop(c *Ctx) error {
 			return Err(403, "owner_only", "Only the creator (or the organization owner) can run a stop that deletes data.")
 		}
 	}
+	if req.Force && s.savedAt(sb) == 0 { // nothing to resume from afterwards
+		if err := s.nodeAway(sb); err != nil {
+			return err
+		}
+	}
 	op, err := s.requestStop(sb, req.Force, "") // clears an evacuation's move: it stays stopped
 	if err != nil {
 		return err
 	}
 	sb, _ = s.SandboxByID(sb.ID)
 	status := sb.State
-	return c.OK(202, "sandbox.stopping", map[string]any{"id": sb.ID, "status": status, "stop": s.stopJSON(op, false), "sandbox": s.SandboxJSON(sb, c.P)})
+	out := map[string]any{"id": sb.ID, "status": status, "stop": s.stopJSON(op, false), "sandbox": s.SandboxJSON(sb, c.P)}
+	if err := s.nodeAway(sb); err != nil && !req.Force {
+		out["message"] = err.Message
+	}
+	return c.OK(202, "sandbox.stopping", out)
 }
 
 func (s *Server) handleGetStop(c *Ctx) error {
@@ -1699,18 +1742,11 @@ func (s *Server) handleResume(c *Ctx) error {
 	case sb.starting():
 		return Err(409, "sandbox_resuming", "The sandbox is already starting.")
 	}
-	// Its node only just went away: the machine may still run there with
-	// newer data than the last snapshot. Booting it elsewhere now would
-	// discard that when the node returns (bugs-r9-opus 1). Wait like stop
-	// and the rebuild do, unless the user forces the stop first. The same for
-	// a machine that had failed before.
-	if sb.State == api.StateError && (sb.Error == "node_offline" || workOnNode(sb)) && sb.NodeID != "" && s.nodes.get(sb.NodeID) == nil && !s.nodeLost(sb.NodeID) {
-		wait := s.Cfg.NodeLostGrace.Milliseconds()
-		if seen, _ := s.seenAt(sb.NodeID); seen > 0 {
-			wait -= store.Now() - seen
-		}
-		return ErrD(409, "node_offline", "The node of this sandbox went offline moments ago; its machine may hold newer data than the last snapshot. Retry once the node is back (or after "+fmt.Sprint(max(wait/1000, 1))+" s, when it is given up), or run `crowdvm stop --force "+sb.ID+"` first to resume from the last snapshot now.",
-			map[string]any{"retryable": true, "retryAfterSeconds": max(wait/1000, 1)})
+	// The machine may still run on its node with newer data than the last
+	// snapshot. Booting it elsewhere would discard that when the node returns
+	// (bugs-r9-opus 1), so it waits, unless the user forces a stop first.
+	if err := s.nodeAway(sb); err != nil {
+		return err
 	}
 	if !sb.SnapshotsEnabled && sb.FirstBootDone {
 		return Err(409, "snapshots_disabled", "This sandbox has snapshots off; its disk was not kept.")
@@ -2122,6 +2158,9 @@ func (s *Server) handleRecover(c *Ctx) error {
 		return ErrD(409, "too_soon", fmt.Sprintf("A recover started less than 10 minutes ago. Give it %d more minute(s).", left), map[string]any{"retryable": true, "retryAfterSeconds": left * 60})
 	}
 	node := s.nodes.get(sb.NodeID)
+	if err := s.nodeAway(sb); err != nil {
+		return err
+	}
 	if node == nil {
 		return Err(409, "recover_unsupported", "The node hosting this sandbox is offline, so its machine cannot be power-cycled. Wait for the node, or stop it with force and resume it from its last snapshot.")
 	}

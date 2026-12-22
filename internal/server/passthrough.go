@@ -152,6 +152,9 @@ func (s *Server) guestReady(ctx context.Context, sb *Sandbox) (*Sandbox, error) 
 			return nil, err
 		}
 	}
+	if err := s.nodeAway(sb); err != nil && !sb.Usable() {
+		return nil, err
+	}
 	switch {
 	case sb.Usable():
 		if err := s.checkGuestVersion(sb); err != nil {
@@ -160,7 +163,7 @@ func (s *Server) guestReady(ctx context.Context, sb *Sandbox) (*Sandbox, error) 
 		return sb, nil
 	case sb.starting() && isSecuring(sb):
 		return nil, securingErr()
-	case sb.restoring():
+	case sb.restoring() && !(sb.State == api.StateError && s.nodes.get(sb.NodeID) == nil):
 		return nil, restoringErr(sb)
 	case sb.starting():
 		return nil, ErrD(409, "sandbox_starting", "The sandbox is still starting. Retry in a few seconds.", map[string]any{"retryable": true, "retryAfterSeconds": 3, "state": sb.State})

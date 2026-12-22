@@ -24,9 +24,13 @@ func TestForcedStopLeftoverVMRemoved(t *testing.T) {
 	key := env.AdminKey
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")
+	if _, err := node.PeriodicSnapshot(id); err != nil {
+		t.Fatal(err)
+	}
+	env.WaitFor(key, "/api/v1/sandboxes/"+id+"/snapshots/latest", "snapshot.uploaded", 5*time.Second, "true")
 	node.Disconnect()
 	env.WaitState(key, id, "error")
-	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", map[string]any{"force": true})
 	time.Sleep(300 * time.Millisecond)
 	_, _ = env.S.DB.Exec(`UPDATE stops SET last_attempt_at=1 WHERE sandbox_id=?`, id)
 	env.S.Reap()
@@ -147,7 +151,7 @@ func TestQueuedRebuildAdoptsReturningMachine(t *testing.T) {
 	stopUntilArchived(t, env, key, id)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.WaitState(key, id, "ready")
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}' WHERE id=?`, id)
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // its boot is not through yet
 	a.Disconnect()
 	env.WaitState(key, id, "error")
 	time.Sleep(200 * time.Millisecond)
@@ -239,7 +243,7 @@ func TestQueuedRebuildConcurrentReports(t *testing.T) {
 	stopUntilArchived(t, env, key, id)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.WaitState(key, id, "ready")
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}' WHERE id=?`, id)
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // its boot is not through yet
 	a.Disconnect()
 	env.WaitState(key, id, "error")
 	time.Sleep(200 * time.Millisecond)
@@ -371,7 +375,7 @@ func TestResumeWaitsForRecentlyOfflineNode(t *testing.T) {
 	stopUntilArchived(t, env, key, id)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.WaitState(key, id, "ready")
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}' WHERE id=?`, id)
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // its boot is not through yet
 	a.Disconnect()
 	env.WaitState(key, id, "error")
 	r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)

@@ -545,31 +545,6 @@ func bootsOf(n *servertest.FakeNode) (k int) {
 	return k
 }
 
-// A rebuild is queued because another node refused it, and then the node comes
-// back with the machine: that one was up, so its disk counts.
-func TestAdoptedMachineIsNotNeverUp(t *testing.T) {
-	env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
-	key := env.AdminKey
-	for range 1000 {
-		b.RefuseNext("POST /v1/vms", 503, map[string]any{"code": "out_of_capacity", "message": "full"})
-	}
-	extra := func(where string) (n int) {
-		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND `+where, id).Scan(&n)
-		return n
-	}
-	a.Disconnect()
-	env.Eventually("b refused the rebuild", func() bool { return extra(`node_id IS NULL AND json_extract(extra,'$.neverUp')`) == 1 })
-	a.SetVMState(id, proto.VMRunning, false, "") // its daemon restarted: it waits for the guest again
-	if err := a.Connect(); err != nil {
-		t.Fatal(err)
-	}
-	env.Eventually("adopted", func() bool { return extra(`node_id='`+a.ID+`' AND json_extract(extra,'$.pendingBoot') IS NULL`) == 1 })
-	a.SetVMState(id, proto.VMError, false, "boot timeout: guest agent not healthy after 3m0s")
-	env.WaitState(key, id, "error")
-	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
-	env.Eventually("its disk is saved", func() bool { return a.Called("POST /v1/vms/" + id + "/stop") })
-}
-
 // The node dropped during the first boot and came back with the machine up: it
 // counts as booted, and a resume after a failure saves its disk first.
 func TestFirstBootEndsWhileTheNodeIsAway(t *testing.T) {

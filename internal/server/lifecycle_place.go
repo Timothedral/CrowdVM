@@ -319,8 +319,11 @@ func (s *Server) resumeDuringStop(c *Ctx, sb *Sandbox, ttl OptInt) error {
 	_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", true)
 	s.afterStopResume(sb.ID) // the stop may have ended just before
 	sb, _ = s.SandboxByID(sb.ID)
-	return c.OK(202, "sandbox.resuming", map[string]any{"id": sb.ID, "status": "resuming", "sandbox": s.SandboxJSON(sb, c.P),
-		"message": "The sandbox is saving its disk; it starts again on the same machine right after."})
+	msg := "The sandbox is saving its disk; it starts again on the same machine right after."
+	if err := s.nodeAway(sb); err != nil {
+		msg = "It starts again once its disk is saved. " + err.Message
+	}
+	return c.OK(202, "sandbox.resuming", map[string]any{"id": sb.ID, "status": "resuming", "sandbox": s.SandboxJSON(sb, c.P), "message": msg})
 }
 
 // afterStopResume runs from finishStop: a resume requested while stopping.
@@ -370,7 +373,8 @@ func (s *Server) afterStopResume(id string) {
 // ---------------------------------------------------------------------------
 
 // rebuildLost reschedules node_offline sandboxes whose latest snapshot (and
-// its whole chain) is on the server.
+// its whole chain) is on the server, and whose node was removed or holds
+// nothing newer.
 func (s *Server) rebuildLost() {
 	// The grace counts from this server's start at the earliest: while it
 	// was down the node could not reconnect (bugs-r14-opus 4).
@@ -393,8 +397,8 @@ AND head_snapshot_id IS NOT NULL AND COALESCE(degraded_since,updated_at)<?`, cut
 	rows.Close()
 	for _, id := range ids {
 		sb, err := s.SandboxByID(id)
-		if err != nil || s.nodes.get(sb.NodeID) != nil {
-			continue // node is back: afterNodeConnect recovers it
+		if err != nil || s.nodes.get(sb.NodeID) != nil || !s.nodeLost(sb) {
+			continue // node is back: afterNodeConnect recovers it; or it holds newer work: that is waited for
 		}
 		uploaded := true
 		for _, sn := range s.snapshotChain(sb.HeadSnapshotID) {

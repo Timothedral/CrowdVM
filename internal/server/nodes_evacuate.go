@@ -44,9 +44,10 @@ const MaxEvacuationGrace = 24 * time.Hour
 // onNodeStates: a sandbox in one of these states still occupies its node.
 const onNodeStates = `state NOT IN ('archived','error','cancelled')`
 
-// offlineOnNode: a sandbox whose node went offline is still there (it comes
-// back to ready when the node reconnects).
-const offlineOnNode = `(state='error' AND error='node_offline')`
+// failedOnNode: a sandbox whose node went offline is still there (it comes
+// back to ready when the node reconnects), and so is the disk of one whose
+// machine failed (workOnNode).
+const failedOnNode = `state='error' AND (error='node_offline' OR snapshots_enabled=1 AND first_boot_done=1 AND COALESCE(json_extract(extra,'$.neverUp'),0)=0)`
 
 // evacuation returns node id's active evacuation (nil: none).
 func (s *Server) evacuation(nodeID string) *proto.Evacuation {
@@ -58,9 +59,9 @@ func (s *Server) evacuation(nodeID string) *proto.Evacuation {
 	return &proto.Evacuation{StartedAt: store.Time(started), Deadline: store.Time(deadline), Reason: reason}
 }
 
-// sandboxesOn lists the sandboxes that still occupy node id (cond narrows it).
-func (s *Server) sandboxesOn(nodeID, cond string) []*Sandbox {
-	rows, err := s.DB.Query(`SELECT id FROM sandboxes WHERE node_id=? AND deleted_at IS NULL AND `+onNodeStates+cond, nodeID)
+// sandboxesOn lists the sandboxes of node id in the given states.
+func (s *Server) sandboxesOn(nodeID, states string) []*Sandbox {
+	rows, err := s.DB.Query(`SELECT id FROM sandboxes WHERE node_id=? AND deleted_at IS NULL AND `+states, nodeID)
 	if err != nil {
 		return nil
 	}
@@ -117,7 +118,7 @@ func (s *Server) handleEvacuateNode(c *Ctx) error {
 	at := clockUTC(store.Time(deadline))
 	// Owners are told once, and again only when the deadline moves earlier.
 	notify := prev == nil || store.Time(deadline).Before(prev.Deadline)
-	for _, sb := range s.sandboxesOn(n.ID, "") {
+	for _, sb := range s.sandboxesOn(n.ID, onNodeStates) {
 		if !notify {
 			break // a re-POST that only moves the deadline later
 		}
@@ -233,9 +234,7 @@ func (s *Server) evacuateStep(nodeID string) {
 	if ev.Reason == "outdated" && !s.outdatedDue(nodeID, ev) {
 		return
 	}
-	var offline int
-	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM sandboxes WHERE node_id=? AND deleted_at IS NULL AND `+offlineOnNode, nodeID).Scan(&offline)
-	left := s.sandboxesOn(nodeID, "")
+	left := append(s.sandboxesOn(nodeID, onNodeStates), s.sandboxesOn(nodeID, failedOnNode)...)
 	only := s.onlyCopiesOn(nodeID)
 	if len(only) > 0 && s.evacUploadDue(nodeID) {
 		s.Go(func(ctx context.Context) {
@@ -245,7 +244,7 @@ func (s *Server) evacuateStep(nodeID string) {
 			}
 		})
 	}
-	if len(left) == 0 && offline == 0 && len(only) == 0 {
+	if len(left) == 0 && len(only) == 0 {
 		// A move whose boot failed while the node was away (its layer was
 		// only there) can boot now that every layer is stored
 		// (bugs-r12-opus 4).
@@ -261,10 +260,11 @@ func (s *Server) evacuateStep(nodeID string) {
 		return
 	}
 	for _, sb := range left {
-		if !sb.Usable() && sb.State != api.StateProvisioned {
-			continue // starting (stopped on a later pass) or already stopping
+		failed := sb.State == api.StateError && s.nodes.get(nodeID) != nil && sb.Error != "node_offline" // a stop saves its disk
+		if !sb.Usable() && sb.State != api.StateProvisioned && !failed {
+			continue // starting (stopped on a later pass), already stopping, or its node is away
 		}
-		if sb.StopID != "" {
+		if sb.StopID != "" && !failed { // a failed machine gets a new stop
 			if o, err := s.stopByID(sb.StopID); err == nil && o.Status == "failing" {
 				// A refused stop still waits: its own (retried by the reaper),
 				// or the owner's / a TTL stop, which takes it off the node

@@ -84,6 +84,7 @@ func TestPinnedSandboxOnLostNodeTellsOwner(t *testing.T) {
 	env.WaitFor(key, "/api/v1/sandboxes/"+id+"/snapshots/latest", "snapshot.uploaded", 5*time.Second, "true")
 	a.Close()
 	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.state", 10*time.Second, "error")
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // its boot was not through yet
 	env.Eventually("rebuild_blocked notice", func() bool {
 		return strings.Contains(string(env.Do(key, "GET", "/api/v1/notices", nil).Body), "rebuild_blocked")
 	})

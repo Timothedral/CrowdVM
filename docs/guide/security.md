@@ -251,10 +251,9 @@ See [Node owner guide](node-owners.md#taking-the-machine-back).
 - `crowdvm nodes evacuate <node>` gets the machine back without losing anyone's disk:
   after a grace period (10 minutes by default) its sandboxes are stopped, their disks
   saved, and resumed on other nodes.
-- Stopping the node daemon takes its sandboxes offline. After 3 minutes the server
-  rebuilds them on other nodes from their latest snapshots. A `stop` of such a sandbox
-  waits those 3 minutes for the node, so a node that comes back in time saves its
-  newest disk; `stop --force` keeps the last stored snapshot at once.
+- Stopping the node daemon takes its sandboxes offline. They wait for the node, and so
+  does a `stop`, so their newest disk is never given up without asking.
+  `stop --force` ends the wait and keeps the last stored snapshot.
 
 ## For the server operator
 
