@@ -122,7 +122,7 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
 - Never loop over `sleep` and a look at the log: `wait` returns within a second.
 - A cut connection, a restarting server or a sleeping laptop does not stop a command or a
   `push`: the CLI reconnects for up to 10 minutes. A command that cannot even start (its
-  node is offline) fails after 1 minute. Exit code 125 is an error of CrowdVM, not of your
+  node is offline) fails after 100 seconds. Exit code 125 is an error of CrowdVM, not of your
   command, and the message says how to go on.
 
 ## Parallel work

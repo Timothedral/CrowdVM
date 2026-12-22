@@ -1738,7 +1738,7 @@ line; more arguments run as argv. The default timeout is 30 seconds; above 600
 or with 0 (no limit) the command runs in the background and its output streams
 live. Cut connections, a restarting server or a sleeping laptop do not stop the
 command: exec reconnects for up to 10 minutes (CROWDVM_PATIENCE=SECONDS). Until
-the command has started it tries for 1 minute, or for a shorter --timeout.
+the command has started it tries for 100 seconds, or for a shorter --timeout.
 Exit codes: the command's own; 124 = the timeout hit; 125 = an error of CrowdVM,
 not of your command (the message on stderr says which, and how to go on; without
 one, 125 is the command's own). ID may also be the

@@ -69,3 +69,22 @@ func TestForceRemovedNodeSkipsGrace(t *testing.T) {
 		t.Fatalf("after removal: %s", r)
 	}
 }
+
+// A call for a node that is away for a moment waits for it.
+func TestCallWaitsForANodeInItsGracePeriod(t *testing.T) {
+	env := servertest.New(t, func(c *server.Config) { c.NodeOfflineGrace = 5 * time.Second })
+	node := env.StartNode(servertest.NodeOptions{})
+	id := createSandbox(t, env, env.AdminKey, nil)
+	env.WaitState(env.AdminKey, id, "ready")
+	node.Disconnect()
+	time.Sleep(200 * time.Millisecond)
+	time.AfterFunc(time.Second, func() { _ = node.Connect() })
+	file := "/api/v1/sandboxes/" + id + "/files/raw?path=/home/user/a"
+	if r := env.Do(env.AdminKey, "PUT", file, "x"); r.Status != 200 {
+		t.Fatalf("during the grace period: %s", r)
+	}
+	node.Disconnect()
+	if r := env.Do(env.AdminKey, "PUT", file, "x"); r.Status/100 == 2 {
+		t.Fatalf("after it: %s", r)
+	}
+}

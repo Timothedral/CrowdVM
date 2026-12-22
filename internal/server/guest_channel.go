@@ -45,6 +45,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/api"
@@ -216,6 +217,64 @@ type GuestConn struct {
 	sess              *yamux.Session
 	transport         *http.Transport
 	connectedAt       time.Time
+	heard             atomic.Int64 // last answer to a ping, Unix ms
+	conn              net.Conn
+}
+
+const guestPing = 5 * time.Second
+
+// listen notes when the guest answers, until the channel ends.
+func (g *GuestConn) listen() {
+	for {
+		if _, err := g.sess.Ping(); err == nil {
+			g.heard.Store(time.Now().UnixMilli())
+		} else if g.closed() {
+			return // a ping that timed out is no end: the session may live on
+		}
+		time.Sleep(guestPing)
+	}
+}
+
+// resetSilent ends the guest channels of a node that is back but whose channels
+// stay silent: TCP doubles its pauses, so after 60 s without a link it can stay
+// silent for a minute more (mux.Patient: where it does not). The guest gets the
+// reset and connects again at once. After less than that TCP gets its time, or
+// the calls that are under way would be lost.
+func (s *Server) resetSilent(ctx context.Context, nodeID string, wait time.Duration) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(wait):
+	}
+	for _, g := range s.guests.on(nodeID) {
+		if time.Since(time.UnixMilli(g.heard.Load())) < time.Minute {
+			continue
+		}
+		s.Log.Info("guest channel silent although its node is back: reset", "sandbox", g.SandboxID)
+		c := g.conn
+		if t, ok := c.(*tls.Conn); ok {
+			c = t.NetConn()
+		}
+		if t, ok := c.(*net.TCPConn); ok {
+			_ = t.SetLinger(0) // a reset; a normal end would wait behind the lost data
+		}
+		_ = c.Close()
+	}
+}
+
+// ready waits while the channel is silent; false: it ended.
+func (g *GuestConn) ready(ctx context.Context) bool {
+	if time.Since(time.UnixMilli(g.heard.Load())) < 2*guestPing {
+		return true
+	}
+	answer := make(chan error, 1)
+	go func() { _, err := g.sess.Ping(); answer <- err }()
+	select {
+	case err := <-answer:
+		return err == nil
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (g *GuestConn) closed() bool { return g.sess.IsClosed() }
@@ -290,6 +349,18 @@ func (r *guestRegistry) set(g *GuestConn) *GuestConn {
 	old := r.m[g.SandboxID]
 	r.m[g.SandboxID] = g
 	return old
+}
+
+// on returns the channels of the sandboxes on a node.
+func (r *guestRegistry) on(nodeID string) (out []*GuestConn) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, g := range r.m {
+		if g.NodeID == nodeID {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func (r *guestRegistry) remove(g *GuestConn) {
@@ -638,7 +709,9 @@ func (s *Server) handleGuestConnect(w http.ResponseWriter, r *http.Request) {
 		tc.Close()
 		return
 	}
-	g := &GuestConn{SandboxID: sb.ID, NodeID: sb.NodeID, sess: sess, transport: mux.Transport(sess), connectedAt: time.Now()}
+	g := &GuestConn{SandboxID: sb.ID, NodeID: sb.NodeID, sess: sess, transport: mux.Transport(sess), connectedAt: time.Now(), conn: conn}
+	g.heard.Store(time.Now().UnixMilli())
+	go g.listen()
 	old := s.guests.set(g)
 	var cur string
 	if s.DB.QueryRow(`SELECT session_hash FROM guest_channels WHERE sandbox_id=?`, sb.ID).Scan(&cur) != nil || cur != hashToken(welcome.Session) {
@@ -789,6 +862,7 @@ func (s *Server) guestRoute(sandboxID string) (*GuestConn, bool) {
 // routedTransport sends guest API requests of channel sandboxes over their
 // channel and everything else to the node.
 type routedTransport struct {
+	since time.Time // the node connected
 	node  http.RoundTripper
 	route func(sandboxID string) (*GuestConn, bool)
 }
@@ -796,7 +870,7 @@ type routedTransport struct {
 func (t *routedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if id, rest, ok := guestPathOf(r.URL.Path); ok && t.route != nil {
 		if g, channel := t.route(id); channel {
-			if g == nil {
+			if g = t.ready(r.Context(), id, g); g == nil {
 				if r.Body != nil {
 					r.Body.Close()
 				}
@@ -809,6 +883,29 @@ func (t *routedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	}
 	return t.node.RoundTrip(r)
+}
+
+// ready returns the channel of a sandbox once its link is not silent. A call
+// sent into a silent channel can be lost with it, and nobody knows whether it
+// ran. This way it goes out once, on the next channel if need be.
+func (t *routedTransport) ready(ctx context.Context, id string, g *GuestConn) *GuestConn {
+	wait := 15*time.Second - time.Since(t.since) // its node can be back before it
+	if g != nil {
+		wait = mux.GapMax
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for channel := true; channel; g, channel = t.route(id) { // the guest dials again
+		if g != nil && !g.closed() && g.ready(ctx) {
+			return g
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 // guestPathOf splits /v1/vms/{id}/guest/{rest}.

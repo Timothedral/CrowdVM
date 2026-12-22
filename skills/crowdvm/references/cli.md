@@ -112,7 +112,7 @@ seconds with 124, also without a connection; waiting never stops a command.
 
 Commands and `push` survive cut connections and a restarting server: the CLI reconnects
 for 10 minutes (`CROWDVM_PATIENCE=SECONDS`). Until a command has started, `exec` tries for
-1 minute, or for `--timeout` if you set a shorter one. Exit code 125 of `exec`, `run` and
+100 seconds, or for `--timeout` if you set a shorter one. Exit code 125 of `exec`, `run` and
 `wait` is an error of CrowdVM, not of the command. After 125 the command may still run;
 the message tells how to get its result.
 

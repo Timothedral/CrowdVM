@@ -55,7 +55,7 @@ crowdvm stop "$id"                                       # keeps the disk; crowd
   removes it. Exit 124 means the command timed out, 125 an error of CrowdVM and not of the
   command. Commands and `push` survive cut connections, a restarting server and a sleeping
   laptop for 10 minutes (`CROWDVM_PATIENCE=SECONDS`). A command that cannot start, for
-  example because its node is offline, fails after 1 minute, or after a shorter `--timeout`.
+  example because its node is offline, fails after 100 seconds, or after a shorter `--timeout`.
 - Long jobs and servers: `crowdvm exec "$id" --detach "npm run dev"` returns a process id;
   `--status`, `--attach` and `--kill` take it.
 - Waiting: `crowdvm wait "$id" "$pid"` returns the moment the job ends, with its last

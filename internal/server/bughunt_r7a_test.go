@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -417,9 +418,10 @@ func TestR7aUnboundedStringFields(t *testing.T) {
 // r7aJSONArray streams "[1.5,1.5,...,1.5]" of about left bytes without
 // allocating it, counting what the server pulled.
 type r7aJSONArray struct {
-	left, read int
-	pend       []byte
-	started    bool
+	left    int
+	read    atomic.Int64 // the transport may still read
+	pend    []byte
+	started bool
 }
 
 func (a *r7aJSONArray) Read(p []byte) (int, error) {
@@ -435,7 +437,7 @@ func (a *r7aJSONArray) Read(p []byte) (int, error) {
 			case a.left == 0:
 				a.pend, a.left = []byte("]"), -1
 			default:
-				a.read += n
+				a.read.Add(int64(n))
 				if n == 0 {
 					return 0, io.EOF
 				}
@@ -446,7 +448,7 @@ func (a *r7aJSONArray) Read(p []byte) (int, error) {
 		a.pend = a.pend[c:]
 		n += c
 	}
-	a.read += n
+	a.read.Add(int64(n))
 	return n, nil
 }
 
@@ -472,7 +474,7 @@ func TestR7aBoxAliasParsesHugeBodyBeforeAuth(t *testing.T) {
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		runtime.ReadMemStats(&b)
-		return resp.StatusCode, (b.TotalAlloc - a.TotalAlloc) >> 20, body.read
+		return resp.StatusCode, (b.TotalAlloc - a.TotalAlloc) >> 20, int(body.read.Load())
 	}
 	st, mb, sent := alloc("/api/v1/sandboxes")
 	t.Logf("/api/v1/sandboxes: %d, %d MB allocated, %d bytes sent", st, mb, sent)

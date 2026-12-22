@@ -39,6 +39,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 	"gvisor.dev/gvisor/pkg/waiter"
+
+	"github.com/crowdvm/crowdvm/internal/mux"
 )
 
 // Guest-visible addresses (the same as QEMU user networking).
@@ -420,6 +422,13 @@ func (n *Network) tcpTargets(dst netip.AddrPort) []string {
 	return []string{dst.String()}
 }
 
+// toServer: dst is the CrowdVM server, which a guest reaches at its own
+// address, or at the gateway when that is a loopback address.
+func (n *Network) toServer(dst netip.AddrPort) bool {
+	_, why := n.cfg.Rules.Check(dst, nil)
+	return dst.Addr() == Gateway || why == "server"
+}
+
 func (n *Network) handleTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	if fn := n.cfg.GatewayServices[id.LocalPort]; fn != nil && netAddr(id.LocalAddress) == Gateway {
@@ -439,7 +448,8 @@ func (n *Network) handleTCP(r *tcp.ForwarderRequest) {
 		fn(c)
 		return
 	}
-	targets := n.tcpTargets(netip.AddrPortFrom(netAddr(id.LocalAddress), id.LocalPort))
+	dst := netip.AddrPortFrom(netAddr(id.LocalAddress), id.LocalPort)
+	targets := n.tcpTargets(dst)
 	if len(targets) == 0 || !n.acquire() {
 		r.Complete(true)
 		return
@@ -447,8 +457,12 @@ func (n *Network) handleTCP(r *tcp.ForwarderRequest) {
 	defer n.release()
 	var out net.Conn
 	var err error
+	d := dialer
+	if n.toServer(dst) {
+		d.Control = mux.Patient // the guest's channel
+	}
 	for _, t := range targets {
-		if out, err = dialer.DialContext(n.ctx, "tcp", t); err == nil {
+		if out, err = d.DialContext(n.ctx, "tcp", t); err == nil {
 			break
 		}
 	}

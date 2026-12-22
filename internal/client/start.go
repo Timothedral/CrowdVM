@@ -14,7 +14,7 @@ const startRef = "start-"
 // before the command runs nothing is lost by giving up. A little longer than
 // the server's 60 s for a sandbox that boots, to get its answer (a var for the
 // test).
-var startWithin = 62 * time.Second
+var startWithin = 102 * time.Second
 
 var errStartUnknown = &Error{Code: "start_unknown", Message: "the connection broke while the command was started; it is unknown whether it ran"}
 

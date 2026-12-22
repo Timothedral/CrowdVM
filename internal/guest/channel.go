@@ -196,7 +196,9 @@ func (c *Channel) connect(ctx context.Context) (proto.GuestConfig, error) {
 	}
 	c.mu.Unlock()
 	c.saveState(w.Session)
-	sess, err := yamux.Client(&bufReadConn{Conn: conn, r: br}, mux.Config())
+	cfg := mux.Config()
+	cfg.ConnectionWriteTimeout, cfg.StreamOpenTimeout = mux.GapMax, mux.GapMax
+	sess, err := yamux.Client(&bufReadConn{Conn: conn, r: br}, cfg)
 	if err != nil {
 		conn.Close()
 		return proto.GuestConfig{}, err
