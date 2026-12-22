@@ -58,7 +58,8 @@ says little about a busy sandbox.
   `crowdvm-node bench --quick`; a full `crowdvm-node bench` drops it. A drive that
   drops to 50 MB/s once its cache is full is rated "low".
 
-`crowdvm-node bench` prints both (`flush p99`, `sustained`). A node updated from a
+The node's page (`crowdvm-node open`) shows both (`flush p99`, `sustained`) without
+running anything; `crowdvm-node bench` starts a new benchmark. A node updated from a
 build without the flush test runs the disk test again once when it starts.
 
 The overall **score** (0 to 1000) is a weighted mean: cpu 35 %, memory 20 %, disk 20 %,
@@ -195,8 +196,8 @@ crowdvm-node config set disk-iops 4000   # operations per second; off (default)
 Each sandbox gets the share of the budget that its vCPUs are of `cpus`. With `cpus 16`
 and `disk-mbps 200`, a 4-vCPU sandbox gets at most 50 MB/s, even while the drive is
 otherwise idle. Base the budget on what your drive sustains, not on its peak.
-`crowdvm-node bench` prints `sustained` once the node has seen the drive fall behind
-(see [Benchmark, categories and tier](#benchmark-categories-and-tier)). Until then its
+The node's page (`crowdvm-node open`) shows `sustained` once the node has seen the drive
+fall behind (see [Benchmark, categories and tier](#benchmark-categories-and-tier)). Until then its
 write figure is the drive's peak, which is why the node sets no budget by itself. The
 budget covers what the sandboxes
 read and write. The node's own work for them (snapshot uploads, merges, downloads) comes

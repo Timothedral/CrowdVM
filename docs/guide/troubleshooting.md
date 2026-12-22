@@ -130,7 +130,8 @@ the node ([Capacity](node-owners.md#capacity)).
 
 **My disk is rated "low" although the benchmark wrote fast.** The node saw writes
 wait on the disk for a whole minute and rates it by the rate it wrote then
-(`sustained` in `crowdvm-node bench`), or the disk's flushes took long (`flush p99`).
+(`sustained` on the node's page, `crowdvm-node open`), or the disk's flushes took long
+(`flush p99`).
 Drives with a write cache in front of slow flash (QLC, DRAM-less) do this once the
 cache is full. The rating comes back a week after the disk last fell that low. A
 faster disk, or a separate one for the node's data directory, fixes it: run
