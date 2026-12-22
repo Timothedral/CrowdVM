@@ -53,6 +53,7 @@ var (
 	snap  = flag.Duration("snap", 24*time.Hour, "periodic snapshots")
 	grace = flag.Duration("grace", time.Second, "NodeLostGrace")
 	count = flag.Int("sandboxes", 3, "sandboxes (forks add up to two), besides the one that is never saved")
+	boots = flag.Bool("boots", false, "kill only the server, each time while a sandbox starts, and start them on the other node: they wait for their disk")
 	rate  = flag.Int("rate", 4<<20, "each node's link, bytes/s")
 	verb  = flag.Bool("v", false, "print every step")
 	serve = flag.String("serve", "", "internal: run the server on this address")
@@ -225,6 +226,7 @@ type box struct {
 	saved int  // work done before the last save the server confirmed
 	lost  int  // work gone after a resume nobody forced
 	back  int  // how often
+	node  int  // -boots: where it was started last
 	ready int  // process id of the machine the server reported ready: people can work in it from then on
 }
 
@@ -381,11 +383,18 @@ func (t *test) user(r *rand.Rand) {
 	case x == 0 && !b.alone && len(l) < *count+3: // in any state: refused, or with everything
 		t.fork(b)
 	case state == "archived" || state == "error":
-		st, out := t.do("POST", "/sandboxes/"+b.id+"/resume", nil)
+		var where any
+		if *boots && state == "archived" {
+			t.mu.Lock()
+			b.node = 1 - b.node
+			where = map[string]any{"placement": map[string]any{"node": fmt.Sprint("n", b.node)}}
+			t.mu.Unlock()
+		}
+		st, out := t.do("POST", "/sandboxes/"+b.id+"/resume", where)
 		t.say("resume %s (%s): %d %s", b.id, state, st, at(out, "code"))
 		t.dropFork(b, at(out, "code"))
 	case state == "archiving" || b.alone:
-	case x < 3:
+	case x < 3 || *boots:
 		st, _ := t.do("POST", "/sandboxes/"+b.id+"/stop", nil)
 		t.say("stop %s: %d", b.id, st)
 	case x < 7:
@@ -456,13 +465,29 @@ func (t *test) chaos(r *rand.Rand) {
 	if r.IntN(3) == 0 {
 		pause = time.Duration(3000+r.IntN(3000)) * time.Millisecond // longer than -grace
 	}
-	switch r.IntN(5) {
+	kind := r.IntN(5)
+	if *boots {
+		kind, pause = 0, pause/4
+		for range 1000 {
+			if t.starting() {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(time.Duration(r.IntN(300)) * time.Millisecond)
+	}
+	switch kind {
 	case 0:
 		t.say("server killed for %s", pause)
 		t.srv.kill()
 		t.check()
 		time.Sleep(pause)
 		t.srv.start()
+		if *boots {
+			for _, n := range t.nodes { // they would wait up to 30 s before they connect again
+				n.restart()
+			}
+		}
 	case 1:
 		t.say("node %d daemon killed for %s", i, pause)
 		t.nodes[i].kill()
@@ -492,6 +517,35 @@ func (t *test) chaos(r *rand.Rand) {
 		time.Sleep(pause)
 		t.links[i].set(false)
 	}
+}
+
+// starting: a sandbox boots right now.
+func (t *test) starting() bool {
+	return slices.ContainsFunc(t.list(), func(b *box) bool {
+		_, s := t.do("GET", "/sandboxes/"+b.id, nil)
+		return slices.Contains([]string{"provisioning", "provisioned", "cloning"}, at(s, "sandbox.state"))
+	})
+}
+
+// twice: a sandbox whose machine runs on both nodes.
+func (t *test) twice() string {
+	for _, b := range t.list() {
+		n := 0
+		ms, _ := filepath.Glob(filepath.Join(t.root, "node*", "vm-process", "vms", b.id, "vm.json"))
+		for _, m := range ms {
+			var rec struct {
+				PID int `json:"pid"`
+			}
+			j, _ := os.ReadFile(m)
+			if json.Unmarshal(j, &rec) == nil && rec.PID > 0 && syscall.Kill(rec.PID, 0) == nil {
+				n++
+			}
+		}
+		if n > 1 {
+			return b.id
+		}
+	}
+	return ""
 }
 
 // signal sends sig to every machine of node i.
@@ -620,7 +674,11 @@ func (t *test) settle(d time.Duration) error {
 			}
 			state := at(s, "sandbox.state")
 			if state == "archived" || state == "error" {
-				st, out := t.do("POST", "/sandboxes/"+b.id+"/resume", nil)
+				var where any
+				if *boots && state == "archived" {
+					where = map[string]any{"placement": map[string]any{}} // anywhere again
+				}
+				st, out := t.do("POST", "/sandboxes/"+b.id+"/resume", where)
 				last += fmt.Sprintf(" %s:%s(%s) resume=%d %s", b.id, state, at(s, "sandbox.error"), st, at(out, "code"))
 				if t.dropFork(b, at(out, "code")) {
 					continue
@@ -760,11 +818,16 @@ func run() error {
 	}
 	cancel()
 	wg.Wait()
-	for _, n := range t.nodes { // they wait up to 30 s before they connect again
-		n.restart()
+	if !*boots { // there it would hide a boot that got stuck: they are restarted with the server already
+		for _, n := range t.nodes { // they wait up to 30 s before they connect again
+			n.restart()
+		}
 	}
 	if err := t.settle(90 * time.Second); err != nil {
 		t.fail("%v", err)
+	}
+	if err := t.wait("one machine for each sandbox", 20*time.Second, func() bool { return t.twice() == "" }); err != nil {
+		t.fail("%v: %s runs twice", err, t.twice())
 	}
 	time.Sleep(time.Second) // the workers notice what is gone
 	sent := t.links[0].sent.Load() + t.links[1].sent.Load()
@@ -809,6 +872,10 @@ func run() error {
 		if n := readN(home); n < x.saved {
 			t.fail("sandbox %s was saved at %d, but went on from %d", x.id, x.saved, n)
 		}
+	}
+	if *boots {
+		log, _ := os.ReadFile(t.srv.log)
+		t.say("%d boots went on after a restart of the server", bytes.Count(log, []byte("continuing a boot")))
 	}
 	res := "OK  "
 	if len(t.bad) > 0 {
