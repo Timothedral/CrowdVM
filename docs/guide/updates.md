@@ -125,6 +125,9 @@ Other HTTP clients (curl, browsers) send no generation and are never refused.
 
 ## Server operators
 
+- Update the server before the nodes. 0.1.6 nodes say how much disk space is really left, and
+  an older server does not read that: it keeps sending sandboxes to a full node, which
+  refuses them.
 - `crowdvm-server downloads import <dist dir>` publishes a release to the nodes and
   CLIs, together with its `manifest.json`. The version in the manifest is what
   "update available" compares against. When a release raises a required generation,
@@ -140,6 +143,10 @@ Other HTTP clients (curl, browsers) send no generation and are never refused.
 - Going back to an older server after this one ran: the older binary would take the
   outdated nodes' evacuations for ones their owners started, and run them. Remove them
   first: `sqlite3 <data dir>/crowdvm.db "DELETE FROM node_evacuations WHERE reason='outdated'"`.
+- Before a node goes back to 0.1.5 or older, free space on its drive until
+  `crowdvm-node status` shows no sandbox as `paused (node_disk_full)`. An older node does not
+  let those go on: it gives up on them, and they lose what they had not yet written. Change
+  the nodes back before the server.
 - Going back to 0.1.4 or older loses work of every sandbox whose node is away or whose
   machine failed: those servers start it from its last save after 3 minutes or at
   the next `resume`. List them first: `sqlite3 <data dir>/crowdvm.db
