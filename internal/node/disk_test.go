@@ -151,3 +151,18 @@ func TestUsedSpaceIsAllocatedSpace(t *testing.T) {
 		t.Fatalf("counted %d bytes, want about 1 MiB", n)
 	}
 }
+
+// A data dir may be a link to a larger drive.
+func TestUsedSpaceBehindALink(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "node")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "disk.qcow2"), make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := dirSize(link); n < 1<<20 {
+		t.Fatalf("counted %d bytes behind the link", n)
+	}
+}

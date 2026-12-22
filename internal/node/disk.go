@@ -219,6 +219,9 @@ var dataDirFree = bench.DataDirFree
 
 // dirSize sums the space the files under dir take. A variable for tests.
 var dirSize = func(dir string) int64 {
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d // WalkDir does not enter a link
+	}
 	var n int64
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
