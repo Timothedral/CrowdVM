@@ -131,6 +131,8 @@ func (a *Agent) handlePrepareStop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	a.stopMu.Lock() // one the node gave up on is undone first
+	defer a.stopMu.Unlock()
 	a.trim.hold() // its own fstrim follows; thaw releases after a failed stop
 	if !a.unpriv {
 		a.room.release() // the hook and the containers may save what they hold
@@ -163,6 +165,12 @@ func (a *Agent) handlePrepareStop(w http.ResponseWriter, r *http.Request) {
 		a.runQuiet(&errs, "fstrim", "-av")
 	}
 	syscall.Sync()
+	if r.Context().Err() != nil {
+		// The node gave up on this stop (its drive is full): the machine runs on,
+		// and nobody would thaw it.
+		a.handleThaw(w, r)
+		return
+	}
 	paths := make([]string, 0, len(removed))
 	for _, p := range removed {
 		paths = append(paths, a.toVirt(p))

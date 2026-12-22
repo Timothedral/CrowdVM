@@ -1,6 +1,8 @@
 package guest
 
 import (
+	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,6 +94,19 @@ func TestPrepareStopAndFreezeHoldTrim(t *testing.T) {
 		if trimHeld(&e.a.trim) {
 			t.Fatalf("thaw after %s did not release the trim", path)
 		}
+	}
+}
+
+// The node gave up on a stop while the guest prepared it (its drive filled up):
+// the machine runs on, neither frozen nor marked as stopped.
+func TestPrepareStopWithoutACallerIsUndone(t *testing.T) {
+	e := newEnv(t, proto.GuestConfig{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := httptest.NewRecorder()
+	e.a.handlePrepareStop(w, httptest.NewRequestWithContext(ctx, "POST", "/v1/internal/prepare-stop", nil))
+	if !strings.Contains(w.Body.String(), "guest.thawed") || trimHeld(&e.a.trim) || e.a.unmarkCleanShutdown() {
+		t.Fatalf("not undone: trim held %v, %s", trimHeld(&e.a.trim), w.Body)
 	}
 }
 

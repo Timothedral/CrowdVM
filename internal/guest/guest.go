@@ -95,6 +95,7 @@ type Agent struct {
 	channel    *Channel
 	frz        freezer
 	trim       trimmer
+	stopMu     sync.Mutex // one prepare-stop at a time
 	room       room
 	fw         firewallState // direct-port rules (URL-012)
 	browser    browserView
