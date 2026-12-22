@@ -44,3 +44,16 @@ func TestUserSetsHostname(t *testing.T) {
 		t.Fatal("Boat's recipe not detected")
 	}
 }
+
+func TestAcceptAptLabels(t *testing.T) {
+	dir := t.TempDir()
+	acceptAptLabels(dir)
+	b, _ := os.ReadFile(filepath.Join(dir, "60crowdvm"))
+	if string(b) != "Acquire::AllowReleaseInfoChange::Label \"true\";\n" {
+		t.Fatalf("setting = %q", b)
+	}
+	acceptAptLabels(filepath.Join(dir, "no-apt")) // an image without apt
+	if _, err := os.Stat(filepath.Join(dir, "no-apt")); err == nil {
+		t.Fatal("created a folder for apt")
+	}
+}
