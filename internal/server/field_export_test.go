@@ -37,5 +37,12 @@ func SetEgressStall(d time.Duration) func() {
 	return func() { egressStall = old }
 }
 
+// LoseBootAnswer: the node of sandbox id went away without answering its boot.
+func (s *Server) LoseBootAnswer(id string) {
+	if sb, err := s.SandboxByID(id); err == nil {
+		s.requeueBoot(id, bootOpts{Kind: "resume"}, &nodeFullError{parent: sb.HeadSnapshotID, node: sb.NodeID, offline: true})
+	}
+}
+
 // ResumePendingStops: what the server does with unfinished stops at its start.
 func (s *Server) ResumePendingStops() { s.resumePendingStops() }

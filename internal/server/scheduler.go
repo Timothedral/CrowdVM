@@ -348,7 +348,9 @@ func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 		return nil, err
 	}
 	spec := req.Size
-	_, err = s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=? WHERE id=?`, n.ID, state, spec.Name, store.Now(), sbID)
+	// neverUp until its guest answers (reconcileVM): until then the node holds
+	// nothing of it that is newer than its last save.
+	_, err = s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, n.ID, state, spec.Name, store.Now(), sbID)
 	return n, err
 }
 

@@ -84,3 +84,57 @@ func TestHalfFinishedStopIsFinished(t *testing.T) {
 		t.Fatal("the stop's layer is not the head")
 	}
 }
+
+func TestLostBootAnswerKeepsTheMachine(t *testing.T) {
+	for _, used := range []bool{true, false} {
+		env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
+		key := env.AdminKey
+		if used {
+			env.S.Cfg.NodeLostGrace = time.Minute // after it the node is given up anyway
+		} else {
+			_, _ = env.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
+		}
+		a.Disconnect()
+		env.WaitState(key, id, "error")
+		env.S.LoseBootAnswer(id)
+		if !used {
+			env.WaitState(key, id, "ready")
+			continue
+		}
+		time.Sleep(300 * time.Millisecond)
+		if r := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.error") != "node_offline" || bootsOf(b) != 0 {
+			t.Fatalf("booted again over a used machine: %s", r)
+		}
+	}
+}
+
+// The node a boot was placed on drops while the boot still waits for the layer
+// of the stop: it never had the disk.
+func TestBootCutBeforeItStarted(t *testing.T) {
+	env, a, b, id, _ := awayEnv(t, servertest.NodeOptions{})
+	key := env.AdminKey
+	neverUp := func() (n int) {
+		_ = env.S.DB.QueryRow(`SELECT COALESCE(json_extract(extra,'$.neverUp'),0) FROM sandboxes WHERE id=?`, id).Scan(&n)
+		return n
+	}
+	if neverUp() != 0 {
+		t.Fatal("still counts as never up although its guest answered")
+	}
+	a.HoldUploads()
+	stopUntilArchived(t, env, key, id)
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", map[string]any{"placement": map[string]any{"node": "b"}})
+	b.Disconnect()
+	env.WaitState(key, id, "error")
+	if neverUp() != 1 || bootsOf(b) != 0 {
+		t.Fatalf("neverUp=%d after %d boots", neverUp(), bootsOf(b))
+	}
+}
+
+func bootsOf(n *servertest.FakeNode) (k int) {
+	for _, c := range n.Calls() {
+		if c == "POST /v1/vms" {
+			k++
+		}
+	}
+	return k
+}

@@ -293,9 +293,10 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 		return true
 	}
 	state := sb.State
-	if nf.offline && sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID == nf.node {
+	if nf.offline && sb.State == api.StateError && sb.Error == "node_offline" && sb.NodeID == nf.node && sb.Extra["neverUp"] != nil {
 		// The server noticed the node's death first: the boot never ran, so
-		// it is placed again rather than left in error.
+		// it is placed again rather than left in error. Not when only the
+		// answer got lost: the guest was up and may hold work.
 		state = api.StateProvisioning
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET error=NULL, health='ok', health_reason=NULL, degraded_since=NULL WHERE id=? AND state='error' AND error='node_offline'`, id)
 	} else if !sb.starting() {
@@ -746,6 +747,7 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 			case sb.State == api.StateError && sb.Error == "node_offline":
 				// Boat: sandbox.ready "includes recovery from an error";
 				// sandbox.recovered: fully reachable again.
+				ok["first_boot_done"] = 1 // the node may have dropped during it
 				if _, done := s.transition(sb.ID, []string{api.StateError}, readyState(sb), ok, Event{Type: EvSandboxReady, Reason: "node_returned"}, Event{Type: EvSandboxRecovered}); done {
 					sb.NodeID = nodeID
 					_ = s.SetSandboxExtra(sb.ID, "billingPaused", nil)
@@ -1087,6 +1089,26 @@ func (s *Server) nodeLost(id string) bool {
 		return true
 	}
 	return seen > 0 && store.Now()-seen > s.Cfg.NodeLostGrace.Milliseconds()
+}
+
+// oldHead: why a save or fork of sb may not use its last save (nil: it may):
+// its machine's disk is newer, and the server has not given up on it.
+func (s *Server) oldHead(sb *Sandbox) error {
+	neverUp, _ := sb.Extra["neverUp"].(bool)
+	switch {
+	case !(sb.Usable() || sb.State == api.StateError || sb.State == api.StateArchiving),
+		sb.NodeID == "" || !sb.SnapshotsEnabled || !sb.FirstBootDone,
+		neverUp && (sb.HeadSnapshotID == "" || s.snapshotChainStored(sb.HeadSnapshotID)),
+		s.nodes.get(sb.NodeID) == nil && s.nodeLost(sb.NodeID):
+		return nil
+	case s.nodes.get(sb.NodeID) == nil:
+		return ErrD(409, "node_offline", "The node running this sandbox is away and has newer data than the last save. Retry once it is back.", map[string]any{"retryable": true, "retryAfterSeconds": 60})
+	case sb.State == api.StateArchiving:
+		return ErrD(409, "sandbox_stopping", "The sandbox is stopping and its disk is not saved yet. Retry once it is stopped.", map[string]any{"retryable": true, "retryAfterSeconds": 5})
+	case sb.State == api.StateError:
+		return Err(409, "sandbox_error", "This sandbox's machine failed, and its newest data is only on that machine. Stop it first, that saves its disk: crowdvm stop "+sb.ID)
+	}
+	return ErrD(409, "snapshot_failed", "The sandbox's disk could not be saved right now. Retry.", map[string]any{"retryable": true, "retryAfterSeconds": 5})
 }
 
 // seenAt is when node id was last connected (0: never), but not before this
