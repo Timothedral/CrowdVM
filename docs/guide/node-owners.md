@@ -133,7 +133,8 @@ disk, and at the limit its writes fail with "No space left on device" while the 
 on. CrowdVM can pass the limit for a while in two cases:
 
 - A sandbox may use again what it deleted, but the minute saves keep the old data until they
-  are merged. That takes minutes, for old data hours.
+  are merged. That takes minutes, for old data hours. A sandbox that rewrites everything it
+  holds can so take up to twice that.
 - Sandboxes started before your node was updated to 0.1.6 do not know the limit until their
   next stop.
 

@@ -219,13 +219,14 @@ per-command cgroups under the delegated transient unit
    and a write past it fails with "No space left on device" (`guest/room.go`). What
    it deletes it may write again at once, although the node has that space back only
    after a trim, or, when a save holds it, after the layers are merged; so the limit can
-   be passed by that much, once: a node past it takes that off. The last 2 GiB per sandbox
+   be passed by that much. A node past it takes that off, so with saves in between it ends
+   at the latest when the sandbox has written once more what it holds. The last 2 GiB per sandbox
    go only to those that hold no more than the average, so one that fills the node does
    not stop the others. Root keeps the 1 % ext4 reserves for it, once. A stop lifts the
    hold, a boot starts without one, and a guest that hears nothing for 5 minutes lifts
    it: rather over the limit than stuck. Guests before 0.1.6 have no hold. Writes the
    guest cannot count may pass the limit too: saved blocks that are written again, and
-   merges.
+   merges (a merge may also take a quarter of `disk-reserve`, at most 40 GiB, for a while).
    **A drive that gets full** (R = `disk-reserve`, at most 40 GiB): below R/2 free
    the driver pauses a VM that wrote R/32 since, below R/4 any VM that writes;
    they go on by themselves at 3/4 R (`vm/qemu/diskguard.go`). `VMStatus.Paused`
