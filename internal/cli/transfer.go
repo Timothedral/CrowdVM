@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -48,13 +50,17 @@ func (a *App) pushFiles(dir string) ([]pushFile, error) {
 			}
 			var files []pushFile
 			seen := map[string]bool{}
+			lstat := lstatIn(dir)
 			for _, name := range strings.Split(out.String(), "\x00") {
 				if name == "" || seen[name] {
 					continue
 				}
 				seen[name] = true
-				if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); err != nil {
-					continue // deleted locally
+				// Deleted here, or something else by now than the index says: a file that
+				// became a folder, or one in a folder that became a link. The only
+				// folders in the list are submodules and nested repositories.
+				if st, err := lstat(name); err != nil || st.IsDir() && modes[name] != 0o160000 && !strings.HasSuffix(name, "/") {
+					continue
 				}
 				files = append(files, pushFile{rel: name, gitMode: modes[name]})
 			}
@@ -86,7 +92,8 @@ type pushFile struct {
 
 // writeTarGz writes the files under root as a gzipped tar. Directories in
 // the list are walked recursively. prefix is prepended to entry names.
-func writeTarGz(w io.Writer, root string, files []pushFile, prefix string) (n int, size int64, err error) {
+// The SHA-256 of each file's content as packed goes into sums (may be nil).
+func writeTarGz(w io.Writer, root string, files []pushFile, prefix string, sums map[string]string) (n int, size int64, err error) {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	add := func(full, name string, gitMode int64) error {
@@ -125,10 +132,14 @@ func writeTarGz(w io.Writer, root string, files []pushFile, prefix string) (n in
 			if err != nil {
 				return err
 			}
-			c, err := io.Copy(tw, f)
+			h := sha256.New()
+			c, err := io.Copy(tw, io.TeeReader(io.LimitReader(f, hdr.Size), h)) // a log may grow meanwhile
 			f.Close()
 			if err != nil {
 				return err
+			}
+			if sums != nil {
+				sums[name] = hex.EncodeToString(h.Sum(nil))
 			}
 			size += c
 			n++
@@ -169,7 +180,7 @@ func writeTarGz(w io.Writer, root string, files []pushFile, prefix string) (n in
 // (like scp -r).
 func (a *App) uploadTree(ctx context.Context, c *client.Client, id, root string, files []pushFile, dest string, scpSemantics bool) (int, int64, error) {
 	var buf bytes.Buffer
-	n, size, err := writeTarGz(&buf, root, files, "")
+	n, size, err := writeTarGz(&buf, root, files, "", nil)
 	if err != nil {
 		return 0, 0, err
 	}

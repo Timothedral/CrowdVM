@@ -57,7 +57,7 @@ func TestBughuntR6WriteTarGzSocketAbortsUpload(t *testing.T) {
 	}
 	defer l.Close()
 	var buf bytes.Buffer
-	n, _, err := writeTarGz(&buf, root, []pushFile{{rel: "."}}, "")
+	n, _, err := writeTarGz(&buf, root, []pushFile{{rel: "."}}, "", nil)
 	if err != nil {
 		t.Fatalf("a socket in the tree aborts the whole archive: %v (files so far: %d)", err, n)
 	}

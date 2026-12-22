@@ -761,7 +761,7 @@ Naming rule for this whole section: `boat` → `crowdvm`, `BOAT_*` env → `CROW
 | CLI-074 | `exec` while starting waits ≤60 s then `sandbox_starting` | cli-reference | REQUIRED | Or for `--timeout`, if that is given and shorter. |
 | CLI-075 | `run [--from] [--type] [--push DIR] [--cwd] [--timeout] [-e]… [--environment] [--keep] [--personal] [--no-env] -- cmd` (create, push, run, print time+cost, delete; exit code passthrough; summary line on stderr; JSON `summary` frame) | cli-reference | REQUIRED | Cost shown in credits. Auto-stop 30 min ahead, pushed forward while running; no snapshots unless `--keep`; Ctrl-C deletes; `--personal` bills the personal wallet even with an org active. |
 | CLI-076 | `run` rejects unknown options before creating anything; `--` separator rule (also for `exec`/`ssh`) | cli-reference | REQUIRED | |
-| CLI-077 | `push ID DIR [--to PATH]` (git-tracked + untracked-not-ignored files, single archive over SSH; keeps exec bits/symlinks; deletions not propagated) | cli-reference | REQUIRED | |
+| CLI-077 | `push ID DIR [--to PATH]` (git-tracked + untracked-not-ignored files, single archive over SSH; keeps exec bits/symlinks; deletions not propagated) | cli-reference | ADAPTED | Uploads only the changes; deletes files this folder pushed last, unchanged there and gone here (`internal/cli/sync.go`). |
 | CLI-078 | `history ID [cmd-id] [--limit ≤100] [--mode commands,process,sync,stream,detached] [--stderr] [-f/--follow]` (works stopped) | cli-reference | REQUIRED | |
 | CLI-079 | `ps ID` (pid, CPU, mem, user, history record, cmdline; last sample when stopped) | cli-reference | REQUIRED | |
 | CLI-080 | `env list / info <n> / new <n> / rename <n> <new> / default <n> / rm <n>` | cli-reference | REQUIRED | |

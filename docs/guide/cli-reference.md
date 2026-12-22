@@ -2676,10 +2676,15 @@ Flags:
 ## crowdvm push
 
 ```text
-Copy a local directory into the sandbox as one archive. In a git repository
-only tracked files and new files that .gitignore does not exclude are sent
-(node_modules, build output and .git stay local). Default target:
-/home/user/<dir name>. Existing files are replaced; nothing is deleted.
+Copy a local directory into the sandbox. In a git repository only tracked files
+and new files that .gitignore does not exclude are sent (node_modules, build
+output and .git stay local). Default target: /home/user/<dir name>.
+
+Below /home/user only what differs from the last push is uploaded. Files that
+differ in the sandbox are replaced. A file you deleted here is deleted there
+too, but only if this directory was the last to push there, pushed that file,
+and nobody changed it since. While a command runs in that folder nothing is
+deleted; a later push does it. All other files in the sandbox stay.
 
 Usage:
   crowdvm push ID DIR [flags]

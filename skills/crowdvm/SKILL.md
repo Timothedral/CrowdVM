@@ -77,9 +77,10 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   or delete a sandbox you did not create.
 - `--push DIR` and `crowdvm push "$id" DIR` copy to `/home/user/<folder>` (the local
   directory's name; `--to PATH` changes it). In a git repo only tracked and untracked,
-  not-ignored files go: no `.git`, no `node_modules`, no ignored `.env`. The copy is
-  one way: it replaces files, deletes nothing, and nothing comes back by itself. Fetch
-  results with `crowdvm scp`. To commit or push from the sandbox, clone the repository
+  not-ignored files go: no `.git`, no `node_modules`, no ignored `.env`. A repeated push
+  sends only the changes. The copy is one way: it replaces files, deletes only files it
+  pushed before that are gone here and unchanged there, and nothing comes back by itself.
+  Fetch results with `crowdvm scp`. To commit or push from the sandbox, clone the repository
   there instead.
 - Sizes: `small` (2 vCPU / 4 GB), `default` (4 / 8), `large` (8 / 16), `xlarge`
   (16 / 32), or a custom shape `<vcpu>c<GB>g` such as `8c10g` when a named size doesn't

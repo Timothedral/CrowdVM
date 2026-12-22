@@ -137,8 +137,14 @@ crowdvm tunnel ID PORT              # stdin/stdout to 127.0.0.1:PORT (ssh ProxyC
 
 `push` in a git repository sends tracked files and untracked files that `.gitignore`
 does not exclude (no `.git`, no `node_modules`, no ignored `.env`); elsewhere it sends
-everything. It replaces files and deletes nothing. `scp` uses the system `scp`, or the
-API with `--api` or when `scp` is missing.
+everything. A repeated push below `/home/user` uploads only the changes. It replaces files.
+It deletes a file only if this directory was the last to push there, pushed that file, does
+not have it any more, and nobody changed it in the sandbox. While a command runs in that
+folder it deletes nothing; a later push does. It says how many files it deleted
+(`.deleted` in JSON) and names those it leaves although they are not in the push any more.
+A file can stay for good after a restore of the sandbox to an older state. `scp` uses the system `scp`, or the
+API with `--api` or when `scp` is missing. `push` goes on after a cut connection; `scp` has
+to be repeated.
 
 After `ssh-config`, add `Include crowdvm/*.conf` at the top of `~/.ssh/config` once;
 then `ssh <id>`, `scp file <id>:`, `rsync` and VS Code Remote-SSH work.

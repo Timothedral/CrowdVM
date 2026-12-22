@@ -409,6 +409,29 @@ func testFiles(t *testing.T, c *cluster) {
 	// exec --push
 	r := c.cliT(t, 2*time.Minute, "exec", id, "--push", repo, "cat main.go").ok(t)
 	expectContains(t, r.out, "package main", "exec --push")
+	expectContains(t, r.err, "pushed 0 files", "a push without changes")
+
+	// Again: only the change goes, what is gone here goes there unless it was edited there.
+	must(t, os.WriteFile(filepath.Join(repo, "lock"), []byte("1\n"), 0o644))
+	c.cliT(t, 2*time.Minute, "push", id, repo).ok(t)
+	c.sh(t, id, "cd proj && echo built > out.bin && echo edited > lock")
+	must(t, os.WriteFile(filepath.Join(repo, "main.go"), []byte("package two\n"), 0o644))
+	must(t, os.Remove(filepath.Join(repo, "new.txt")))
+	must(t, os.Remove(filepath.Join(repo, "lock")))
+	r = c.cliT(t, 2*time.Minute, "exec", id, "--push", repo, "cat main.go lock; ls -A | sort | tr '\\n' ' '").ok(t)
+	expect(t, r.out == "package two\nedited\n.gitignore lock main.go out.bin ", "second push: %q", r.out)
+	expectContains(t, r.err, "kept in the sandbox: lock", "second push")
+	expectContains(t, r.err, "pushed 1 files", "second push")
+
+	// A folder of root, and a sandbox without python3: everything is sent, as before.
+	c.sh(t, id, "sudo mkdir proot && echo old | sudo tee proot/main.go > /dev/null")
+	r = c.cliT(t, 2*time.Minute, "push", id, repo, "--to", "/home/user/proot").ok(t)
+	expectContains(t, r.err, "sending everything", "push to a folder of root")
+	expect(t, c.sh(t, id, "cat proot/main.go; ls -A proot | wc -l") == "package two\n2\n", "push to a folder of root")
+	c.sh(t, id, "sudo chmod a-x $(readlink -f /usr/bin/python3)")
+	r = c.cliT(t, 2*time.Minute, "push", id, repo).ok(t)
+	expectContains(t, r.err, "sending everything", "push without python3")
+	c.sh(t, id, "sudo chmod a+x $(readlink -f /usr/bin/python3); ! ls /tmp | grep crowdvm-")
 }
 
 func gitRun(t testing.TB, dir string, args ...string) string {

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/client"
@@ -352,10 +354,15 @@ func (a *App) pushCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "push ID DIR",
 		Short: "Copy a local directory into a sandbox (git-aware)",
-		Long: `Copy a local directory into the sandbox as one archive. In a git repository
-only tracked files and new files that .gitignore does not exclude are sent
-(node_modules, build output and .git stay local). Default target:
-/home/user/<dir name>. Existing files are replaced; nothing is deleted.`,
+		Long: `Copy a local directory into the sandbox. In a git repository only tracked files
+and new files that .gitignore does not exclude are sent (node_modules, build
+output and .git stay local). Default target: /home/user/<dir name>.
+
+Below /home/user only what differs from the last push is uploaded. Files that
+differ in the sandbox are replaced. A file you deleted here is deleted there
+too, but only if this directory was the last to push there, pushed that file,
+and nobody changed it since. While a command runs in that folder nothing is
+deleted; a later push does it. All other files in the sandbox stay.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, id, err := a.clientAndID(args[0])
@@ -388,19 +395,34 @@ func (a *App) push(ctx context.Context, c *client.Client, id, dir, to string) (s
 	if to == "" {
 		to = "/home/user/" + filepath.Base(abs)
 	}
-	to = remotePath(to)
-	files, err := a.pushFiles(abs)
-	if err != nil {
-		return "", err
+	to = path.Clean(remotePath(to))
+	var p *pushed
+	if strings.HasPrefix(to, "/home/user/") { // sync.py works as the sandbox user
+		if p, err = a.pushChanges(ctx, c, id, abs, to); err != nil {
+			return "", err
+		}
 	}
-	n, size, err := a.uploadTree(ctx, c, id, abs, files, to, false)
-	if err != nil {
-		return "", err
+	if p == nil {
+		files, err := a.pushFiles(abs)
+		if err != nil {
+			return "", err
+		}
+		p = &pushed{}
+		if p.files, p.bytes, err = a.uploadTree(ctx, c, id, abs, files, to, false); err != nil {
+			return "", err
+		}
 	}
 	if a.jsonOut {
-		a.emit(map[string]any{"event": "pushed", "id": id, "to": to, "files": n, "bytes": size})
+		a.emit(map[string]any{"event": "pushed", "id": id, "to": to, "files": p.files, "bytes": p.bytes, "unchanged": p.unchanged, "deleted": p.deleted})
 	} else {
-		a.info("pushed %d files (%s) to %s\n", n, humanBytes(size), to)
+		unchanged := ""
+		if p.unchanged > 0 {
+			unchanged = fmt.Sprintf(", %d unchanged", p.unchanged)
+		}
+		if p.deleted > 0 {
+			unchanged += fmt.Sprintf(", deleted %d that are gone here", p.deleted)
+		}
+		a.info("pushed %d files (%s) to %s%s\n", p.files, humanBytes(p.bytes), to, unchanged)
 	}
 	return to, nil
 }
