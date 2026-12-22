@@ -234,7 +234,9 @@ func TestSchedulerBootTimeoutBackoff(t *testing.T) {
 func TestSchedulerBrokenSandboxKeepsNode(t *testing.T) {
 	env := servertest.New(t)
 	key := env.AdminKey
-	a := env.StartNode(servertest.NodeOptions{Name: "a"})
+	// No heartbeats between the boots: one that still lists the failed machine
+	// can reach the server during the next resume and fail that too.
+	a := env.StartNode(servertest.NodeOptions{Name: "a", HeartbeatInterval: time.Minute})
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
