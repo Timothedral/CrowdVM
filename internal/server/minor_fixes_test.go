@@ -55,10 +55,7 @@ func TestBootPlacedAgainWhenNodeDies(t *testing.T) {
 	if err := a.Connect(); err != nil {
 		t.Fatal(err)
 	}
-	r := env.WaitState(key, id, "ready", "error")
-	if r.Str("sandbox.state") != "ready" {
-		t.Fatalf("boot after the node died under it: %s", r)
-	}
+	env.WaitState(key, id, "ready") // it may be in error node_offline for a moment first
 }
 
 // opus-22 m3: the node restarted before the resumed machine ran. When it is
