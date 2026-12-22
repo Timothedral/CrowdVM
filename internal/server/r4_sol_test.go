@@ -182,7 +182,7 @@ func TestR4SecretFileHomeDirectoriesAndControls(t *testing.T) {
 
 func TestR4SandboxErrorNoticeClears(t *testing.T) {
 	env := servertest.New(t)
-	env.StartNode(servertest.NodeOptions{})
+	env.StartNode(servertest.NodeOptions{HeartbeatInterval: time.Hour}) // a report would heal the sandbox
 	for _, deleted := range []bool{false, true} {
 		id := createSandbox(t, env, env.AdminKey, nil)
 		env.WaitState(env.AdminKey, id, "ready")

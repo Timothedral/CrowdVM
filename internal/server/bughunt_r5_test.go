@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,21 +19,18 @@ import (
 // (forced_stop_warning) stay after the sandbox recovers or is deleted.
 func TestBughuntR5HoldWarningNoticeSurvivesRecovery(t *testing.T) {
 	env := servertest.New(t)
-	env.StartNode(servertest.NodeOptions{})
+	env.StartNode(servertest.NodeOptions{HeartbeatInterval: time.Hour}) // a report would heal the sandbox
 	for _, deleted := range []bool{false, true} {
 		id := createSandbox(t, env, env.AdminKey, nil)
 		env.WaitState(env.AdminKey, id, "ready")
 		old := time.Now().Add(-50 * time.Hour).UnixMilli() // 2 days in error: the 1-day warning is due
 		env.S.DB.Exec(`UPDATE sandboxes SET state='error',error='boom',extra=json_set(extra,'$.errorSince',?) WHERE id=?`, old, id)
-		env.S.Reap()
 		count := func() int {
 			var n int
 			env.S.DB.QueryRow(`SELECT COUNT(*) FROM notices WHERE sandbox_id=? AND kind='forced_stop_warning'`, id).Scan(&n)
 			return n
 		}
-		if count() != 1 {
-			t.Fatalf("setup: expected the warning notice, got %d", count())
-		}
+		env.Eventually("setup: the warning notice", func() bool { return count() == 1 }) // from the server's own reaper
 		event := server.Event{Type: server.EvSandboxState, SandboxID: id, PreviousState: "error", State: "ready"}
 		if deleted {
 			env.S.DB.Exec(`UPDATE sandboxes SET deleted_at=1 WHERE id=?`, id)
@@ -41,10 +39,7 @@ func TestBughuntR5HoldWarningNoticeSurvivesRecovery(t *testing.T) {
 			env.S.DB.Exec(`UPDATE sandboxes SET state='ready',error=NULL WHERE id=?`, id)
 		}
 		env.S.Bus.Publish(event)
-		time.Sleep(300 * time.Millisecond)
-		if n := count(); n != 0 {
-			t.Fatalf("deleted=%v: \"Sandbox will be stopped in 1 day\" notice still present after the sandbox recovered/was deleted (%d)", deleted, n)
-		}
+		env.Eventually(fmt.Sprintf("deleted=%v: the warning is gone", deleted), func() bool { return count() == 0 })
 	}
 }
 

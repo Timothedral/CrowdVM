@@ -151,9 +151,10 @@ func TestQueuedRebuildAdoptsReturningMachine(t *testing.T) {
 	stopUntilArchived(t, env, key, id)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.WaitState(key, id, "ready")
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // its boot is not through yet
 	a.Disconnect()
 	env.WaitState(key, id, "error")
+	// Its boot is not through yet. Only now: a report of the node clears it.
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
 	time.Sleep(200 * time.Millisecond)
 	env.S.Reap()
 	env.Eventually("rebuild queued", func() bool {
@@ -243,9 +244,10 @@ func TestQueuedRebuildConcurrentReports(t *testing.T) {
 	stopUntilArchived(t, env, key, id)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.WaitState(key, id, "ready")
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // its boot is not through yet
 	a.Disconnect()
 	env.WaitState(key, id, "error")
+	// Its boot is not through yet. Only now: a report of the node clears it.
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
 	time.Sleep(200 * time.Millisecond)
 	env.S.Reap()
 	env.Eventually("rebuild queued", func() bool {
@@ -375,9 +377,10 @@ func TestResumeWaitsForRecentlyOfflineNode(t *testing.T) {
 	stopUntilArchived(t, env, key, id)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	env.WaitState(key, id, "ready")
-	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id) // its boot is not through yet
 	a.Disconnect()
 	env.WaitState(key, id, "error")
+	// Its boot is not through yet. Only now: a report of the node clears it.
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET placement='{}', extra=json_set(extra,'$.neverUp',json('true')) WHERE id=?`, id)
 	r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
 	if r.Status != 409 || r.Code() != "node_offline" || r.Get("error.details.retryable") != true {
 		t.Fatalf("resume right after the node dropped: %s", r)
