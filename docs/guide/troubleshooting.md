@@ -94,7 +94,8 @@ first boot. If the server has none either, build it on one node and push it
 
 **The node refuses sandboxes although it looks idle.** It keeps `disk-reserve` (10G)
 free and refuses new VMs when less than 2 GiB of headroom is left, or when what it
-stores reaches its `disk` budget. `crowdvm-node status` then prints
+stores reaches its `disk` budget (a stopped sandbox whose disk is already on the node may
+still resume there). `crowdvm-node status` then prints
 `FULL, no new sandboxes:` with the reason. Free disk space or raise `disk`/lower
 `disk-reserve`. A node that is paused, outside its `schedule` or drained takes no new
 sandboxes either; `crowdvm-node status` says which.

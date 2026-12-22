@@ -135,6 +135,24 @@ type capacityError struct{ msg string }
 
 func (e *capacityError) Error() string { return e.msg }
 
+// chainLocal reports whether spec's whole snapshot chain and its base image
+// are in the local store.
+func (n *Node) chainLocal(spec proto.VMSpec) bool {
+	st := n.drv.Store()
+	image := spec.ImageID
+	for id, i := spec.ParentID, 0; id != ""; i++ {
+		ref, ok := st.SnapshotRef(id)
+		if !ok || !st.HasSnapshot(id) || i > 1000 {
+			return false
+		}
+		if image == "" {
+			image = ref.ImageID
+		}
+		id = ref.ParentID
+	}
+	return spec.ParentID != "" && (image == "" || st.HasImage(image))
+}
+
 // CreateVM reserves capacity and boots the VM asynchronously.
 func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	if spec.SandboxID == "" {
@@ -142,6 +160,10 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	}
 	c := n.config()
 	cp, disk := n.capacity()
+	full := disk.HeadroomBytes < minDiskHeadroom
+	if full && disk.room() >= minDiskHeadroom && spec.Guest.Boot == proto.BootResume && n.chainLocal(spec) {
+		full, cp.DiskGiB = false, cp.ResumeDiskGiB // over the budget, but its disk is here (disk.go)
+	}
 	n.mu.Lock()
 	if old, ok := n.vms[spec.SandboxID]; ok && active(old.status.State) {
 		st := old.status // copied under n.mu (bugs-r3-sol 3)
@@ -162,7 +184,7 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	u := n.usageWithWarmLocked()
 	var why string
 	switch {
-	case disk.HeadroomBytes < minDiskHeadroom:
+	case full:
 		why = "not enough free disk: " + disk.Full
 	case c.EffectivePause(time.Now()).Paused:
 		why = "node is paused by its owner (or outside its schedule)"

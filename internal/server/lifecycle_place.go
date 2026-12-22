@@ -39,6 +39,7 @@ type pendingBoot struct {
 	State     string         `json:"state"` // provisioning | cloning
 	Reason    string         `json:"reason,omitempty"`
 	NotBefore int64          `json:"notBefore,omitempty"` // a node refused it: wait for fresh capacity data
+	Refused   string         `json:"refused,omitempty"`   // schedReq.Refused, for one try
 }
 
 func pendingBootOf(sb *Sandbox) *pendingBoot {
@@ -74,6 +75,9 @@ func (s *Server) couldEverPlace(req schedReq) bool {
 			continue
 		}
 		c := n.Info.Capacity
+		if len(req.Chain) > 0 && s.hasLocation(req.Chain[0], n.ID) {
+			c = req.onHolder(n)
+		}
 		if c.VCPU >= req.Size.VCPU && c.MemoryMiB >= req.Size.MemoryMiB && (c.DiskGiB == 0 || c.DiskGiB >= req.Size.DiskGiB) {
 			return true
 		}
@@ -154,6 +158,7 @@ func (s *Server) tryPlace(id string) bool {
 		exclude = "" // the evacuation is over: its node may take it again (bugs-r13-opus 10)
 	}
 	req := schedReq{Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(chainFrom), ImageID: sb.ImageID, Exclude: exclude, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
+	req.Resume, req.Refused = pb.Kind == proto.BootResume, pb.Refused
 	var placeErr error
 	if pb.Prefer != "" {
 		req.Only = pb.Prefer
@@ -166,11 +171,10 @@ func (s *Server) tryPlace(id string) bool {
 	if placeErr != nil {
 		if store.Now() > pb.Deadline {
 			_ = s.SetSandboxExtra(id, "pendingBoot", nil)
-			if pb.Reason == "evacuated" {
-				s.evacuationStranded(sb) // its disk is saved: stopped, not failed
-				return false
-			}
-			s.abortBoot(sb, pb.Kind, pb.Parent, "out_of_capacity: no node had room for this sandbox within "+s.Cfg.CapacityWait.String())
+			s.waitOver(sb, pb.Kind, pb.Parent, pb.Reason)
+		} else if pb.Refused != "" { // nowhere else either: ask that node again
+			pb.Refused = ""
+			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
 		}
 		return false
 	}
@@ -179,8 +183,21 @@ func (s *Server) tryPlace(id string) bool {
 	if err != nil {
 		return false
 	}
-	s.startBoot(sb, bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup})
+	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup, Evacuated: pb.Reason == "evacuated"}
+	if s.hasLocation(pb.Parent, sb.NodeID) { // boots at once: a node that keeps refusing does not extend the wait
+		o.Deadline = pb.Deadline
+	}
+	s.startBoot(sb, o)
 	return true
+}
+
+// waitOver ends a capacity wait at its deadline (reason: pendingBoot.Reason).
+func (s *Server) waitOver(sb *Sandbox, kind proto.BootKind, parent, reason string) {
+	if reason == "evacuated" {
+		s.evacuationStranded(sb) // its disk is saved: stopped, not failed
+		return
+	}
+	s.abortBoot(sb, kind, parent, "out_of_capacity: no node had room for this sandbox within "+s.Cfg.CapacityWait.String())
 }
 
 // abortBoot ends a boot that found no node: an aborted create or fork never

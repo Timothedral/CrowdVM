@@ -71,6 +71,18 @@ type schedReq struct {
 	Owners    []string // users whose nodes are "own" (placement.trust)
 	Encrypted bool     // the sandbox's disk is encrypted: guest-channel nodes only
 	Rekey     bool     // a copy whose disk still has to get its own key: DiskRekey nodes only
+	Resume    bool     // the same sandbox again: see onHolder
+	Refused   string   // a node that just refused it for its disk: onHolder does not apply there
+}
+
+// onHolder is the capacity for req of node n, which holds the disk to resume
+// from (proto.Capacity.ResumeDiskGiB).
+func (r schedReq) onHolder(n *Node) proto.Capacity {
+	c := n.Info.Capacity
+	if r.Resume && r.Refused != n.ID {
+		c.DiskGiB = max(c.DiskGiB, c.ResumeDiskGiB)
+	}
+	return c
 }
 
 // encrypted: the request needs a node that can give the guest its disk key.
@@ -266,7 +278,13 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 			reasons = append(reasons, n.Name+": all GPUs in use")
 			continue
 		}
-		load, hot, why := assess(n.Info.Capacity, reserved[id], req.Size, conn.liveLoad(now))
+		d, ok := located[id]
+		newest := ok && d == 0
+		capacity := n.Info.Capacity
+		if newest {
+			capacity = req.onHolder(n)
+		}
+		load, hot, why := assess(capacity, reserved[id], req.Size, conn.liveLoad(now))
 		if why != "" {
 			reasons = append(reasons, n.Name+": "+why)
 			continue
@@ -277,8 +295,6 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		if hot {
 			score -= hotPenalty
 		}
-		d, ok := located[id]
-		newest := ok && d == 0
 		if newest {
 			score += 1000
 		} else if ok {

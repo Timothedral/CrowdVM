@@ -267,6 +267,8 @@ type bootOpts struct {
 	LiveFrom  string       // fork: take a live snapshot of this running sandbox first
 	FailFast  bool         // a node that refuses for capacity fails the boot instead of queueing it
 	Retried   bool         // failFast: already placed again once after a refusal
+	Deadline  int64        // of the capacity wait this boot came from (0: none)
+	Evacuated bool         // an evacuation moves the sandbox
 }
 
 func (s *Server) startBoot(sb *Sandbox, o bootOpts) {
@@ -332,9 +334,18 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 		s.abortBoot(sb, o.Kind, nf.parent, msg)
 		return true
 	}
-	reason := "capacity"
+	reason, refused, deadline := "capacity", "", o.Deadline
 	if nf.offline {
-		reason = "node_offline"
+		reason, deadline = "node_offline", 0
+	} else if strings.Contains(nf.msg, "disk") {
+		refused = nf.node
+	}
+	if o.Evacuated {
+		reason = "evacuated"
+	}
+	if deadline > 0 && store.Now() > deadline { // nodes that keep refusing do not hold it for ever
+		s.waitOver(sb, o.Kind, nf.parent, reason)
+		return true
 	}
 	s.Log.Info("node could not take the boot; placing it again", "sandbox", id, "node", nf.node, "reason", reason)
 	cleanup := o.Cleanup
@@ -342,7 +353,7 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 		cleanup = nf.node // it may still serve the boot late: its machine goes first
 	}
 	s.queueBoot(id, pendingBoot{Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: nf.parent, Cleanup: cleanup, State: state,
-		Reason: reason, NotBefore: store.Now() + NodeFullBackoff.Milliseconds()})
+		Reason: reason, Refused: refused, Deadline: deadline, NotBefore: store.Now() + NodeFullBackoff.Milliseconds()})
 	return true
 }
 
@@ -1720,6 +1731,7 @@ func (s *Server) handleResume(c *Ctx) error {
 		kind, first = proto.BootCreate, true
 	}
 	waiting := false
+	sreq.Resume = kind == proto.BootResume
 	if _, err := s.placeSandbox(sb.ID, api.StateProvisioning, sreq); err != nil {
 		if req.FailFast {
 			return ErrD(503, "no_ready_machine", "No machine is ready right now; the sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
