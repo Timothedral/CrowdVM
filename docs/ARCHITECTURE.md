@@ -191,6 +191,8 @@ per-command cgroups under the delegated transient unit
    `disk-overcommit` (default 4). The node also refuses VMs, and advertises no
    free disk, once real headroom (budget − stored, free − `disk-reserve`
    [10 GiB]) drops under 2 GiB; downloads that would eat into the reserve fail.
+   A resume whose layers are all on the node needs only 2 GiB above
+   `disk-reserve`, not budget (`Capacity.ResumeDiskGiB`; 0 from older nodes).
 
 ### Disks, snapshots, forks
 

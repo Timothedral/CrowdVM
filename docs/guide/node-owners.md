@@ -122,6 +122,12 @@ sandbox disk sizes that add up to `disk × disk-overcommit` (default 4). It stil
 refuses new VMs, and stops downloading snapshots, before it eats into `disk-reserve`
 (default 10G of free space on your drive).
 
+A stopped sandbox whose disk is still on your node may resume there even when the
+`disk` budget is used up, as long as 2 GiB more than `disk-reserve` is free. What it
+writes from then on can take the node past its `disk` budget. As for any running
+sandbox, neither setting stops those writes; lower `disk-overcommit` to accept fewer
+sandboxes.
+
 Sandboxes give back the space they free. Their agent runs `fstrim` about once an hour,
 and QEMU then releases those blocks in the sandbox's disk file. Your drive learns that
 the space is free only when the host filesystem under the data directory trims too.

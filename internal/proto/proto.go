@@ -396,6 +396,9 @@ type Capacity struct {
 	MemoryMiB    int `json:"memoryMiB"`
 	DiskGiB      int `json:"diskGiB"`
 	MaxSandboxes int `json:"maxSandboxes"`
+	// ResumeDiskGiB is DiskGiB for a sandbox that resumes from layers the node
+	// already holds: the disk budget does not count (0: older nodes).
+	ResumeDiskGiB int `json:"resumeDiskGiB,omitempty"`
 }
 
 type Usage struct {

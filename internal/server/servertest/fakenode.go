@@ -110,6 +110,7 @@ type FakeNode struct {
 	refuse   []refusal
 	dieNext  []string        // DieOnNext
 	load     *proto.HostLoad // SetLoad: host load sent with heartbeats
+	diskCap  bool            // SetCapacity: refuse boots past the disk capacity
 }
 
 type refusal struct {
@@ -312,6 +313,17 @@ func (n *FakeNode) DropVM(id string) {
 	n.mu.Lock()
 	delete(n.vms, id)
 	n.mu.Unlock()
+}
+
+// SetCapacity changes the capacity the node shares and reports it right
+// away. From then on it refuses boots its disk capacity has no room for,
+// like the real node.
+func (n *FakeNode) SetCapacity(c proto.Capacity) {
+	n.mu.Lock()
+	n.info.Capacity, n.diskCap = c, true
+	info := n.info
+	n.mu.Unlock()
+	_ = n.do("POST", "/node/v1/heartbeat", proto.Heartbeat{Info: &info}, nil)
 }
 
 // RefuseNext makes the next call whose "METHOD path" has this prefix answer
@@ -886,6 +898,20 @@ func (n *FakeNode) handleCreate(w http.ResponseWriter, r *http.Request) {
 		n.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "vm already running"})
 		return
+	}
+	if n.diskCap {
+		limit, used := n.info.Capacity.DiskGiB, spec.Size.DiskGiB
+		if _, local := n.snapshots[spec.ParentID]; local && spec.Guest.Boot == proto.BootResume {
+			limit = max(limit, n.info.Capacity.ResumeDiskGiB)
+		}
+		for _, o := range n.vms {
+			used += o.spec.Size.DiskGiB
+		}
+		if used > limit {
+			n.mu.Unlock()
+			writeJSON(w, 503, map[string]any{"code": "out_of_capacity", "message": "not enough free disk"})
+			return
+		}
 	}
 	v := &fakeVM{spec: spec, base: spec.ParentID, status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, StartedAt: time.Now().UTC(),
 		Direct: map[string]string{"ssh": "127.0.0.1:2" + strconv.Itoa(len(n.vms)+1000)}, Hydrating: hydrating}, boots: 1}

@@ -20,6 +20,10 @@ import (
 //     stays within the budget and the host keeps `disk-reserve` GiB free.
 //     When that headroom is gone it advertises no free disk at all.
 //
+// A resume whose layers are all here only has to fit above `disk-reserve`:
+// the layers count as stored already, and refusing it would move them through
+// the server to another node (Capacity.ResumeDiskGiB).
+//
 // budget = config `disk` (GiB), or 90% of (free space + what the node
 // already stores). A VM that fills the host anyway is paused by QEMU
 // (ENOSPC), not corrupted.
@@ -43,6 +47,9 @@ type DiskState struct {
 	// disk capacity then shrinks to what running sandboxes already have.
 	Full string `json:"full,omitempty"`
 }
+
+// room is the free space on the host above the owner's reserve.
+func (ds DiskState) room() int64 { return ds.FreeBytes - int64(ds.ReserveGiB)<<30 }
 
 // Disk returns the current disk accounting. A value older than
 // diskStateTTL is returned as is and refreshed in the background: the
@@ -74,7 +81,7 @@ func (n *Node) measureDisk() DiskState {
 		budget = (ds.FreeBytes + used) / 10 * 9
 	}
 	ds.BudgetGiB = int(budget >> 30)
-	room := ds.FreeBytes - int64(ds.ReserveGiB)<<30
+	room := ds.room()
 	ds.HeadroomBytes = max(0, min(budget-used, room))
 	switch {
 	case ds.HeadroomBytes >= minDiskHeadroom:
@@ -92,8 +99,12 @@ func (n *Node) capacity() (proto.Capacity, DiskState) {
 	cp := n.config().capacityExceptDisk()
 	ds := n.Disk()
 	cp.DiskGiB = int(float64(ds.BudgetGiB) * ds.Overcommit)
+	cp.ResumeDiskGiB = cp.DiskGiB
 	if ds.HeadroomBytes < minDiskHeadroom {
 		cp.DiskGiB = min(cp.DiskGiB, n.Usage().DiskGiB) // full: place nothing new here
+		if ds.room() < minDiskHeadroom {
+			cp.ResumeDiskGiB = cp.DiskGiB
+		}
 	}
 	return cp, ds
 }
