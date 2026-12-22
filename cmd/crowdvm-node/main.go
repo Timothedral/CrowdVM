@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/crowdvm/crowdvm/internal/compat"
 	"github.com/crowdvm/crowdvm/internal/node"
@@ -96,7 +98,7 @@ func signalCtx() (context.Context, context.CancelFunc) {
 type nodeFlags struct {
 	cpus, maxSandboxes          int
 	memory, disk                string
-	overcommit, reserve         string
+	reserve                     string
 	driver, directHost, guest   string
 	cli                         string
 	name, uiAddr, snapshotEvery string
@@ -107,8 +109,9 @@ func (f *nodeFlags) register(c *cobra.Command) {
 	fl := c.Flags()
 	fl.IntVar(&f.cpus, "cpus", 0, "vCPUs to share (default: half the logical CPUs)")
 	fl.StringVar(&f.memory, "memory", "", "memory to share, e.g. 16G (default: half the RAM)")
-	fl.StringVar(&f.disk, "disk", "", "real disk to share for images, snapshots and VM overlays, e.g. 200G (default: 90% of what the data dir can use)")
-	fl.StringVar(&f.overcommit, "disk-overcommit", "", "sandbox disk sizes may add up to disk × this, as overlays are thin (default 4)")
+	fl.StringVar(&f.disk, "disk", "", "most disk space CrowdVM may use on this drive, everything included, e.g. 200G (default: join asks; auto = half of what is free)")
+	fl.String("disk-overcommit", "", "")
+	_ = fl.MarkDeprecated("disk-overcommit", "it does nothing any more: --disk is the real space CrowdVM may use")
 	fl.StringVar(&f.reserve, "disk-reserve", "", "free space always kept on this machine's disk, e.g. 20G (default 10G)")
 	fl.IntVar(&f.maxSandboxes, "max-sandboxes", 0, "max concurrent sandboxes (default: cpus/2)")
 	fl.StringVar(&f.driver, "driver", "", "VM driver: qemu | process (process = no isolation, dev/tests only)")
@@ -132,7 +135,7 @@ func (f *nodeFlags) apply(c *cobra.Command, cfg *node.Config) error {
 		{"cpus", "cpus", fmt.Sprint(f.cpus)}, {"memory", "memory", f.memory}, {"disk", "disk", f.disk},
 		{"max-sandboxes", "max-sandboxes", fmt.Sprint(f.maxSandboxes)}, {"driver", "driver", f.driver},
 		{"direct-host", "direct-host", f.directHost}, {"guest-binary", "guest-binary", f.guest}, {"cli-binary", "cli-binary", f.cli},
-		{"disk-overcommit", "disk-overcommit", f.overcommit}, {"disk-reserve", "disk-reserve", f.reserve},
+		{"disk-reserve", "disk-reserve", f.reserve},
 		{"name", "name", f.name}, {"ui-addr", "ui-addr", f.uiAddr}, {"snapshot-interval", "snapshot-interval", f.snapshotEvery},
 		{"net", "net", f.net},
 	} {
@@ -147,6 +150,22 @@ func (f *nodeFlags) apply(c *cobra.Command, cfg *node.Config) error {
 }
 
 // ---------------------------------------------------------------------------
+
+// askDisk asks how much disk CrowdVM may use. Enter (or no answer) keeps the
+// automatic limit, which follows the drive.
+func askDisk(in io.Reader, out io.Writer, cfg *node.Config) {
+	ds := node.MeasureDisk(*cfg)
+	r := bufio.NewReader(in)
+	for {
+		fmt.Fprintf(out, "How much disk space may CrowdVM use? This drive has %d GiB free. [Enter = half of it, %d GiB]: ", ds.FreeBytes>>30, ds.LimitBytes>>30)
+		line, err := r.ReadString('\n')
+		e := cfg.Set("disk", strings.TrimSpace(line))
+		if e == nil || err != nil {
+			return
+		}
+		fmt.Fprintf(out, "%v; answer like 200G\n", e)
+	}
+}
 
 func joinCmd(g *globals) *cobra.Command {
 	var f nodeFlags
@@ -165,6 +184,9 @@ func joinCmd(g *globals) *cobra.Command {
 			}
 			if err := f.apply(c, cfg); err != nil {
 				return err
+			}
+			if cfg.DiskGiB == 0 && !c.Flags().Changed("disk") && os.Getenv("CI") == "" && term.IsTerminal(int(os.Stdin.Fd())) {
+				askDisk(os.Stdin, os.Stderr, cfg)
 			}
 			drv, err := newDriver(cfg, g.logger())
 			if err != nil {
@@ -191,7 +213,8 @@ func joinCmd(g *globals) *cobra.Command {
 			if cp.MaxSandboxes == 1 {
 				plural = ""
 			}
-			fmt.Printf("sharing: %d vCPU, %d MiB memory, %d GiB disk, up to %d sandbox%s\n", cp.VCPU, cp.MemoryMiB, cp.DiskGiB, cp.MaxSandboxes, plural)
+			fmt.Printf("sharing: %d vCPU, %d MiB memory, up to %d sandbox%s\n", cp.VCPU, cp.MemoryMiB, cp.MaxSandboxes, plural)
+			fmt.Printf("disk:    %s (change it: crowdvm-node config set disk 200G)\n", node.MeasureDisk(*cfg))
 			// A non-default data dir must be passed again, or run/install-service
 			// would look for a config that is not there (field test).
 			cmdName := "crowdvm-node"
@@ -541,7 +564,7 @@ func statusCmd(g *globals) *cobra.Command {
 				b, _ := node.LoadBenchmark(cfg.DataDir)
 				st = node.Status{NodeID: cfg.NodeID, Name: cfg.NodeName(), Version: node.Version, Server: cfg.Server,
 					Driver: cfg.Driver, OS: runtime.GOOS, Arch: runtime.GOARCH, DataDir: cfg.DataDir, Paused: cfg.Paused,
-					Pause: cfg.EffectivePause(time.Now()), Schedule: cfg.Schedule, Benchmark: b, Capacity: cfg.Capacity()}
+					Pause: cfg.EffectivePause(time.Now()), Schedule: cfg.Schedule, Benchmark: b, Capacity: cfg.Capacity(), Disk: node.MeasureDisk(*cfg)}
 			}
 			if asJSON {
 				enc := json.NewEncoder(os.Stdout)
@@ -587,10 +610,9 @@ func printStatus(w io.Writer, s node.Status, running bool, ui string) {
 		fmt.Fprintf(w, "Benchmark score %d, tier %s  %v\n", s.Benchmark.Score, s.Benchmark.Tier, readableMap(s.Benchmark.Categories))
 	}
 	u, cp := s.Usage, s.Capacity
-	fmt.Fprintf(w, "Usage     %d/%d vCPU  %d/%d MiB  %d/%d GiB  %d/%d sandboxes\n", u.VCPU, cp.VCPU, u.MemoryMiB, cp.MemoryMiB, u.DiskGiB, cp.DiskGiB, u.VMs, cp.MaxSandboxes)
-	if d := s.Disk; d.BudgetGiB > 0 {
-		fmt.Fprintf(w, "Disk      %.1f/%d GiB stored, %.1f GiB free on the host (%d GiB kept free), sandbox sizes may total %gx\n",
-			float64(d.UsedBytes)/(1<<30), d.BudgetGiB, float64(d.FreeBytes)/(1<<30), d.ReserveGiB, d.Overcommit)
+	fmt.Fprintf(w, "Usage     %d/%d vCPU  %d/%d MiB  %d/%d sandboxes\n", u.VCPU, cp.VCPU, u.MemoryMiB, cp.MemoryMiB, u.VMs, cp.MaxSandboxes)
+	if d := s.Disk; d.FreeBytes > 0 || d.UsedBytes > 0 || d.Full != "" {
+		fmt.Fprintf(w, "Disk      %s\n", d)
 		if d.Full != "" {
 			fmt.Fprintf(w, "          FULL, no new sandboxes: %s\n", d.Full)
 		}

@@ -163,7 +163,7 @@ ol.steps b { font-weight: 600; }
       <div class="fields">
         <label>CPUs<span><input id="f-cpus" type="number" min="1" step="1"><span class="unit" id="u-cpus"></span></span></label>
         <label>Memory<span><input id="f-memory" type="number" min="1" step="1"><span class="unit" id="u-memory"></span></span></label>
-        <label>Disk<span><input id="f-disk" type="number" min="1" step="1"><span class="unit">GiB</span></span></label>
+        <label>Disk CrowdVM may use<span><input id="f-disk" type="number" min="1" step="1" title="Empty: half of what is free on the drive"><span class="unit">GiB</span></span></label>
         <label>Max sandboxes<span><input id="f-max" type="number" min="1" step="1"></span></label>
       </div>
       <div class="row ctl"><button id="limitsSave" class="primary">Save</button><span class="sub">Applies at once. Running sandboxes are never stopped: a lower limit only keeps new ones out.</span></div>
@@ -222,6 +222,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":
 const num = (v, d = 0) => Number(v || 0).toLocaleString(undefined, {maximumFractionDigits: d});
 const gib = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1) + " GiB";
 const bytes = (b) => b < 0 ? "?" : b >= 1<<30 ? (b / (1<<30)).toFixed(2) + " GiB" : (b / (1<<20)).toFixed(1) + " MiB";
+const wholeGiB = (b) => num(Math.floor(b / 2 ** 30)) + " GiB"; // like status and the dashboard
 const set = (t) => t && !String(t).startsWith("0001");
 // Disk I/O in decimal units, as drives rate endurance (TBW), and the time it covers.
 const dec = (b) => b >= 1e12 ? (b / 1e12).toFixed(2) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
@@ -316,7 +317,7 @@ $("unhold").onclick = async () => { try { await setKey("schedule-hold", ""); } c
 
 ["f-cpus", "f-memory", "f-disk", "f-max"].forEach((id) => $(id).oninput = () => { limitsDirty = true; });
 $("limitsSave").onclick = async () => {
-  const want = {cpus: $("f-cpus").value, memory: $("f-memory").value + "G", disk: $("f-disk").value + "G", "max-sandboxes": $("f-max").value};
+  const want = {cpus: $("f-cpus").value, memory: $("f-memory").value + "G", disk: $("f-disk").value ? $("f-disk").value + "G" : "auto", "max-sandboxes": $("f-max").value};
   const cur = limitValues(state.settings || {});
   try {
     for (const [k, v] of Object.entries(want)) if (String(v) !== String(cur[k])) await setKey(k, v);
@@ -326,8 +327,8 @@ $("limitsSave").onclick = async () => {
   refresh();
 };
 function limitValues(st) {
-  const mib = parseInt(st.memory) || 0, disk = parseInt(st.disk) || 0;
-  return {cpus: st.cpus, memory: Math.round(mib / 1024) + "G", disk: disk + "G", "max-sandboxes": st["max-sandboxes"]};
+  const mib = parseInt(st.memory) || 0, disk = parseInt(st.disk);
+  return {cpus: st.cpus, memory: Math.round(mib / 1024) + "G", disk: disk ? disk + "G" : "auto", "max-sandboxes": st["max-sandboxes"]};
 }
 
 function acceptState(s) {
@@ -370,13 +371,14 @@ function renderLimits(s) {
   $("u-cpus").textContent = "of " + h.cpus;
   $("u-memory").textContent = "GiB of " + Math.floor((h.memoryMiB || 0) / 1024);
   $("f-cpus").max = h.cpus;
+  $("f-disk").placeholder = "auto: " + Math.floor(s.disk.limitBytes / 2 ** 30);
   for (const id of ["f-cpus", "f-memory", "f-disk", "f-max"]) $(id).disabled = !s.authorized;
   if (s.authorized && !limitsDirty && !document.activeElement.id.startsWith("f-")) {
     const v = limitValues(st);
-    $("f-cpus").value = v.cpus; $("f-memory").value = parseInt(v.memory); $("f-disk").value = parseInt(v.disk); $("f-max").value = v["max-sandboxes"];
+    $("f-cpus").value = v.cpus; $("f-memory").value = parseInt(v.memory); $("f-disk").value = parseInt(v.disk) || ""; $("f-max").value = v["max-sandboxes"];
   } else if (!s.authorized) {
     const c = s.capacity;
-    $("f-cpus").value = c.vcpu; $("f-memory").value = Math.round(c.memoryMiB / 1024); $("f-disk").value = (s.disk && s.disk.budgetGiB) || ""; $("f-max").value = c.maxSandboxes;
+    $("f-cpus").value = c.vcpu; $("f-memory").value = Math.round(c.memoryMiB / 1024); $("f-disk").value = Math.floor(s.disk.limitBytes / 2 ** 30); $("f-max").value = c.maxSandboxes;
   }
   const pend = s.restartPending || [];
   $("restartnote").style.display = pend.length ? "" : "none";
@@ -485,8 +487,7 @@ function render(s) {
   $("meters").innerHTML =
     meter("vCPU in use", u.vcpu, cap.vcpu, (v) => num(v)) +
     meter("Memory in use", u.memoryMiB, cap.memoryMiB, gib) +
-    meter("Disk (sandbox sizes, thin)", u.diskGiB, cap.diskGiB, (v) => num(v) + " GiB") +
-    (s.disk ? meter("Disk (stored)", s.disk.usedBytes, s.disk.budgetGiB * 2 ** 30, bytes) : "") +
+    meter(`Disk used by CrowdVM <span class="sub">· ${wholeGiB(s.disk.freeBytes)} free on the drive</span>`, s.disk.usedBytes, s.disk.limitBytes, wholeGiB) +
     meter("Sandboxes", u.vms, cap.maxSandboxes, (v) => num(v));
   $("diskfull").textContent = s.disk && s.disk.full ? "No new sandboxes fit: " + s.disk.full + "." : "";
   const io = s.diskIO;

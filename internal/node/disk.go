@@ -10,42 +10,48 @@ import (
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
-// Disk accounting with thin provisioning. A sandbox's disk size is a limit,
-// not an allocation: its qcow2 overlay only holds what it writes on top of
-// the shared base image. So the node
-//   - advertises a virtual disk capacity of budget × overcommit, which the
-//     server's scheduler sums sandbox sizes against (a 51 GiB "small"
-//     sandbox does not need 51 GiB free), and
-//   - admits a VM only while real usage leaves headroom: the node's data
-//     stays within the budget and the host keeps `disk-reserve` GiB free.
-//     When that headroom is gone it advertises no free disk at all.
+// The owner says one thing: how much real space CrowdVM may use on the drive
+// (setting `disk`), everything it keeps included: images, snapshots and the
+// disks of sandboxes. Unset, it is half of what the drive would have free
+// without CrowdVM, so it shrinks when the owner fills the drive. The limit is
+// never more than the drive can give above `disk-reserve`.
 //
-// A resume whose layers are all here only has to fit above `disk-reserve`:
-// the layers count as stored already, and refusing it would move them through
-// the server to another node (Capacity.ResumeDiskGiB).
-//
-// budget = config `disk` (GiB), or 90% of (free space + what the node
-// already stores). A VM that fills the host anyway is paused by QEMU
-// (ENOSPC), not corrupted.
+// A sandbox's disk size is no use of that space: its overlay holds only what
+// it wrote. The sizes of running sandboxes may add up to
+// proto.DiskSizesPerGiB times the space still left, so fewer start as they
+// grow. Past the limit nothing is stopped or deleted; only new sandboxes stay
+// out. A resume whose layers are all here needs no new space and only has to
+// fit above `disk-reserve` (Capacity.ResumeDiskGiB). A VM that fills the drive
+// anyway is paused by QEMU (ENOSPC), not corrupted.
 
 const (
-	defaultDiskOvercommit = 4.0
 	defaultDiskReserveGiB = 10
-	minDiskHeadroom       = 2 << 30 // real space a new VM needs at least
+	minDiskHeadroom       = 2 << 30 // real space a resume needs at least
+	minNewGiB             = 13      // ... and a new sandbox: the smallest disk, 51 GiB, / DiskSizesPerGiB
+	anyDiskGiB            = 1 << 20 // more than all sandbox sizes together
 	diskStateTTL          = 10 * time.Second
 )
 
 // DiskState is the node's real disk accounting (status UI, admission).
 type DiskState struct {
-	UsedBytes     int64   `json:"usedBytes"` // node data dir: images, snapshots, overlays
-	FreeBytes     int64   `json:"freeBytes"` // free on the data dir's filesystem
-	BudgetGiB     int     `json:"budgetGiB"` // real disk the owner shares
-	ReserveGiB    int     `json:"reserveGiB"`
-	Overcommit    float64 `json:"overcommit"`
-	HeadroomBytes int64   `json:"headroomBytes"` // real space left for VM growth
-	// Full: why no new sandbox fits ("" while one does). The advertised
-	// disk capacity then shrinks to what running sandboxes already have.
+	UsedBytes     int64 `json:"usedBytes"` // node data dir: images, snapshots, overlays
+	LimitBytes    int64 `json:"limitBytes"`
+	FreeBytes     int64 `json:"freeBytes"` // free on the data dir's filesystem
+	ReserveGiB    int   `json:"reserveGiB"`
+	HeadroomBytes int64 `json:"headroomBytes"` // real space left below the limit
+	// Full: why no new sandbox fits ("" while one does).
 	Full string `json:"full,omitempty"`
+}
+
+// leftGiB is the space left below the limit in the whole GiB everybody sees:
+// the server works with the same numbers.
+func (ds DiskState) leftGiB() int {
+	return max(0, int(ds.LimitBytes>>30)-int(ds.UsedBytes>>30))
+}
+
+// String is the one sentence every place shows.
+func (ds DiskState) String() string {
+	return fmt.Sprintf("%d of %d GiB used, %d GiB free on the drive", ds.UsedBytes>>30, ds.LimitBytes>>30, ds.FreeBytes>>30)
 }
 
 // room is the free space on the host above the owner's reserve.
@@ -58,11 +64,11 @@ func (n *Node) Disk() DiskState {
 	n.diskMu.Lock()
 	defer n.diskMu.Unlock()
 	if n.diskAt.IsZero() { // nothing measured yet
-		n.disk, n.diskAt = n.measureDisk(), time.Now()
+		n.disk, n.diskAt = MeasureDisk(n.config()), time.Now()
 	} else if time.Since(n.diskAt) >= diskStateTTL && !n.diskBusy {
 		n.diskBusy = true
 		go func() {
-			ds := n.measureDisk()
+			ds := MeasureDisk(n.config())
 			n.diskMu.Lock()
 			n.disk, n.diskAt, n.diskBusy = ds, time.Now(), false
 			n.diskMu.Unlock()
@@ -71,42 +77,45 @@ func (n *Node) Disk() DiskState {
 	return n.disk
 }
 
-func (n *Node) measureDisk() DiskState {
-	c := n.config()
+// MeasureDisk works out the disk accounting for c. It walks the data dir.
+func MeasureDisk(c Config) DiskState {
 	used := dirSize(c.DataDir)
 	free, _ := dataDirFree(c.DataDir)
-	ds := DiskState{UsedBytes: used, FreeBytes: int64(free), ReserveGiB: c.DiskReserve(), Overcommit: c.Overcommit()}
-	budget := int64(c.DiskGiB) << 30
-	if budget <= 0 {
-		budget = (ds.FreeBytes + used) / 10 * 9
+	ds := DiskState{UsedBytes: used, FreeBytes: int64(free), ReserveGiB: c.DiskReserve()}
+	limit := int64(c.DiskGiB) << 30
+	if limit <= 0 {
+		limit = (ds.FreeBytes + used) / 2
 	}
-	ds.BudgetGiB = int(budget >> 30)
-	room := ds.room()
-	ds.HeadroomBytes = max(0, min(budget-used, room))
+	ds.LimitBytes = min(limit, used+max(0, ds.room()))
+	ds.HeadroomBytes = max(0, ds.LimitBytes-used)
 	switch {
-	case ds.HeadroomBytes >= minDiskHeadroom:
-	case budget-used <= room:
-		ds.Full = fmt.Sprintf("the node stores %.1f GiB of its %d GiB budget (setting disk)", float64(used)/(1<<30), ds.BudgetGiB)
+	case ds.leftGiB() >= minNewGiB:
+	case limit-used <= ds.room():
+		ds.Full = fmt.Sprintf("CrowdVM uses %.1f of the %d GiB it may use (setting disk)", float64(used)/(1<<30), limit>>30)
 	default:
-		ds.Full = fmt.Sprintf("the host has %.1f GiB free and keeps %d GiB free (setting disk-reserve)", float64(ds.FreeBytes)/(1<<30), ds.ReserveGiB)
+		ds.Full = fmt.Sprintf("the drive has %.1f GiB free and %d GiB of it stay free (setting disk-reserve)", float64(ds.FreeBytes)/(1<<30), ds.ReserveGiB)
 	}
 	return ds
 }
 
-// capacity is the capacity advertised to the server: the owner's shares,
-// with the disk as thin-provisioned virtual capacity (see above).
+// capacity is the capacity advertised to the server. How much disk is left is
+// in the reported usage; a server before 0.1.6 does not look at that, so it
+// gets a figure that calls no usual size impossible, and CreateVM decides.
 func (n *Node) capacity() (proto.Capacity, DiskState) {
-	cp := n.config().capacityExceptDisk()
-	ds := n.Disk()
-	cp.DiskGiB = int(float64(ds.BudgetGiB) * ds.Overcommit)
-	cp.ResumeDiskGiB = cp.DiskGiB
-	if ds.HeadroomBytes < minDiskHeadroom {
-		cp.DiskGiB = min(cp.DiskGiB, n.Usage().DiskGiB) // full: place nothing new here
-		if ds.room() < minDiskHeadroom {
-			cp.ResumeDiskGiB = cp.DiskGiB
-		}
+	cp, ds := n.config().Capacity(), n.Disk()
+	cp.DiskGiB = max(1000, int(ds.LimitBytes>>30)*proto.DiskSizesPerGiB)
+	if ds.room() >= minDiskHeadroom {
+		cp.ResumeDiskGiB = anyDiskGiB
 	}
 	return cp, ds
+}
+
+// reportedUsage is Usage with the real disk use, for the server (a limit of 0
+// would mean a node before 0.1.6).
+func (n *Node) reportedUsage() proto.Usage {
+	u, ds := n.Usage(), n.Disk()
+	u.DiskUsedGiB, u.DiskLimitGiB, u.DiskFreeGiB = int(ds.UsedBytes>>30), max(1, int(ds.LimitBytes>>30)), int(ds.FreeBytes>>30)
+	return u
 }
 
 // dataDirFree is bench.DataDirFree, a variable for tests.

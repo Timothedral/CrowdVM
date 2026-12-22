@@ -32,17 +32,14 @@ type Config struct {
 	Driver    string `json:"driver,omitempty"`
 
 	// Shared capacity. Zero = default: half the logical CPUs, half the RAM,
-	// 90% of the disk space the node can use in the data dir (free + what
-	// it already stores), max sandboxes = max(1, cpus/2).
+	// half the disk space the drive has free without CrowdVM (disk.go),
+	// max sandboxes = max(1, cpus/2).
 	CPUs         int `json:"cpus,omitempty"`
 	MemoryMiB    int `json:"memoryMiB,omitempty"`
-	DiskGiB      int `json:"diskGiB,omitempty"` // real disk shared (see disk.go)
+	DiskGiB      int `json:"diskGiB,omitempty"` // real space CrowdVM may use (disk.go)
 	MaxSandboxes int `json:"maxSandboxes,omitempty"`
-	// DiskOvercommit: sandbox disk sizes may add up to DiskGiB × this
-	// (overlays are thin; default 4). DiskReserveGiB: free space always
-	// kept on the host filesystem (default 10).
-	DiskOvercommit float64 `json:"diskOvercommit,omitempty"`
-	DiskReserveGiB *int    `json:"diskReserveGiB,omitempty"`
+	// DiskReserveGiB: free space always kept on the host filesystem (default 10).
+	DiskReserveGiB *int `json:"diskReserveGiB,omitempty"`
 	// DiskCache ("none" | "writeback") and DiskAIO ("io_uring" | "native" |
 	// "threads"): how the qemu driver opens sandbox disks on Linux ("" =
 	// auto: cache=none with the best AIO mode that works).
@@ -248,14 +245,6 @@ func (c Config) CLIBinaryPath() string {
 	return ""
 }
 
-// Overcommit is the disk overcommit factor (default 4).
-func (c Config) Overcommit() float64 {
-	if c.DiskOvercommit > 0 {
-		return c.DiskOvercommit
-	}
-	return defaultDiskOvercommit
-}
-
 // DiskReserve is the free space (GiB) always kept on the host (default 10).
 func (c Config) DiskReserve() int {
 	if c.DiskReserveGiB != nil {
@@ -265,20 +254,9 @@ func (c Config) DiskReserve() int {
 }
 
 // Capacity returns the effective shared capacity (defaults filled in).
-// DiskGiB is the real disk shared; the node advertises more (overcommit,
-// see Node.capacity).
+// DiskGiB is the owner's limit, 0 when unset: working it out reads the drive
+// (MeasureDisk), which must stay off the heartbeat (issue 26).
 func (c Config) Capacity() proto.Capacity {
-	cp := c.capacityExceptDisk()
-	if cp.DiskGiB <= 0 {
-		free, _ := dataDirFree(c.DataDir)
-		cp.DiskGiB = max(1, int(free*9/10>>30))
-	}
-	return cp
-}
-
-// capacityExceptDisk is Capacity without the free-space default for
-// DiskGiB, which stats the data dir (kept off the heartbeat, issue 26).
-func (c Config) capacityExceptDisk() proto.Capacity {
 	cp := proto.Capacity{VCPU: c.CPUs, MemoryMiB: c.MemoryMiB, DiskGiB: c.DiskGiB, MaxSandboxes: c.MaxSandboxes}
 	if cp.VCPU <= 0 {
 		cp.VCPU = max(1, runtime.NumCPU()/2)
@@ -306,7 +284,7 @@ func (c Config) SnapshotEvery() (d time.Duration, ok bool) {
 }
 
 // ConfigKeys lists the keys accepted by Get/Set (CLI `config get/set`).
-var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-overcommit", "disk-reserve",
+var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-reserve",
 	"disk-cache", "disk-aio", "disk-mbps", "disk-iops", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
 	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl"}
 
@@ -324,9 +302,10 @@ func (c Config) Get(key string) (string, error) {
 	case "memory":
 		return fmt.Sprintf("%dMiB", c.Capacity().MemoryMiB), nil
 	case "disk":
-		return fmt.Sprintf("%dGiB", c.Capacity().DiskGiB), nil
-	case "disk-overcommit":
-		return strconv.FormatFloat(c.Overcommit(), 'g', -1, 64), nil
+		if c.DiskGiB <= 0 {
+			return "auto", nil
+		}
+		return fmt.Sprintf("%dGiB", c.DiskGiB), nil
 	case "disk-reserve":
 		return fmt.Sprintf("%dGiB", c.DiskReserve()), nil
 	case "disk-cache":
@@ -409,7 +388,12 @@ func (c Config) Get(key string) (string, error) {
 // Set updates a config value by CLI key ("" or "0" resets capacity keys to the default).
 func (c *Config) Set(key, val string) error {
 	var err error
+	if key == "disk" && val == "auto" {
+		val = ""
+	}
 	switch key {
+	case "disk-overcommit":
+		return fmt.Errorf("disk-overcommit is gone: `disk` is the real space CrowdVM may use")
 	case "server":
 		u, e := url.Parse(val)
 		if e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
@@ -490,13 +474,6 @@ func (c *Config) Set(key, val string) error {
 		c.MemoryMiB, err = ParseSize(val, 1<<20)
 	case "disk":
 		c.DiskGiB, err = ParseSize(val, 1<<30)
-	case "disk-overcommit":
-		c.DiskOvercommit = 0
-		if val != "" {
-			if c.DiskOvercommit, err = strconv.ParseFloat(val, 64); err == nil && (c.DiskOvercommit < 1 || math.IsNaN(c.DiskOvercommit) || math.IsInf(c.DiskOvercommit, 0)) {
-				err = fmt.Errorf("disk-overcommit must be >= 1")
-			}
-		}
 	case "disk-reserve":
 		c.DiskReserveGiB = nil
 		if val != "" {

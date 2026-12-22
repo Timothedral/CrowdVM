@@ -79,9 +79,9 @@ func (s *Server) couldEverPlace(req schedReq) bool {
 		if !n.Info.GuestChannel && req.encrypted(s) {
 			continue
 		}
-		c := n.Info.Capacity
+		c := n.capacity(false)
 		if len(req.Chain) > 0 && s.hasLocation(req.Chain[0], n.ID) {
-			c = req.onHolder(n)
+			c = req.onHolder(n, c)
 		}
 		if c.VCPU >= req.Size.VCPU && c.MemoryMiB >= req.Size.MemoryMiB && (c.DiskGiB == 0 || c.DiskGiB >= req.Size.DiskGiB) {
 			return true

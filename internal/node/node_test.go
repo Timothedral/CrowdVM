@@ -696,44 +696,6 @@ func TestStopSequence(t *testing.T) {
 	}
 }
 
-// TestDiskOvercommit: sandbox sizes are limits on thin overlays, so a
-// node sharing 40 GiB of real disk hosts three 51 GiB sandboxes.
-func TestDiskOvercommit(t *testing.T) {
-	reserve := 0
-	h := start(t, func(c *Config) { c.DiskGiB, c.DiskReserveGiB, c.CPUs, c.MaxSandboxes = 40, &reserve, 16, 8 })
-	h.srv.putImage("img1", []byte("base"))
-	for _, id := range []string{"bx_1", "bx_2", "bx_3"} {
-		if resp, body := call(t, h.sess, "POST", "/v1/vms", spec(id)); resp.StatusCode != 202 {
-			t.Fatalf("create %s: %d %s", id, resp.StatusCode, body)
-		}
-	}
-	// 4 x 40 = 160 GiB virtual: a 4th 51 GiB sandbox does not fit.
-	resp, body := call(t, h.sess, "POST", "/v1/vms", spec("bx_4"))
-	if resp.StatusCode != 503 || !strings.Contains(string(body), "overcommit") {
-		t.Fatalf("expected out_of_capacity: %d %s", resp.StatusCode, body)
-	}
-	cp, ds := h.node.capacity()
-	if cp.DiskGiB != 160 || ds.BudgetGiB != 40 || ds.HeadroomBytes <= 0 {
-		t.Fatalf("capacity %+v disk %+v", cp, ds)
-	}
-	// The host's free space below the reserve: no new VM, no free capacity advertised.
-	huge := 1 << 20
-	h.node.cfgMu.Lock()
-	h.node.cfg.DiskReserveGiB = &huge
-	h.node.cfgMu.Unlock()
-	h.node.diskMu.Lock()
-	h.node.diskAt = time.Time{}
-	h.node.diskMu.Unlock()
-	call(t, h.sess, "DELETE", "/v1/vms/bx_3", nil)
-	resp, body = call(t, h.sess, "POST", "/v1/vms", spec("bx_5"))
-	if resp.StatusCode != 503 || !strings.Contains(string(body), "free disk") {
-		t.Fatalf("expected no free disk: %d %s", resp.StatusCode, body)
-	}
-	if cp, _ := h.node.capacity(); cp.DiskGiB != h.node.Usage().DiskGiB {
-		t.Fatalf("full node must advertise no free disk: %+v", cp)
-	}
-}
-
 // LIFE-009 + CMD-012: ready waits for the guest's repository clones; the
 // guest version is reported.
 func TestCloneGateAndGuestVersion(t *testing.T) {

@@ -147,7 +147,7 @@ func waitQuiet(t *testing.T, n *Node) {
 // became what running sandboxes already had).
 func TestDiskFullSaysWhy(t *testing.T) {
 	h := start(t, func(c *Config) { c.DiskGiB = 1 })
-	if d := h.node.Disk(); !strings.Contains(d.Full, "of its 1 GiB budget") {
+	if d := h.node.Disk(); !strings.Contains(d.Full, "of the 1 GiB it may use") {
 		t.Fatalf("budget: %+v", d)
 	}
 	huge := 1 << 30
@@ -158,12 +158,12 @@ func TestDiskFullSaysWhy(t *testing.T) {
 	h.node.diskMu.Lock()
 	h.node.diskAt = time.Time{}
 	h.node.diskMu.Unlock()
-	if d := h.node.Disk(); !strings.Contains(d.Full, "keeps 1073741824 GiB free") {
+	if d := h.node.Disk(); !strings.Contains(d.Full, "1073741824 GiB of it stay free") {
 		t.Fatalf("reserve: %+v", d)
 	}
 	h.srv.putImage("img1", []byte("base"))
 	resp, body := call(t, h.sess, "POST", "/v1/vms", spec("bx_nofit"))
-	if resp.StatusCode != 503 || !strings.Contains(string(body), "not enough free disk: the host has") {
+	if resp.StatusCode != 503 || !strings.Contains(string(body), "not enough free disk: the drive has") {
 		t.Fatalf("create on a full node: %d %s", resp.StatusCode, body)
 	}
 }

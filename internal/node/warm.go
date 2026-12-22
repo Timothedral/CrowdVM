@@ -186,7 +186,7 @@ func (n *Node) warmLoop(ctx context.Context) {
 // max-sandboxes (the owner may have lowered them) and returns them.
 // bugs-r13-opus 8
 func (n *Node) warmOverCapacityLocked() []*warmVM {
-	cp := n.config().capacityExceptDisk()
+	cp := n.config().Capacity()
 	var drop []*warmVM
 	for len(n.warm) > 0 {
 		u := n.usageWithWarmLocked()
@@ -211,9 +211,9 @@ func (n *Node) warmFitsLocked(shape proto.VMSpec, cp proto.Capacity, disk DiskSt
 		return false
 	}
 	u := n.usageWithWarmLocked()
-	return disk.HeadroomBytes >= 2*minDiskHeadroom && u.VMs+1 < cp.MaxSandboxes &&
+	return disk.leftGiB() >= minNewGiB && u.VMs+1 < cp.MaxSandboxes &&
 		u.VCPU+shape.Size.VCPU <= cp.VCPU && u.MemoryMiB+shape.Size.MemoryMiB <= cp.MemoryMiB &&
-		u.DiskGiB+shape.Size.DiskGiB <= cp.DiskGiB
+		u.DiskGiB+shape.Size.DiskGiB <= disk.leftGiB()*proto.DiskSizesPerGiB
 }
 
 func (n *Node) bootWarm(ctx context.Context, w *warmVM) error {

@@ -242,7 +242,7 @@ func (s *Server) fitsNow() map[string]int {
 		for _, sz := range api.Sizes {
 			used := reserved[n.ID]
 			for {
-				if _, _, why := assess(n.Info.Capacity, used, sz, ll); why != "" {
+				if _, _, why := assess(n.capacity(true), used, sz, ll); why != "" {
 					break
 				}
 				out[sz.Name]++

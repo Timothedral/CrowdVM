@@ -160,9 +160,10 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	}
 	c := n.config()
 	cp, disk := n.capacity()
-	full := disk.HeadroomBytes < minDiskHeadroom
-	if full && disk.room() >= minDiskHeadroom && spec.Guest.Boot == proto.BootResume && n.chainLocal(spec) {
-		full, cp.DiskGiB = false, cp.ResumeDiskGiB // over the budget, but its disk is here (disk.go)
+	full := disk.leftGiB() < minNewGiB
+	cp.DiskGiB = disk.leftGiB() * proto.DiskSizesPerGiB
+	if disk.room() >= minDiskHeadroom && spec.Guest.Boot == proto.BootResume && n.chainLocal(spec) {
+		full, cp.DiskGiB = false, cp.ResumeDiskGiB // its disk is here: no new space (disk.go)
 	}
 	n.mu.Lock()
 	if old, ok := n.vms[spec.SandboxID]; ok && active(old.status.State) {
@@ -195,7 +196,7 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	case u.MemoryMiB+spec.Size.MemoryMiB > cp.MemoryMiB:
 		why = fmt.Sprintf("not enough memory (%d/%d MiB used, %d requested)", u.MemoryMiB, cp.MemoryMiB, spec.Size.MemoryMiB)
 	case u.DiskGiB+spec.Size.DiskGiB > cp.DiskGiB:
-		why = fmt.Sprintf("not enough disk (%d/%d GiB allocated incl. %gx overcommit, %d requested)", u.DiskGiB, cp.DiskGiB, disk.Overcommit, spec.Size.DiskGiB)
+		why = fmt.Sprintf("not enough disk left for one more to grow (%s; running sandboxes may reach %d GiB, %d more requested)", disk, u.DiskGiB, spec.Size.DiskGiB)
 	}
 	if why != "" && w == nil {
 		if ev := n.evictWarmLocked(); ev != nil { // pool VMs make room for real sandboxes

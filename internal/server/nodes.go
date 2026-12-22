@@ -1112,15 +1112,15 @@ func (s *Server) wentBack(sb *Sandbox, tip string) {
 
 func (s *Server) nodeJSON(n *Node, detail bool) map[string]any {
 	c := s.nodes.get(n.ID)
-	reserved := s.reservedOn(n.ID)
+	reserved, capacity, now := s.reservedOn(n.ID), n.capacity(false), n.capacity(true)
 	m := map[string]any{
 		"id": n.ID, "name": n.Name, "ownerId": nz(n.OwnerID), "online": c != nil, "disabled": n.Disabled,
 		"trust": map[bool]string{true: "trusted", false: "community"}[n.Trusted],
 		"os":    n.Info.OS, "arch": n.Info.Arch, "driver": n.Info.Driver, "version": n.Info.Version,
-		"labels": n.AllLabels(), "capacity": n.Info.Capacity, "usage": n.Usage, "reserved": reserved,
+		"labels": n.AllLabels(), "capacity": capacity, "usage": n.Usage, "reserved": reserved,
 		// Never below 0: limits lowered under what runs (bugs-r12-opus 5).
-		"free": proto.Capacity{VCPU: max(n.Info.Capacity.VCPU-reserved.VCPU, 0), MemoryMiB: max(n.Info.Capacity.MemoryMiB-reserved.MemoryMiB, 0),
-			DiskGiB: max(n.Info.Capacity.DiskGiB-reserved.DiskGiB, 0), MaxSandboxes: max(n.Info.Capacity.MaxSandboxes-reserved.VMs, 0)},
+		"free": proto.Capacity{VCPU: max(now.VCPU-reserved.VCPU, 0), MemoryMiB: max(now.MemoryMiB-reserved.MemoryMiB, 0),
+			DiskGiB: max(now.DiskGiB-reserved.DiskGiB, 0), MaxSandboxes: max(now.MaxSandboxes-reserved.VMs, 0)},
 		"tier": n.Info.Bench.Tier, "score": n.Info.Bench.Score, "categories": n.Info.Bench.Categories,
 		"gpus": len(n.Info.GPUs), "nested": n.Info.Bench.Virtualization.Nested, "accel": n.Info.Bench.Virtualization.Accel,
 		"directHost": nz(n.Info.DirectHost), "images": n.Info.Images,
@@ -1187,7 +1187,7 @@ func (s *Server) handleListNodes(c *Ctx) error {
 			online++
 			cap.VCPU += n.Info.Capacity.VCPU
 			cap.MemoryMiB += n.Info.Capacity.MemoryMiB
-			cap.DiskGiB += n.Info.Capacity.DiskGiB
+			cap.DiskGiB += n.capacity(false).DiskGiB
 			cap.MaxSandboxes += n.Info.Capacity.MaxSandboxes
 			f := m["free"].(proto.Capacity)
 			free.VCPU += max(f.VCPU, 0)

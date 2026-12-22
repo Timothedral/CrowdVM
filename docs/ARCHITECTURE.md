@@ -197,13 +197,17 @@ per-command cgroups under the delegated transient unit
    the guest's health says `reposCloning:false` (the environment's
    repositories of this boot are cloned; their setup scripts start after),
    at most 10 min. Later reboots, recovers and adopted VMs are not gated.
-6. Capacity (node): `Capacity.DiskGiB` is **virtual** (thin provisioning):
-   the real disk shared (`disk`, default 90% of free + already stored) ×
-   `disk-overcommit` (default 4). The node also refuses VMs, and advertises no
-   free disk, once real headroom (budget − stored, free − `disk-reserve`
-   [10 GiB]) drops under 2 GiB; downloads that would eat into the reserve fail.
-   A resume whose layers are all on the node needs only 2 GiB above
-   `disk-reserve`, not budget (`Capacity.ResumeDiskGiB`; 0 from older nodes).
+6. Capacity (node): the owner's `disk` limit is real space for everything in the
+   data dir (default: half of free + already stored), never more than the drive
+   gives above `disk-reserve` (10 GiB). `Usage.Disk{Used,Limit,Free}GiB` report
+   it; every UI shows those. The sizes of running sandboxes may add up to 4
+   (`proto.DiskSizesPerGiB`) × the space left below the limit, so fewer start as
+   they write (`Node.capacity` on the server, `CreateVM` on the node). Whether a
+   size can ever fit is judged by 4 × the limit itself. A resume whose layers are
+   all on the node needs only 2 GiB above `disk-reserve`
+   (`Capacity.ResumeDiskGiB`; 0 from older nodes). Downloads that would eat into
+   the reserve fail. `Capacity.DiskGiB` is only read from nodes, and by servers,
+   before 0.1.6.
 
 ### Disks, snapshots, forks
 

@@ -4,8 +4,6 @@ package node
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,17 +17,6 @@ import (
 // Issue 26: while the host disk stalled, heartbeats waited on it and the
 // server dropped the node. Building the heartbeat must not wait for disk
 // I/O, nor for a lock that is held across it.
-
-func diskTestNode(t *testing.T) *Node {
-	t.Helper()
-	cfg, err := LoadConfig(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.CPUs, cfg.MemoryMiB, cfg.DiskGiB, cfg.MaxSandboxes = 8, 16384, 200, 3
-	cfg.Paused = true // CreateVM stops at the capacity check
-	return New(cfg, newFakeDriver(t, newFakeGuest(t)), slog.New(slog.NewTextHandler(io.Discard, nil)))
-}
 
 // heartbeatWithin fails t when building a heartbeat takes longer than d.
 func heartbeatWithin(t *testing.T, n *Node, d time.Duration) {
@@ -92,7 +79,7 @@ func TestHeartbeatDoesNotWalkTheDataDir(t *testing.T) {
 		unblock()
 		dirSize = old
 	})
-	n.disk, n.diskAt = DiskState{BudgetGiB: 100, Overcommit: 4, HeadroomBytes: 50 << 30}, time.Now().Add(-time.Minute)
+	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30, HeadroomBytes: 50 << 30}, time.Now().Add(-time.Minute)
 
 	heartbeatWithin(t, n, 3*time.Second)
 	select {
@@ -122,7 +109,7 @@ func blockDataDirFree(t *testing.T) {
 func TestHeartbeatDoesNotStatTheDataDirWithDiskUnset(t *testing.T) {
 	n := diskTestNode(t)
 	n.cfg.DiskGiB = 0 // default: free space decides
-	n.disk, n.diskAt = DiskState{BudgetGiB: 100, Overcommit: 4, HeadroomBytes: 50 << 30}, time.Now()
+	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30, HeadroomBytes: 50 << 30}, time.Now()
 	blockDataDirFree(t)
 	heartbeatWithin(t, n, 3*time.Second)
 }
@@ -133,7 +120,7 @@ func TestWarmLoopKeepsNodeResponsiveOnFullDisk(t *testing.T) {
 	n := diskTestNode(t)
 	n.cfg.DiskGiB, n.cfg.Paused, n.cfg.WarmPool = 0, false, 1
 	n.warmShape = &proto.VMSpec{ImageID: "img", Size: proto.Size{VCPU: 1, MemoryMiB: 512, DiskGiB: 1}}
-	n.disk, n.diskAt = DiskState{BudgetGiB: 100, Overcommit: 4}, time.Now().Add(time.Hour) // full, never refreshed
+	n.disk, n.diskAt = DiskState{LimitBytes: 100 << 30}, time.Now().Add(time.Hour) // full, never refreshed
 	blockDataDirFree(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

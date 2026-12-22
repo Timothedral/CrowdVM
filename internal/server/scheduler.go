@@ -77,10 +77,23 @@ type schedReq struct {
 	Waiting   bool     // it waits without a node: not when it was stopped, or got its machine back, meanwhile
 }
 
-// onHolder is the capacity for req of node n, which holds the disk to resume
+// capacity is what n shares, or with now what of it sandboxes may take right
+// now: disk sizes count against the space left below its owner's limit, which
+// falls as sandboxes write. Nodes before 0.1.6 only say Capacity.DiskGiB.
+func (n *Node) capacity(now bool) proto.Capacity {
+	c, u := n.Info.Capacity, n.Usage
+	if u.DiskLimitGiB > 0 {
+		c.DiskGiB = u.DiskLimitGiB * proto.DiskSizesPerGiB
+		if now {
+			c.DiskGiB = max(0, u.DiskLimitGiB-u.DiskUsedGiB) * proto.DiskSizesPerGiB
+		}
+	}
+	return c
+}
+
+// onHolder is the capacity c of node n for req when n holds the disk to resume
 // from (proto.Capacity.ResumeDiskGiB).
-func (r schedReq) onHolder(n *Node) proto.Capacity {
-	c := n.Info.Capacity
+func (r schedReq) onHolder(n *Node, c proto.Capacity) proto.Capacity {
 	if r.Resume && r.Refused != n.ID {
 		c.DiskGiB = max(c.DiskGiB, c.ResumeDiskGiB)
 	}
@@ -282,9 +295,9 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		}
 		d, ok := located[id]
 		newest := ok && d == 0
-		capacity := n.Info.Capacity
+		capacity := n.capacity(true)
 		if newest {
-			capacity = req.onHolder(n)
+			capacity = req.onHolder(n, capacity)
 		}
 		load, hot, why := assess(capacity, reserved[id], req.Size, conn.liveLoad(now))
 		if why != "" {
@@ -411,7 +424,7 @@ func (s *Server) sizeAvailability() map[string]string {
 			if err != nil || n.Disabled || (haveCurrent && nodeOutdated(n)) {
 				continue
 			}
-			c := n.Info.Capacity
+			c := n.capacity(false)
 			fits := c.VCPU >= sz.VCPU && c.MemoryMiB >= sz.MemoryMiB && (c.DiskGiB == 0 || c.DiskGiB >= sz.DiskGiB)
 			if n.Info.Paused {
 				if fits {

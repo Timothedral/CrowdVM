@@ -60,7 +60,7 @@ const (
 
 // liveKeys apply without a restart: the capacity only limits new
 // placements, so lowering it never touches running sandboxes.
-var liveKeys = []string{"cpus", "memory", "disk", "max-sandboxes", "disk-overcommit", "disk-reserve",
+var liveKeys = []string{"cpus", "memory", "disk", "max-sandboxes", "disk-reserve",
 	"paused", "schedule", "schedule-hold"}
 
 // Status is the local status document (GET /api/status).

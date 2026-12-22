@@ -41,7 +41,7 @@ export default async function (ctx) {
       h('div.card.stat', h('span.k', icon('server', 'sm'), 'Nodes online'), h('span.v', on.length, h('small', ` / ${nodes.length}`)), h('span.d', gpus ? plural(gpus, 'GPU') + ' in the pool' : 'No GPUs in the pool')),
       h('div.card.stat', h('span.k', icon('cpu', 'sm'), 'vCPU in use'), h('span.v', use('vcpu'), h('small', ` / ${cap('vcpu')}`)), h('div.bar', h('span', { style: { width: `${pct(use('vcpu'), cap('vcpu'))}%` } }))),
       h('div.card.stat', h('span.k', icon('memory', 'sm'), 'Memory in use'), h('span.v', mib(use('memoryMiB')), h('small', ` / ${mib(cap('memoryMiB'))}`)), h('div.bar', h('span', { style: { width: `${pct(use('memoryMiB'), cap('memoryMiB'))}%` } }))),
-      h('div.card.stat', h('span.k', icon('box', 'sm'), 'Sandboxes running'), h('span.v', use('vms'), h('small', ` / ${cap('maxSandboxes') || '∞'}`)), h('span.d', `${gib(use('diskGiB'))} of ${gib(cap('diskGiB'))} disk`))));
+      h('div.card.stat', h('span.k', icon('box', 'sm'), 'Sandboxes running'), h('span.v', use('vms'), h('small', ` / ${cap('maxSandboxes') || '∞'}`)), h('span.d', `${gib(use('diskUsedGiB'))} of ${gib(use('diskLimitGiB'))} disk used`))));
 
     let rows = nodes.filter((n) => (filter === 'all' || (filter === 'online') === !!n.online));
     if (q) rows = rows.filter((n) => [n.name, n.id, n.owner?.login, n.owner?.name, n.owner, n.info?.benchmark?.cpu?.model, n.info?.benchmark?.tier, n.info?.os,
@@ -170,7 +170,7 @@ export default async function (ctx) {
           h('li', 'Install ', h('code', 'crowdvm-node'), ' and QEMU on the machine (KVM on Linux, WHPX on Windows).'),
           h('li', 'Join it to this server:'),
           tokenBox,
-          h('li', 'Optionally cap what you lend: ', h('code', 'crowdvm-node limits --vcpu 8 --memory 16G --disk 200G')),
+          h('li', 'It asks how much disk space CrowdVM may use. Change that and the other limits later with ', h('code', 'crowdvm-node open'), '.'),
           h('li', 'It shows up here within a few seconds, with its benchmark and tier.'))),
       actions: [{ label: 'Done', kind: 'primary', onClick: () => true }],
     });
@@ -241,7 +241,7 @@ function nodeCard(n, manage) {
       h('div.bars',
         meter('vCPU', use.vcpu, cap.vcpu),
         meter('Memory', use.memoryMiB, cap.memoryMiB, mib),
-        meter('Disk', use.diskGiB, cap.diskGiB, gib),
+        use.diskLimitGiB ? h('div', meter('Disk', use.diskUsedGiB || 0, use.diskLimitGiB, gib), h('span.small.faint', `${gib(use.diskFreeGiB || 0)} free on the drive`)) : null,
         meter('Sandboxes', use.vms, cap.maxSandboxes)),
       manage ? h('p.small.faint', { style: { margin: 0 } }, 'Control this machine locally: run ', h('code', 'crowdvm-node open'), ' on it.') : null),
     h('div.card-foot', { style: { justifyContent: 'space-between', background: 'transparent' } },

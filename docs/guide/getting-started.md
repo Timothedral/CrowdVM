@@ -58,7 +58,8 @@ crowdvm-node join --server http://192.168.1.10:8420 --token cvj_...
 crowdvm-node install-service                                     # systemd user unit; or run it in the foreground: crowdvm-node run
 ```
 
-`join` benchmarks the machine and registers it (`--skip-bench` defers the benchmark to the first start). By default the node
+`join` benchmarks the machine and registers it (`--skip-bench` defers the benchmark to the first start). It asks how much
+disk space CrowdVM may use (without a terminal: half of what is free). By default the node
 shares half the CPUs and half the RAM. Change that with `join` flags (`--cpus 8
 --memory 16G --disk 200G`) or later with `crowdvm-node config set`. See
 [Node owner guide](node-owners.md).

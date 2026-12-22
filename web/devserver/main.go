@@ -320,7 +320,8 @@ func node(id, name, owner, os string, online bool, labels map[string]string, b M
 	return M{"id": id, "name": name, "online": online, "owner": M{"login": owner, "displayName": owner}, "lastSeenAt": ts(ago(seen)),
 		"info": M{"nodeId": id, "name": name, "version": "0.1.0", "os": os, "arch": "amd64", "driver": "qemu", "labels": labels, "benchmark": b,
 			"capacity": M{"vcpu": capv[0], "memoryMiB": capv[1] * 1024, "diskGiB": capv[2], "maxSandboxes": capv[3]}},
-		"usage": M{"vcpu": use[0], "memoryMiB": use[1] * 1024, "diskGiB": use[2], "vms": use[3]}}
+		"usage": M{"vcpu": use[0], "memoryMiB": use[1] * 1024, "diskGiB": use[2], "vms": use[3],
+			"diskUsedGiB": use[2] / 4, "diskLimitGiB": capv[2], "diskFreeGiB": int(b["disk"].(M)["freeGiB"].(float64))}}
 }
 
 func seed() {

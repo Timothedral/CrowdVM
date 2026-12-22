@@ -394,13 +394,20 @@ type VirtInfo struct {
 	QEMU   string `json:"qemu,omitempty"` // qemu version
 }
 
+// DiskSizesPerGiB: disk sizes of running sandboxes may add up to this many
+// times the space their node has left. Measured on 22 Dec 2026: sandboxes that
+// ran for days had written 30 % of their size.
+const DiskSizesPerGiB = 4
+
 type Capacity struct {
-	VCPU         int `json:"vcpu"`
-	MemoryMiB    int `json:"memoryMiB"`
+	VCPU      int `json:"vcpu"`
+	MemoryMiB int `json:"memoryMiB"`
+	// DiskGiB is what sandbox disk sizes may add up to, no real space. Only for
+	// servers before 0.1.6; later ones work it out from Usage.DiskLimitGiB.
 	DiskGiB      int `json:"diskGiB"`
 	MaxSandboxes int `json:"maxSandboxes"`
 	// ResumeDiskGiB is DiskGiB for a sandbox that resumes from layers the node
-	// already holds: the disk budget does not count (0: older nodes).
+	// already holds: the disk limit does not count (0: older nodes, drive full).
 	ResumeDiskGiB int `json:"resumeDiskGiB,omitempty"`
 }
 
@@ -410,6 +417,11 @@ type Usage struct {
 	DiskGiB   int `json:"diskGiB"`
 	VMs       int `json:"vms"`
 	GPUs      int `json:"gpus,omitempty"` // passthrough GPUs in use (NodeInfo.GPUs)
+	// Real disk: what CrowdVM keeps on the drive, what it may keep, and the
+	// drive's free space (limit 0: a node before 0.1.6).
+	DiskUsedGiB  int `json:"diskUsedGiB,omitempty"`
+	DiskLimitGiB int `json:"diskLimitGiB,omitempty"`
+	DiskFreeGiB  int `json:"diskFreeGiB,omitempty"`
 }
 
 // VM states as reported by the node.

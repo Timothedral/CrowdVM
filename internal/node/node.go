@@ -573,7 +573,7 @@ func (n *Node) heartbeatLoop(ctx context.Context) {
 
 // Heartbeat payload for the current state.
 func (n *Node) heartbeatPayload(withInfo bool) proto.Heartbeat {
-	hb := proto.Heartbeat{Usage: n.Usage(), VMs: n.Statuses(), Load: n.load.Sample()}
+	hb := proto.Heartbeat{Usage: n.reportedUsage(), VMs: n.Statuses(), Load: n.load.Sample()}
 	cp, _ := n.capacity()
 	ps := n.config().EffectivePause(time.Now())
 	ps.Until = time.Time{}

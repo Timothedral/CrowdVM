@@ -94,12 +94,11 @@ first boot. If the server has none either, build it on one node and push it
 (`crowdvm-node image build`, then `image push`); see
 [Getting started](getting-started.md#3-add-a-node-on-linux).
 
-**The node refuses sandboxes although it looks idle.** It keeps `disk-reserve` (10G)
-free and refuses new VMs when less than 2 GiB of headroom is left, or when what it
-stores reaches its `disk` budget (a stopped sandbox whose disk is already on the node may
+**The node refuses sandboxes although it looks idle.** A new
+sandbox needs at least 13 GiB left below the node's `disk` limit, and as much on the
+drive above `disk-reserve` (10G); each running sandbox needs room to grow too (a stopped sandbox whose disk is already on the node may
 still resume there). `crowdvm-node status` then prints
-`FULL, no new sandboxes:` with the reason. Free disk space or raise `disk`/lower
-`disk-reserve`. A node that is paused, outside its `schedule` or drained takes no new
+`FULL, no new sandboxes:` with the reason. Free disk space or raise `disk`. A node that is paused, outside its `schedule` or drained takes no new
 sandboxes either; `crowdvm-node status` says which.
 
 **`Uploads ... FAILING` in `crowdvm-node status`.** The node cannot store some

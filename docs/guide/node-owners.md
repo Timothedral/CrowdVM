@@ -80,13 +80,13 @@ gpu=a100` (this replaces all labels; `--label ""` removes them all).
 
 ## Capacity
 
-By default a node shares half its logical CPUs, half its RAM and 90 % of the disk
-space its data directory can use. Change it with `join`/`run` flags or later:
+By default a node shares half its logical CPUs, half its RAM and half of the free disk
+space. Change it with `join`/`run` flags or later:
 
 ```sh
 crowdvm-node config set cpus 8
 crowdvm-node config set memory 24G
-crowdvm-node config set disk 300G
+crowdvm-node config set disk 300G             # or auto
 crowdvm-node config set max-sandboxes 4      # default: cpus / 2
 crowdvm-node config get                       # all settings
 ```
@@ -117,16 +117,21 @@ sandboxes that start after it. For the same reason, a sandbox that was already r
 when the node was updated stays mergeable until it is stopped and resumed. Sandboxes
 with a passed-through GPU are never merged: VFIO pins their RAM.
 
-Disks are thin: a sandbox only uses the space it wrote. The node therefore accepts
-sandbox disk sizes that add up to `disk × disk-overcommit` (default 4). It still
-refuses new VMs, and stops downloading snapshots, before it eats into `disk-reserve`
-(default 10G of free space on your drive).
+`disk` is the space CrowdVM may use on your drive, everything it keeps included: the
+base image, saved disks and the disks of running sandboxes. `join` asks for it. Without
+an answer (`auto`) it is half of what your drive would have free without CrowdVM, so it
+shrinks when you fill the drive. `crowdvm-node status`, the node's page, the dashboard
+and `crowdvm nodes` all show the same three numbers: used, limit and free on the drive.
 
-A stopped sandbox whose disk is still on your node may resume there even when the
-`disk` budget is used up, as long as 2 GiB more than `disk-reserve` is free. What it
-writes from then on can take the node past its `disk` budget. As for any running
-sandbox, neither setting stops those writes; lower `disk-overcommit` to accept fewer
-sandboxes.
+The limit keeps new sandboxes out; it never stops or deletes one. A sandbox starts small
+and grows as it writes, so fewer start as the space runs out: the disk sizes of running
+sandboxes may add up to 4 times the space still left. If all of them fill their disks,
+CrowdVM can pass its limit. A stopped sandbox whose disk is still on your node may resume
+there even over the limit, because that takes no new space.
+
+CrowdVM also starts and downloads nothing that would leave less than `disk-reserve`
+(default 10G) free on the drive. When that is less than your limit allows, the shown
+limit drops to what the drive can give.
 
 Sandboxes give back the space they free. Their agent runs `fstrim` about once an hour,
 and QEMU then releases those blocks in the sandbox's disk file. Your drive learns that
@@ -155,8 +160,7 @@ is erased one day after the stop once the server holds a copy (server flag
 `--node-cache`); resuming it later downloads it again.
 
 `crowdvm-node status` and the node page say when the node takes no new sandboxes
-because its disk is full, and whether the `disk` budget or the free space on your
-drive is the limit.
+because of its disk, and whether `disk` or the free space on your drive is the reason.
 They also show when snapshot uploads fail, with the server's error. When the server has
 no room for a snapshot, the node tries that one again every 5 minutes. Smaller ones
 that still fit are uploaded meanwhile.

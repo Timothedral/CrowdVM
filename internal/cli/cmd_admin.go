@@ -693,13 +693,13 @@ func (a *App) nodesCmd() *cobra.Command {
 					status = "disabled"
 				}
 				rows = append(rows, []string{s(m["id"]), s(m["name"]), status, s(m["os"]) + "/" + s(m["arch"]),
-					s(m["tier"]), capacityOf(m["free"]) + " of " + capacityOf(m["capacity"]), s(m["sandboxes"]), benchSummary(m)})
+					s(m["tier"]), capacityOf(m["free"]) + " of " + capacityOf(m["capacity"]), diskOf(m["usage"]), s(m["sandboxes"]), benchSummary(m)})
 			}
 			if len(rows) == 0 {
 				a.printf("no nodes have joined yet; on a machine to lend, run: crowdvm-node join --server %s --token <crowdvm nodes join-token>\n", a.server())
 				return nil
 			}
-			table(a.Out, "ID\tNAME\tSTATUS\tOS\tTIER\tFREE\tSANDBOXES\tCATEGORIES", rows)
+			table(a.Out, "ID\tNAME\tSTATUS\tOS\tTIER\tFREE\tDISK USED\tSANDBOXES\tCATEGORIES", rows)
 			return nil
 		}),
 	}
@@ -753,6 +753,18 @@ func capacityOf(v any) string {
 	}
 	mem, _ := m["memoryMiB"].(float64)
 	return fmt.Sprintf("%s vCPU/%.0f GB", s(m["vcpu"]), mem/1024)
+}
+
+// diskOf is a node's real disk use ("-": a node before 0.1.6).
+func diskOf(v any) string {
+	m, _ := v.(map[string]any)
+	limit, _ := m["diskLimitGiB"].(float64)
+	if limit == 0 {
+		return "-"
+	}
+	used, _ := m["diskUsedGiB"].(float64)
+	free, _ := m["diskFreeGiB"].(float64)
+	return fmt.Sprintf("%.0f of %.0f GiB, %.0f free", used, limit, free)
 }
 
 func s(v any) string {

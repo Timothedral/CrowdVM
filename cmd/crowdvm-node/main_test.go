@@ -121,13 +121,25 @@ func TestStatusDiskIO(t *testing.T) {
 func TestStatusSaysDiskFullAndUploadTrouble(t *testing.T) {
 	var out bytes.Buffer
 	s := node.Status{
-		Disk:          node.DiskState{BudgetGiB: 1000, Full: "the node stores 1071.2 GiB of its 1000 GiB budget (setting disk)"},
+		Disk:          node.DiskState{UsedBytes: 1071 << 30, LimitBytes: 1000 << 30, Full: "CrowdVM uses 1071.2 of the 1000 GiB it may use (setting disk)"},
 		UploadTrouble: &node.UploadTrouble{Layers: 3, Since: time.Now(), Error: "server blob store is full", RetryAt: time.Now().Add(time.Minute)},
 	}
 	printStatus(&out, s, true, "")
-	for _, want := range []string{"FULL, no new sandboxes: the node stores 1071.2 GiB", "Uploads   3 FAILING since", ", next try", "server blob store is full"} {
+	for _, want := range []string{"Disk      1071 of 1000 GiB used, 0 GiB free on the drive", "FULL, no new sandboxes: CrowdVM uses 1071.2 of the 1000 GiB", "Uploads   3 FAILING since", ", next try", "server blob store is full"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+}
+
+// join asks one question; Enter and end of input keep the automatic limit.
+func TestAskDisk(t *testing.T) {
+	for _, c := range []struct{ in, want string }{{"\n", "auto"}, {"", "auto"}, {"200G\n", "200GiB"}, {"150\n", "150GiB"}, {"lots\n80g\n", "80GiB"}, {"lots", "auto"}} {
+		cfg := &node.Config{DataDir: t.TempDir()}
+		var out bytes.Buffer
+		askDisk(strings.NewReader(c.in), &out, cfg)
+		if v, _ := cfg.Get("disk"); v != c.want {
+			t.Errorf("answer %q: disk %s, want %s\n%s", c.in, v, c.want, out.String())
 		}
 	}
 }
