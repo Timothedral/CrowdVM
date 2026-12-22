@@ -126,7 +126,7 @@ func TestNodeCacheEvictsStoppedDisks(t *testing.T) {
 	// The trigger keeps the node's late second report from verifying it again.
 	var verified int64
 	_ = env.S.DB.QueryRow(`SELECT verified_at FROM snapshots WHERE id=?`, head).Scan(&verified)
-	for _, q := range []string{`CREATE TRIGGER unverified AFTER UPDATE OF verified_at ON snapshots WHEN NEW.verified_at IS NOT NULL
+	for _, q := range []string{`CREATE TRIGGER unverified AFTER UPDATE OF verified_at ON snapshots WHEN NEW.verified_at IS NOT NULL AND NEW.id='` + head + `'
 		BEGIN UPDATE snapshots SET verified_at=NULL WHERE id=NEW.id; END`, `UPDATE snapshots SET verified_at=NULL WHERE id='` + head + `'`} {
 		if _, err := env.S.DB.Exec(q); err != nil {
 			t.Fatal(err)
