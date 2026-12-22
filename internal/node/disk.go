@@ -121,14 +121,13 @@ func (n *Node) reportedUsage() proto.Usage {
 // dataDirFree is bench.DataDirFree, a variable for tests.
 var dataDirFree = bench.DataDirFree
 
-// dirSize sums the sizes of the files under dir (sparse files count in
-// full, which errs on the safe side). A variable for tests.
+// dirSize sums the space the files under dir take. A variable for tests.
 var dirSize = func(dir string) int64 {
 	var n int64
-	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			if fi, err := d.Info(); err == nil {
-				n += fi.Size()
+				n += allocated(path, fi)
 			}
 		}
 		return nil

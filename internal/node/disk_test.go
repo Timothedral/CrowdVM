@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -127,5 +130,24 @@ func TestDiskSetting(t *testing.T) {
 	}
 	if err := c.Set("disk-overcommit", "4"); err == nil || !strings.Contains(err.Error(), "is gone") {
 		t.Error(err)
+	}
+}
+
+// Space a guest's trim gives back is a hole in its disk file: it must return
+// to the limit.
+func TestUsedSpaceIsAllocatedSpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Truncate makes no hole on NTFS")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "disk.qcow2")
+	if err := os.WriteFile(p, make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(p, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	if n := dirSize(dir); n < 1<<20 || n > 2<<20 {
+		t.Fatalf("counted %d bytes, want about 1 MiB", n)
 	}
 }
