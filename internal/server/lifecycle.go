@@ -150,6 +150,8 @@ func (s *Server) failSandbox(id, msg string) bool {
 		map[string]any{"error": msg}, Event{Type: EvSandboxError, Reason: msg})
 	if ok {
 		s.closeRun(id)
+		// It does not go on by itself any more.
+		_, _ = s.DB.Exec(`UPDATE sandboxes SET health='ok', health_reason=NULL, degraded_since=NULL WHERE id=? AND health_reason=?`, id, proto.PausedDiskFull)
 		s.Log.Warn("sandbox failed", "sandbox", id, "err", msg)
 	}
 	return ok

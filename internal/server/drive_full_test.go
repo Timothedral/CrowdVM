@@ -44,6 +44,23 @@ func TestPausedSandboxSaysWhy(t *testing.T) {
 	})
 }
 
+// A paused machine that dies does not go on by itself: the sandbox says so.
+func TestPausedSandboxThatDies(t *testing.T) {
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{Name: "attic"})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	n.SetPaused(id, proto.PausedDiskFull)
+	env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.healthReason", 5*time.Second, proto.PausedDiskFull)
+	n.SetVMState(id, proto.VMError, false, "qemu exited")
+	env.WaitState(key, id, "error")
+	env.Eventually("the reason is gone", func() bool {
+		r := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil)
+		return r.Str("sandbox.healthReason") == "" && !strings.Contains(r.Str("sandbox.statusMessage"), "nearly full")
+	})
+}
+
 // Its node went away and came back while the sandbox was paused: it must not
 // stay node_offline until there is room.
 func TestPausedSandboxOnANodeThatReturns(t *testing.T) {

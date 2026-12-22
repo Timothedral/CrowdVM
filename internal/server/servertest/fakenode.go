@@ -414,6 +414,9 @@ func (n *FakeNode) SetVMState(id, state string, guestReady bool, errMsg string) 
 	v, ok := n.vms[id]
 	if ok {
 		v.status.State, v.status.GuestReady, v.status.Error = state, guestReady, errMsg
+		if state != proto.VMRunning {
+			v.status.Paused = ""
+		}
 		if guestReady {
 			v.status.GuestVersion = n.opts.GuestVersion
 		}
