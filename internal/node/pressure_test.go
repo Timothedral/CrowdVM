@@ -12,76 +12,85 @@ import (
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
+// columns are the fields of one line by their name in the header.
+func columns(t *testing.T, line string) map[string]string {
+	t.Helper()
+	k, v := strings.Split(strings.TrimSpace(pressureHeader), "\t"), strings.Split(strings.TrimSuffix(line, "\n"), "\t")
+	if len(k) != len(v) {
+		t.Fatalf("%d columns, the header has %d: %q", len(v), len(k), line)
+	}
+	out := map[string]string{}
+	for i := range k {
+		out[k[i]] = v[i]
+	}
+	return out
+}
+
 // A 4-vCPU sandbox over one minute, with made-up counters.
 func TestPressureLines(t *testing.T) {
-	t0 := time.Now()
 	const s = uint64(time.Second)
-	disk := func(reads int64, ms float64) vm.DiskCounters {
-		return vm.DiskCounters{Reads: 1000 + reads, ReadNs: int64(float64(reads) * ms * 1e6), Writes: 6000, WriteBytes: 600e6}
+	t0 := time.Now()
+	threads := map[string]threadTime{"vcpu": {100 * s, 10 * s}, "worker": {5 * s, 50 * s}}
+	from := vmCounters{at: t0, pid: 7, vcpu: 4, threads: threads, disk: &vm.DiskCounters{Reads: 1000, Writes: 10}}
+	to := from
+	to.at = t0.Add(time.Minute)
+	line := func() map[string]string {
+		return columns(t, pressureLines(map[string]vmCounters{"bx": from}, map[string]vmCounters{"bx": to, "new": {pid: 9}}, hostColumns(nil, 0, nil)))
 	}
-	for _, c := range []struct {
-		name      string
-		run, wait uint64
-		disk      vm.DiskCounters
-		speed     float64
-		busy      float64
-		want      []string // parts of the reason; none: not slow
-	}{
-		{"all is well", 240 * s, 6 * s, disk(6000, 2), 0.95, 0.9, nil},
-		{"waits for a core", 120 * s, 120 * s, disk(0, 0), 1, 0.9, []string{"CPUs run at 50%"}},
-		{"never waits, but cores are shared", 240 * s, 0, disk(0, 0), 0.65, 0.8, []string{"CPUs run at 65%"}},
-		{"both", 120 * s, 120 * s, disk(0, 0), 0.6, 0.8, []string{"CPUs run at 30%"}},
-		{"slow clock of an idle host", 240 * s, 0, disk(0, 0), 0.4, 0.1, nil},
-		{"idle sandbox on a busy host", 3 * s, 3 * s, disk(0, 0), 0.6, 0.9, nil},
-		{"slow drive", 60 * s, 0, disk(600, 180), 1, 0.3, []string{"disk read takes 180 ms"}},
-		{"a single slow read", 60 * s, 0, disk(1, 900), 1, 0.3, nil},
-		{"CPU and drive", 240 * s, 0, disk(600, 180), 0.5, 0.9, []string{"CPUs run at 50%", "; a disk read takes 180 ms"}},
-		{"disk counters missing", 60 * s, 0, vm.DiskCounters{}, 1, 0.9, nil},
-	} {
-		from := map[string]vmCounters{"bx": {at: t0, pid: 7, vcpu: 4, run: s, wait: s, disk: vm.DiskCounters{Reads: 1000}}}
-		to := map[string]vmCounters{
-			"bx":  {at: t0.Add(time.Minute), pid: 7, vcpu: 4, run: s + c.run, wait: s + c.wait, disk: c.disk},
-			"new": {at: t0, pid: 9, vcpu: 1},
-		}
-		lines, slow := pressureLines(from, to, c.speed, &proto.HostLoad{CPUBusy: c.busy})
-		if len(slow) != min(len(c.want), 1) {
-			t.Errorf("%s: slow is %v", c.name, slow)
-		}
-		for _, w := range c.want {
-			if !strings.Contains(slow["bx"], w) {
-				t.Errorf("%s: %q lacks %q", c.name, slow["bx"], w)
+	expect := func(c map[string]string, want map[string]string) {
+		t.Helper()
+		for k, v := range want {
+			if c[k] != v {
+				t.Errorf("%s is %q, want %q", k, c[k], v)
 			}
 		}
-		if n, m := strings.Count(lines, "\t"), strings.Count(pressureHeader, "\t"); n != m || strings.Count(lines, "\n") != 1 {
-			t.Errorf("%s: %d tabs, the header has %d: %q", c.name, n, m, lines)
-		}
 	}
-	if lines, slow := pressureLines(map[string]vmCounters{"bx": {at: t0, pid: 7}}, map[string]vmCounters{"bx": {at: t0.Add(time.Minute), pid: 8}}, 1, nil); lines != "" || len(slow) > 0 {
-		t.Errorf("counters of another process compared: %q %v", lines, slow)
+
+	// The worker ended and took 50 s of waiting along, another one began.
+	to.threads = map[string]threadTime{"vcpu": {145 * s, 20 * s}, "worker2": {3 * s, 2 * s}}
+	to.disk = &vm.DiskCounters{Reads: 1600, ReadBytes: 600e6, ReadNs: 600 * 180e6, Writes: 70, WriteBytes: 60e6, WriteNs: 60 * 5514e6}
+	expect(line(), map[string]string{"sandbox": "bx", "vcpu": "4", "cpus_used": "0.80", "cpu_wait_pct": "20", "read_MBps": "10.0",
+		"write_MBps": "1.0", "reads_ps": "10", "writes_ps": "1", "read_ms": "180.0", "write_ms": "5514.0", "node_cpu_pct": ""})
+
+	// QEMU did not answer: not known, which is not the same as 0.
+	good := to.disk
+	noDisk := map[string]string{"cpus_used": "0.80", "read_MBps": "", "write_MBps": "", "reads_ps": "", "writes_ps": "", "read_ms": "", "write_ms": ""}
+	to.disk = nil
+	expect(line(), noDisk)
+	to.disk, from.disk = good, nil
+	expect(line(), noDisk)
+
+	// No thread times (not Linux).
+	to.threads = nil
+	expect(line(), map[string]string{"cpus_used": "", "cpu_wait_pct": ""})
+
+	to.pid = 8
+	if l := pressureLines(map[string]vmCounters{"bx": from}, map[string]vmCounters{"bx": to}, ""); l != "" {
+		t.Errorf("counters of another process compared: %q", l)
 	}
 }
 
-func TestCoreSpeed(t *testing.T) {
-	var c coreSpeed
-	if s := c.take(); s != 1 {
-		t.Errorf("unknown speed is %v", s)
+func TestHostColumns(t *testing.T) {
+	line := strings.Repeat("\t", 11)
+	f := func(v float64) *float64 { return &v }
+	c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond, 610 * time.Microsecond, 620 * time.Microsecond}, 2550.4,
+		[]*proto.HostLoad{{CPUBusy: 0.2, MemAvailMiB: 100, IOPressure: f(10)}, {CPUBusy: 0.8, MemAvailMiB: 300, IOPressure: f(30)}}))
+	want := map[string]string{"probe_us": "620", "node_mhz": "2550", "node_cpu_pct": "50.0", "node_mem_avail_MiB": "200.0", "node_io_some": "20.0", "node_io_full": ""}
+	for k, v := range want {
+		if c[k] != v {
+			t.Errorf("%s is %q, want %q", k, c[k], v)
+		}
 	}
-	for _, d := range []time.Duration{4, 4, 5, 0} {
-		c.add(d)
-	}
-	if s := c.take(); s != 1 {
-		t.Errorf("a free core: %v", s)
-	}
-	for _, d := range []time.Duration{8, 4, 8} {
-		c.add(d)
-	}
-	if s := c.take(); s != 0.5 {
-		t.Errorf("half speed: %v", s)
+	// After a restart under load the only probes are slow ones: the value
+	// stays what was measured.
+	if c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond}, 0, nil)); c["probe_us"] != "900" || c["node_mhz"] != "" || c["node_cpu_pct"] != "" {
+		t.Errorf("one slow probe, nothing else known: %v", c)
 	}
 }
 
 func TestAppendPressure(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "pressure.tsv")
+	os.WriteFile(p, nil, 0o600) // left by a full disk
 	limit := int64(len(pressureHeader)) + 250
 	for range 9 {
 		if err := appendPressure(p, strings.Repeat("x", 99)+"\n", limit); err != nil {

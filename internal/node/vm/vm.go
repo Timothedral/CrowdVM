@@ -191,7 +191,8 @@ type PIDer interface {
 }
 
 // DiskCounters are what a VM's disk did since its process started. The times
-// add up over requests and include waiting behind a disk budget.
+// add up over requests and include waiting behind a disk budget and for
+// snapshot layers read from the server.
 type DiskCounters struct {
 	ReadBytes, WriteBytes int64
 	Reads, Writes         int64 // requests; flushes count as writes

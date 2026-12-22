@@ -252,15 +252,3 @@ func (s *Server) fitsNow() map[string]int {
 	}
 	return out
 }
-
-// slowReason is what sb's node said in its last heartbeat about holding it
-// back, "" if nothing or the node is away.
-func (s *Server) slowReason(sb *Sandbox) string {
-	c := s.nodes.get(sb.NodeID)
-	if c == nil || !sb.Usable() {
-		return ""
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.vms[sb.ID].Slow
-}

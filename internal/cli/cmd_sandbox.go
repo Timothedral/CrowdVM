@@ -457,7 +457,6 @@ func (a *App) printSandbox(s *client.Sandbox) {
 		st += " (degraded: " + s.HealthReason + ")"
 	}
 	line("state", st)
-	line("slow", s.Slow)
 	if s.WaitingForCapacity {
 		line("waiting", "for capacity (waitingForCapacity: true)")
 	}

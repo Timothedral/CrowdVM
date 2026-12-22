@@ -53,7 +53,6 @@ type Sandbox struct {
 	NoEnv               bool              `json:"noEnv"`
 	HoldsCreatorLogins  bool              `json:"holdsCreatorLogins"`
 	HealthReason        string            `json:"healthReason,omitempty"`
-	Slow                string            `json:"slow,omitempty"` // why its node holds it back now
 	Hydrated            bool              `json:"hydrated,omitempty"`
 	Type                string            `json:"type,omitempty"`
 	VCPU                int               `json:"vcpu,omitempty"`

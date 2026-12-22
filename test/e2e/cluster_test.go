@@ -13,7 +13,6 @@
 //	CROWDVM_E2E_KEEP=1     keep the run directory (data dirs and logs) after the run
 //	CROWDVM_E2E_BOOTLOOP=N boot stress group "bootloop" (N boots; see bootloop_test.go),
 //	                       CROWDVM_E2E_BOOTLOOP_MODE=create for creates only
-//	CROWDVM_E2E_SLOW=1     group "slow": a sandbox held back says so (3-5 min)
 package e2e
 
 import (

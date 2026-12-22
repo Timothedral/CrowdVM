@@ -205,14 +205,6 @@ func (n *FakeNode) SetLoad(l *proto.HostLoad) {
 	n.heartbeat()
 }
 
-// SetSlow sets why the node says it holds a sandbox back, and sends a heartbeat.
-func (n *FakeNode) SetSlow(id, why string) {
-	n.mu.Lock()
-	n.vms[id].status.Slow = why
-	n.mu.Unlock()
-	n.heartbeat()
-}
-
 func (n *FakeNode) SetGen(g int) {
 	n.mu.Lock()
 	n.info.Gen = g

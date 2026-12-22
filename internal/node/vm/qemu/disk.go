@@ -230,6 +230,10 @@ func (d *Driver) DiskCounters(ctx context.Context, id string) (vm.DiskCounters, 
 	}
 	q := m.run.q
 	d.mu.Unlock()
+	if !q.mu.TryLock() { // e.g. a snapshot, for minutes: no answer now
+		return vm.DiskCounters{}, errors.New("qmp is busy")
+	}
+	q.mu.Unlock()
 	var stats []struct {
 		Device string `json:"device"`
 		Stats  struct {

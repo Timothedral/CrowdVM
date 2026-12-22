@@ -14,7 +14,7 @@ import (
 
 // probeCore returns the CPU time coreWork takes now (about half a
 // millisecond). CPU time, not wall time: waiting for a CPU is counted
-// elsewhere (schedTimes).
+// elsewhere (threadTimes).
 func probeCore() time.Duration {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -30,21 +30,29 @@ func probeCore() time.Duration {
 	return time.Duration(b.Nano() - a.Nano())
 }
 
-// schedTimes adds up how long all threads of pid ran and how long they were
-// ready to run but had no CPU, in ns (/proc/<pid>/task/*/schedstat). A thread
-// that ends takes its share along; qemu's vCPU threads live as long as it.
-func schedTimes(pid int) (run, wait uint64) {
-	if pid <= 0 {
-		return 0, 0
-	}
+// threadTimes are the times of all threads of pid (/proc/<pid>/task/*/schedstat).
+func threadTimes(pid int) map[string]threadTime {
 	tasks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/schedstat", pid))
+	out := map[string]threadTime{}
 	for _, t := range tasks {
+		var v threadTime
 		b, _ := os.ReadFile(t)
-		if f := strings.Fields(string(b)); len(f) == 3 {
-			r, _ := strconv.ParseUint(f[0], 10, 64)
-			w, _ := strconv.ParseUint(f[1], 10, 64)
-			run, wait = run+r, wait+w
+		if n, _ := fmt.Sscan(string(b), &v.run, &v.wait); n == 2 {
+			out[filepath.Base(filepath.Dir(t))] = v
 		}
 	}
-	return run, wait
+	return out
+}
+
+// cpuMHz is the mean clock of all cores now, 0 where /proc/cpuinfo has none.
+func cpuMHz() float64 {
+	b, _ := os.ReadFile("/proc/cpuinfo")
+	var sum, n float64
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, v, _ := strings.Cut(l, ":"); strings.TrimSpace(k) == "cpu MHz" {
+			x, _ := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			sum, n = sum+x, n+1
+		}
+	}
+	return sum / max(n, 1)
 }

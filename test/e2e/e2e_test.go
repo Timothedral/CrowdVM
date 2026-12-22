@@ -60,7 +60,6 @@ var lanes = [][]group{
 		{"ssh", testSSH},
 		{"otel", testOTel},
 		{"bootloop", testBootLoop}, // opt-in: CROWDVM_E2E_BOOTLOOP=N
-		{"slow", testSlow},         // opt-in: CROWDVM_E2E_SLOW=1
 	},
 }
 

@@ -204,12 +204,11 @@ budget covers what the sandboxes
 read and write. The node's own work for them (snapshot uploads, merges, downloads) comes
 on top.
 
-Once a minute the node writes what each sandbox used and waited for to `pressure.tsv` in
-its data directory (at most 16 MB, plus one older file): CPUs, CPU wait, disk MB/s,
-requests and their times, how fast a core runs now compared with a free one, and the
-machine's own CPU, memory and I/O pressure. `cpus` counts hardware threads. When more
-than about half of them are busy, two share a core and the clock drops, so each one does
-less.
+Once a minute the node writes what each sandbox got to `pressure.tsv` in its data
+directory (at most 16 MB, plus one older file): CPUs, CPU wait, disk MB/s, requests and
+their times, and the machine's own CPU, clock, memory and I/O pressure. `probe_us` is how
+long a core takes for a small fixed piece of work. It grows when two busy threads share a
+core or the clock drops, which `cpu_wait_pct` does not show. An empty column is not known.
 
 Check what one vCPU gets (budget ÷ `cpus`) before you set a low budget on a node with
 many cpus. A `small` sandbox (2 vCPUs) needs about 15 seconds to boot at 25 MB/s and
