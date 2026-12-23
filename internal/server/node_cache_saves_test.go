@@ -50,7 +50,7 @@ func TestEvictSavesForSpace(t *testing.T) {
 	}
 	// A stopped sandbox whose own save lies below its last disk.
 	id := sandbox()
-	layers["below"] = save(id, "below", 8)
+	layers["below"] = save(id, "below", 3)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	env.WaitState(key, id, "archived")
 	stop := head(env, id)
@@ -130,4 +130,14 @@ func TestEvictSavesForSpace(t *testing.T) {
 	set(t, env, `UPDATE sandboxes SET stopped_at=? WHERE id=?`, ago(3), id)
 	env.S.EvictStoppedCopies()
 	check("the timer", "below")
+
+	// Its stopped sandbox is no longer on this node, so it does not keep the save.
+	set(t, env, `UPDATE saved_snapshots SET updated_at=? WHERE name='below'`, ago(8))
+	n.SetCapacity(proto.Capacity{VCPU: 8, MemoryMiB: 16384, MaxSandboxes: 8, DiskShortGiB: 2})
+	env.Eventually("the node says so again", func() bool {
+		r, err := env.S.NodeByID(n.ID)
+		return err == nil && r.Info.Capacity.DiskShortGiB == 2
+	})
+	evict()
+	check("the save of a stopped sandbox")
 }

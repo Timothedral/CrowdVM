@@ -126,7 +126,7 @@ func (s *Server) evictSavesForSpace(ctx context.Context, node string, short int6
 			}
 			kept = slices.DeleteFunc(kept, func(k namedSave) bool { return k == v })
 			unlock := s.sbLocks.Lock(v.source)
-			short -= s.evictLayers(ctx, v.head, s.inUseExcept("", kept), node)
+			short -= s.evictLayers(ctx, v.head, s.inUseExcept("", kept, node), node)
 			unlock()
 		}
 	}
@@ -190,11 +190,13 @@ func (s *Server) evictStoppedCopies(ctx context.Context) {
 
 // inUseExcept: the layers in the chains of every sandbox except sbID (head,
 // boot parent, queued boot) and of saves. A running machine's newer layers build
-// on its boot parent's chain.
-func (s *Server) inUseExcept(sbID string, saves []namedSave) map[string]bool {
+// on its boot parent's chain. With node set, a stopped sandbox whose last layer
+// is not there does not count: it starts from the server's copy anyway.
+func (s *Server) inUseExcept(sbID string, saves []namedSave, node string) map[string]bool {
 	keep := map[string]bool{}
 	rows, err := s.DB.Query(`SELECT COALESCE(head_snapshot_id,''), COALESCE(json_extract(extra,'$.bootParent'),''), COALESCE(json_extract(extra,'$.pendingBoot.parent'),'')
-		FROM sandboxes WHERE deleted_at IS NULL AND id<>?`, sbID)
+		FROM sandboxes b WHERE deleted_at IS NULL AND id<>?1 AND NOT (?2<>'' AND state='archived' AND json_extract(extra,'$.pendingBoot') IS NULL
+			AND NOT EXISTS (SELECT 1 FROM snapshot_locations l WHERE l.snapshot_id=b.head_snapshot_id AND l.node_id=?2))`, sbID, node)
 	if err != nil {
 		return nil
 	}
@@ -233,7 +235,7 @@ func (s *Server) evictSandboxCopies(ctx context.Context, sbID string, ttl time.D
 	if err != nil {
 		return freed
 	}
-	return s.evictLayers(ctx, sb.HeadSnapshotID, s.inUseExcept(sbID, saves), only)
+	return s.evictLayers(ctx, sb.HeadSnapshotID, s.inUseExcept(sbID, saves, ""), only)
 }
 
 // evictLayers erases the copies of head's chain on node only ("" = on all

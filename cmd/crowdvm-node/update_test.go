@@ -63,14 +63,17 @@ func TestUpdateRestartsALogonTask(t *testing.T) {
 		}
 		return nil
 	}
-	update := func() string {
+	update := func(flags ...string) string {
 		return captureStdout(t, func() {
-			if err := run(t, "--data-dir", dir, "update"); err != nil {
+			if err := run(t, append([]string{"--data-dir", dir, "update"}, flags...)...); err != nil {
 				t.Error(err)
 			}
 		})
 	}
 	running.Store("0.0.1")
+	if out := update("--check"); restarts.Load() != 0 {
+		t.Errorf("--check restarted the node: %q", out)
+	}
 	if out := update(); !strings.Contains(out, "still 0.0.1") || !strings.Contains(out, "The node runs "+node.Version+" and is connected") {
 		t.Errorf("update with an old node running: %q", out)
 	}

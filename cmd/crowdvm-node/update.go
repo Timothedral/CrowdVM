@@ -75,6 +75,9 @@ installed.
 					fmt.Printf("The server offers an older release, %s; --force installs it.\n", res.Latest)
 				}
 			}
+			if check {
+				return nil
+			}
 			if !res.Updated {
 				var st node.Status
 				if ran, err := daemon(ctx, cfg, "GET", "/api/status", &st); !ran || err != nil || st.Version == node.Version {

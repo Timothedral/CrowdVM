@@ -7,7 +7,8 @@ import (
 )
 
 func init() {
-	store.Register("image_gc", store.Migration{Version: 1, SQL: `ALTER TABLE images ADD COLUMN last_needed_at INTEGER`})
+	store.Register("image_gc", store.Migration{Version: 1, SQL: `ALTER TABLE images ADD COLUMN last_needed_at INTEGER;
+		CREATE INDEX snapshots_image ON snapshots(image_id) WHERE purged_at IS NULL`})
 }
 
 // imageGrace: how long a base image stays after the last time it was needed.
