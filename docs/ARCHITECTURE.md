@@ -215,6 +215,8 @@ per-command cgroups under the delegated transient unit
    sandboxes on the node that it stores itself (`Capacity.DiskShortGiB`), longest
    stopped first. It keeps a copy while the node can still resume from it and no other
    node has room for that sandbox (`fitsElsewhere`): without the copy it needs 13 GiB there.
+   Copies of named saves go last and only for space, never by age: those the server has
+   verified and nobody used for 7 days, first the ones another online node holds too.
    **Running sandboxes at the limit.** The node splits the space left (below the limit
    and above `disk-reserve`; a limit nobody set does not count here) evenly among
    them and tells each guest its share (`POST /v1/internal/room`, every 10 s, every

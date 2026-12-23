@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -44,7 +45,7 @@ func (s *Server) kickEviction(due bool) {
 // full (Capacity.DiskShortGiB): of the sandboxes stopped longest ago first,
 // until enough is gone. The next pass sees what the node says then. While the
 // node can still resume from its copies, it keeps those of sandboxes that could
-// start nowhere else.
+// start nowhere else. Named saves go last (evictSavesForSpace).
 func (s *Server) evictForSpace(ctx context.Context) {
 	nodes, err := s.Nodes()
 	if err != nil || s.nodeCacheTTL() < 0 {
@@ -77,7 +78,69 @@ func (s *Server) evictForSpace(ctx context.Context) {
 			}
 			short -= s.evictSandboxCopies(ctx, id, 0, n.ID)
 		}
+		s.evictSavesForSpace(ctx, n.ID, short)
 	}
+}
+
+// saveUnused: how long nobody used a named save before a node short of space may
+// lose its copy. Getting one back can take an hour over the server's connection.
+const saveUnused = 7 * 24 * time.Hour
+
+type namedSave struct {
+	head, source string
+	used         int64 // saved, or a sandbox made from it last changed
+}
+
+// namedSaves lists all of them, the one used longest ago first.
+func (s *Server) namedSaves() (l []namedSave, err error) {
+	rows, err := s.DB.Query(`SELECT snapshot_id, source_sandbox_id, MAX(updated_at, COALESCE((SELECT MAX(b.updated_at) FROM sandboxes b
+		WHERE b.source_id=v.id AND b.source_kind IN ('saved','share')),0)) AS used FROM saved_snapshots v WHERE snapshot_id IS NOT NULL ORDER BY used`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v namedSave
+		if err := rows.Scan(&v.head, &v.source, &v.used); err != nil {
+			return nil, err
+		}
+		l = append(l, v)
+	}
+	return l, rows.Err()
+}
+
+// evictSavesForSpace erases node's copies of named saves until short bytes are
+// gone: first of those another online node holds too, then of the one used
+// longest ago. Layers that a sandbox or a save still kept here builds on stay.
+func (s *Server) evictSavesForSpace(ctx context.Context, node string, short int64) {
+	saves, err := s.namedSaves()
+	kept := slices.Clone(saves)
+	for _, elsewhere := range []bool{true, false} {
+		for _, v := range saves {
+			if err != nil || short <= 0 || ctx.Err() != nil {
+				return
+			}
+			held := slices.ContainsFunc(s.holders(v.head), func(c *NodeConn) bool { return c.ID != node })
+			if held != elsewhere || v.used > store.Now()-saveUnused.Milliseconds() || !s.storesAll(v.head) {
+				continue
+			}
+			kept = slices.DeleteFunc(kept, func(k namedSave) bool { return k == v })
+			unlock := s.sbLocks.Lock(v.source)
+			short -= s.evictLayers(ctx, v.head, s.inUseExcept("", kept), node)
+			unlock()
+		}
+	}
+}
+
+// storesAll: the server stores and verified every layer of head's chain.
+func (s *Server) storesAll(head string) bool {
+	for _, id := range s.snapshotChain(head) {
+		var safe bool
+		if s.DB.QueryRow(`SELECT uploaded_at IS NOT NULL AND verified_at IS NOT NULL FROM snapshots WHERE id=? AND purged_at IS NULL`, id).Scan(&safe) != nil || !safe {
+			return false
+		}
+	}
+	return head != ""
 }
 
 // fitsElsewhere reports whether a node other than node could resume id now.
@@ -126,9 +189,9 @@ func (s *Server) evictStoppedCopies(ctx context.Context) {
 }
 
 // inUseExcept: the layers in the chains of every sandbox except sbID (head,
-// boot parent, queued boot). A running machine's newer layers build on its
-// boot parent's chain.
-func (s *Server) inUseExcept(sbID string) map[string]bool {
+// boot parent, queued boot) and of saves. A running machine's newer layers build
+// on its boot parent's chain.
+func (s *Server) inUseExcept(sbID string, saves []namedSave) map[string]bool {
 	keep := map[string]bool{}
 	rows, err := s.DB.Query(`SELECT COALESCE(head_snapshot_id,''), COALESCE(json_extract(extra,'$.bootParent'),''), COALESCE(json_extract(extra,'$.pendingBoot.parent'),'')
 		FROM sandboxes WHERE deleted_at IS NULL AND id<>?`, sbID)
@@ -143,6 +206,9 @@ func (s *Server) inUseExcept(sbID string) map[string]bool {
 		}
 	}
 	rows.Close()
+	for _, v := range saves {
+		roots = append(roots, v.head)
+	}
 	for _, root := range roots {
 		if root != "" && !keep[root] {
 			for _, id := range s.snapshotChain(root) {
@@ -154,7 +220,8 @@ func (s *Server) inUseExcept(sbID string) map[string]bool {
 }
 
 // evictSandboxCopies erases the copies of sbID's disk on node only ("" = on all
-// nodes) and returns their bytes.
+// nodes) and returns their bytes. What named saves build on stays: those go last,
+// and only for space.
 func (s *Server) evictSandboxCopies(ctx context.Context, sbID string, ttl time.Duration, only string) (freed int64) {
 	unlock := s.sbLocks.Lock(sbID) // no resume or delete of it meanwhile (forks: bootingOn)
 	defer unlock()
@@ -162,18 +229,21 @@ func (s *Server) evictSandboxCopies(ctx context.Context, sbID string, ttl time.D
 	if err != nil || sb.DeletedAt != nil || sb.State != "archived" || sb.HeadSnapshotID == "" || sb.StoppedAt == nil || time.Since(*sb.StoppedAt) < ttl {
 		return freed
 	}
-	chain := s.snapshotChain(sb.HeadSnapshotID)
-	for _, id := range chain {
-		var safe bool
-		if s.DB.QueryRow(`SELECT uploaded_at IS NOT NULL AND verified_at IS NOT NULL FROM snapshots WHERE id=? AND purged_at IS NULL`, id).Scan(&safe) != nil || !safe {
-			return freed // the server lacks part of it: the nodes' copies are the disk
-		}
-	}
-	keep := s.inUseExcept(sbID)
-	if keep == nil {
+	saves, err := s.namedSaves()
+	if err != nil {
 		return freed
 	}
-	for _, id := range chain {
+	return s.evictLayers(ctx, sb.HeadSnapshotID, s.inUseExcept(sbID, saves), only)
+}
+
+// evictLayers erases the copies of head's chain on node only ("" = on all
+// nodes), except the layers in keep, when the server has all of it, and returns
+// their bytes.
+func (s *Server) evictLayers(ctx context.Context, head string, keep map[string]bool, only string) (freed int64) {
+	if keep == nil || !s.storesAll(head) {
+		return freed // unknown, or the nodes' copies are the disk
+	}
+	for _, id := range s.snapshotChain(head) {
 		if keep[id] {
 			continue
 		}
@@ -189,14 +259,14 @@ func (s *Server) evictSandboxCopies(ctx context.Context, sbID string, ttl time.D
 			cancel()
 			var ne *NodeError
 			if err != nil && !(errors.As(err, &ne) && ne.Status == 404) {
-				s.Log.Warn("node cache: could not erase a stopped sandbox's layer; retrying later", "node", c.ID, "sandbox", sbID, "snapshot", id, "err", err)
+				s.Log.Warn("node cache: could not erase a layer; retrying later", "node", c.ID, "head", head, "snapshot", id, "err", err)
 				return freed
 			}
 			_, _ = s.DB.Exec(`DELETE FROM snapshot_locations WHERE snapshot_id=? AND node_id=?`, id, c.ID)
 			if sn, err := s.SnapshotByID(id); err == nil {
 				freed += sn.SizeBytes
 			}
-			s.Log.Info("node cache: erased a stopped sandbox's layer the server stores", "node", c.ID, "sandbox", sbID, "snapshot", id)
+			s.Log.Info("node cache: erased a layer the server stores", "node", c.ID, "head", head, "snapshot", id)
 		}
 	}
 	return freed
