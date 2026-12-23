@@ -472,13 +472,17 @@ func (c *cluster) racePeriodicUpload(t *testing.T) {
 		}
 		return false, "none yet"
 	})
+	// A write that took over a minute is in two periodic layers, and the stop
+	// merged them away: its own layer holds the data then.
 	stored := func() bool {
+		all := true
 		for _, sn := range list(c.api(t, "GET", "/sandboxes/"+src+"/snapshots", nil).json(), "snapshots") {
 			if gets(sn, "id") == pending {
 				return get(sn, "uploaded") == true
 			}
+			all = all && get(sn, "uploaded") == true
 		}
-		return true
+		return all
 	}
 	r := c.api(t, "POST", "/sandboxes/"+src+"/stop", map[string]any{})
 	expect(t, r.status/100 == 2, "stop: %v", r)
