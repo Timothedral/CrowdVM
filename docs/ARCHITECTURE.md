@@ -265,7 +265,12 @@ per-command cgroups under the delegated transient unit
   `disk-mbps`/`disk-iops` (default off) is a disk budget for all VMs: each VM's drives share one QEMU
   throttle group at its vCPU share of `cpus`, set on the drives (BlockBackend),
   so it holds over lazy chains and live snapshot, block-stream and hydration;
-  adoption re-applies the current share with `block_set_io_throttle` (#27). **Stop** (Boat order) = guest prepare-stop
+  adoption re-applies the current share with `block_set_io_throttle` (#27).
+  What a guest trims leaves the disk file at once on Linux. QEMU on Windows
+  knows no discard for files, so there the node makes holes of the clusters
+  without a reference when an overlay becomes a layer, before it is recorded
+  (`vm/qemu/giveback.go`): nothing writes to it any more and no upload has read
+  it yet, so its checksum is taken over the file with the holes. **Stop** (Boat order) = guest prepare-stop
   (pre-stop hook `~/.crowdvm/pre-stop`|`~/.boat/pre-stop`, `docker stop`,
   cleanup, sync, fsfreeze) → the node forwards the guest's last events (drains
   the event stream until idle) → QMP `stop` + `quit`: **no OS shutdown**, other

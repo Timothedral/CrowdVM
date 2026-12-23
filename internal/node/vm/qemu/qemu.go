@@ -534,6 +534,11 @@ func (d *Driver) addLayer(sandboxID, snapID, rel, parent, imageID string, level 
 	if err != nil {
 		return proto.SnapshotRef{}, err
 	}
+	if punchHoles != nil {
+		if err := giveBack(p); err != nil {
+			d.opt.Logf("qemu: %s: give free space back: %v", sandboxID, err)
+		}
+	}
 	os.Chmod(p, 0o444)
 	ref := proto.SnapshotRef{ID: snapID, ParentID: parent, ImageID: imageID, SizeBytes: fileSize(p), CreatedAt: time.Now().UTC(), Supersedes: supersedes, SandboxID: sandboxID}
 	return ref, d.store.addSnapshot(ref, rel, info.VirtualSize, level, periodic)

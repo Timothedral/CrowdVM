@@ -162,8 +162,9 @@ where they were, once three quarters of it are free again.
 
 Sandboxes give back the space they free. Their agent runs `fstrim` within a minute after
 1 GiB was freed, sooner when little is left, and about once an hour for the rest. QEMU then
-releases those blocks in the sandbox's disk file. On Windows the file keeps its size, and
-the sandbox uses the space again.
+releases those blocks in the sandbox's disk file. On Windows QEMU cannot do that, so the
+node does it each time a disk file is finished: at a save and at a stop. The file keeps its
+size there, but takes less space on the drive ("Size on disk" in its properties).
 
 Your drive learns that the space is free only when the host filesystem under the data
 directory trims too. Without that, an SSD keeps treating the space as used, which slows
