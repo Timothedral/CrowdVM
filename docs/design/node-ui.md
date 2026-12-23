@@ -130,14 +130,14 @@ one of them, and the dashboard row shows the same one.
 | State | Condition | Main action on the local page |
 |---|---|---|
 | **Offering** | connected, not paused, not drained | Pause |
-| **Paused**, *N still running* | effective pause, VMs > 0 | Resume; "Take it back now…" |
-| **Paused** | effective pause, no VMs | Resume |
-| **Outside schedule** | paused by the schedule only | "Offer until <next boundary>" |
+| **Paused** | paused by the owner | Resume; with sandboxes running, a link to Evacuate |
+| **Paused until <time>** | a hold that pauses | "Back to the schedule" |
+| **Outside the schedule** | paused by the schedule only | "Offer until <next boundary>" |
 | **Drained** | `Drained` from the heartbeat | Open dashboard to undrain |
-| **Evacuating**, *N left, done by 14:32* | `Evacuating` from the heartbeat | Open dashboard (cancel is possible during the grace period) |
-| **Ready to remove** | drained, no VMs | Leave checklist, step 3 |
+| **Update required** | the node misses a required update | Update node |
+| **Evacuating**, *with the time when the rest is stopped* | `Evacuating` from the heartbeat | Open dashboard (cancel is possible during the grace period) |
 | **Disconnected** | daemon up, server unreachable | (shows the last error) |
-| **Daemon stopped** | the page doesn't load; `crowdvm-node status` says so | Start the service |
+| **Not running** | the daemon does not answer an open page; `crowdvm-node status` says so | Start the service |
 
 ### Start and stop: what happens to running sandboxes
 
@@ -191,33 +191,44 @@ Special cases:
 
 ### The local page
 
+The page answers one question first: is this PC lending right now, how much, and how do
+I stop it? It is one self-contained file (`internal/node/ui.html`) without a build step
+or network requests to other hosts. It looks like the dashboard: the tokens, class names
+and rules are copied from `web/css/app.css` and [dashboard.md](dashboard.md), so a change
+there is copied here by hand. Light and dark follow the system.
+
 ```
-┌ CrowdVM Node · lab-desktop ─────────────────── ● Offering   [ Pause ] ┐
-│ Connected to http://100.101.102.103:8420 · v1.4.0 · tier gold (612)   │
-├ Availability ──────────────────────┬ Earned ─────────────────────────┤
-│ ( ) Always  (•) On a schedule       │ 41.5 credits in total          │
-│ Mon–Fri 19:00–08:00, Sat–Sun all day│ 3.2 in the last 24 h           │
-│ Now: offering · pauses at 08:00     │ History → dashboard            │
-│ [ Pause until 19:00 ]               │                                │
-├ Shared resources ───────────────────┴────────────────────────────────┤
-│ CPUs [ 8 ▾] of 16   Memory [ 24 GiB ] of 64   Disk [ 300 GiB ]        │
-│ Max sandboxes [ 4 ]           [ Save ]  applies at once               │
-│ Network/GPU settings: change them, then [ Restart node ]              │
-│   (sandboxes keep running)                                            │
-├ Running here (2) ────────────────────────────────────────────────────┤
-│ bx_7f2…  default  2 vCPU / 4 GiB   running 34 min                     │
-│ bx_a91…  large    4 vCPU / 8 GiB   running 2 h 10 min                 │
-│ Usage 6/8 vCPU · 12/24 GiB · 2/4 sandboxes                            │
-├ Leave the pool ──────────────────────────────────────────────────────┤
-│ 1 Drain            ✓ (via dashboard or `crowdvm nodes drain lab-desktop`)
-│ 2 Move sandboxes   2 left [ Evacuate in dashboard ]                   │
-│ 3 Remove the node  [ Open dashboard ]                                 │
-│ 4 Uninstall        `crowdvm-node uninstall-service`                   │
-└──────────────────────────────────────────────────────────────────────┘
+[logo] lab-desktop                                                  Dashboard
+
+● Offering until 08:00                        [ Pause until 08:00 ] [ Pause ]
+The pool can start sandboxes on this PC. Then the schedule pauses it.
+(notices: read-only, update, drive full, failing uploads, restart needed)
+
+vCPU in use   Memory in use   Disk in use    Sandboxes   Credits earned
+6 / 8         12 / 24 GiB     121 / 300 GiB  2 / 4       41.5
+----------------------------------------------------------------------------
+Running here     sandbox, state, size, running for, written, direct ports
+Transfers        only while there are some
+When to offer    ( Always | On a schedule )  mon-fri 19:00-08:00; sat,sun  [ Save ]
+Limits           CPUs, memory, disk, sandboxes at once                     [ Save ]
+Benchmark        score, tier, one row per part                        [ Run again ]
+Machine          server, connection, disk traffic, versions, ids
+Leave the pool   1 Drain  2 Move the sandboxes  3 Remove the node  4 Uninstall
 ```
 
-- Without a login cookie the page is read-only. In place of the buttons it says:
-  "Run `crowdvm-node open` to control this node."
+- The title is the state from the table above, in one or two words, and the line under it
+  says what that means for new and for running sandboxes. The first match wins: not
+  running, not joined, disconnected, update required, evacuating, drained, paused, held,
+  outside the schedule, offering. If a stronger state hides the owner's own pause, the
+  line says that too.
+- Everything that starts or stops lending is at the top right: Pause or Resume, and with
+  a schedule "Pause until", "Offer until" or "Back to the schedule". To get the machine
+  back at once, the paused state links to Evacuate on the dashboard.
+- When the daemon does not answer, the page says "Not running" and hides the old numbers.
+- The page polls every 2 seconds and redraws only what changed, so focus and unsaved input
+  stay. Data goes into the page as text, never as HTML.
+- Without a login the page is read-only: no buttons, no forms, and a notice that says
+  "To control the node, run `crowdvm-node open` on this machine."
 - Earnings come from a new heartbeat field, `EarnedCredits` (total and last 24 h). The
   server sums the ledger for the node at most once a minute and caches the result.
   This uses the node token and needs no user login.

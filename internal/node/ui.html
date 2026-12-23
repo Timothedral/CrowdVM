@@ -3,258 +3,256 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CrowdVM Node</title>
+<title>CrowdVM node</title>
 <style>
+/* The dashboard's look in one file: tokens and class names are copied from web/css/app.css (rules: docs/design/dashboard.md). */
 :root {
-  --bg: #f6f6f3; --panel: #ffffff; --ink: #1b1d1f; --muted: #6b6f75; --line: #e4e4de;
-  --accent: #2f6f5e; --accent-soft: #e3efe9; --warn: #a0620a; --warn-soft: #fbf0dc;
-  --bad: #a83a32; --bad-soft: #f8e4e1; --bar: #e9e9e3;
-  --low: #8a8f96; --medium: #3b74a8; --high: #2f6f5e; --extreme: #7a4bb0; --none: #b8bbbf;
-  color-scheme: light;
+  color-scheme: light dark;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace;
+  --bg: light-dark(#ffffff, #111312); --surface: light-dark(#ffffff, #191b1a);
+  --surface-2: light-dark(#f4f4f1, #1c1f1d); --surface-3: light-dark(#e9e9e5, #282b29);
+  --border: light-dark(#e6e6e1, #272a28); --border-strong: light-dark(#cdcdc6, #3c403d);
+  --text: light-dark(#1a1b19, #e8eae6); --text-2: light-dark(#55574f, #a6aaa3); --text-3: light-dark(#6d6f68, #8a8f87);
+  --accent: light-dark(#0d7d6c, #36c2a8); --accent-hover: light-dark(#0a6b5c, #4fd3ba);
+  --accent-fg: light-dark(#ffffff, #06201b); --accent-text: light-dark(#0a6657, #5fd8c0);
+  --warn: light-dark(#b26f0b, #e0a53c); --warn-soft: light-dark(#fbf1dd, #2b2212); --warn-text: light-dark(#8a5a12, #ecbe6a);
+  --err: light-dark(#c93c37, #ef6a63); --err-soft: light-dark(#fbe9e7, #301715); --err-text: light-dark(#a5302c, #f4938d);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #131416; --panel: #1b1c1f; --ink: #e8e8e4; --muted: #9a9ea4; --line: #2b2d31;
-    --accent: #6cc3a6; --accent-soft: #1d3029; --warn: #e3a64a; --warn-soft: #33281a;
-    --bad: #ec7d72; --bad-soft: #3a201e; --bar: #2a2c30;
-    --low: #9a9ea4; --medium: #79aee0; --high: #6cc3a6; --extreme: #b892e6; --none: #55595f;
-    color-scheme: dark;
-  }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 980px; margin: 0 auto; padding: 28px 16px 48px; }
-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 22px; }
-h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
-.sub { color: var(--muted); font-size: 13px; }
-.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
-.spacer { flex: 1; }
-.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
-  font-size: 12.5px; font-weight: 550; background: var(--bar); color: var(--muted); }
-.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.pill.ok { background: var(--accent-soft); color: var(--accent); }
-.pill.warn { background: var(--warn-soft); color: var(--warn); }
-.pill.bad { background: var(--bad-soft); color: var(--bad); }
-button { font: inherit; font-size: 13px; font-weight: 550; padding: 7px 14px; border-radius: 8px; cursor: pointer;
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-button:hover { border-color: var(--muted); }
-button:disabled { opacity: .55; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-width: 0; }
-section.wide { grid-column: 1 / -1; }
-h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0 0 14px; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
-dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
-.meter { margin-bottom: 12px; }
-.meter .row { display: flex; justify-content: space-between; margin-bottom: 5px; }
-.meter .track { height: 8px; border-radius: 4px; background: var(--bar); overflow: hidden; }
-.meter .fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s; }
-.meter .fill.hot { background: var(--warn); }
-.score { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
-.score b { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.tier { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .08em; padding: 3px 9px; border-radius: 6px; }
-.tier.bronze { background: #f1e2d3; color: #8a5426; } .tier.silver { background: #e6e8eb; color: #535a63; }
-.tier.gold { background: #f6ebc4; color: #7d6210; } .tier.platinum { background: #e2e6f3; color: #3f4f8a; }
-@media (prefers-color-scheme: dark) {
-  .tier.bronze { background: #3a2a1c; color: #e0a46e; } .tier.silver { background: #2c3036; color: #c4cad2; }
-  .tier.gold { background: #3a321a; color: #e8c862; } .tier.platinum { background: #252c44; color: #a9b8ee; }
-}
-table { width: 100%; border-collapse: collapse; }
-th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-weight: 550; color: var(--muted); font-size: 12.5px; }
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/20px var(--font); -webkit-font-smoothing: antialiased; }
+main { max-width: 960px; margin: 0 auto; padding: 16px 32px 64px; container-type: inline-size; }
+a { color: var(--accent-text); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 18px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+h2 { font-size: 14px; font-weight: 600; }
+b { font-weight: 600; }
+.muted { color: var(--text-2); }
+.faint { color: var(--text-3); }
+.small { font-size: 12px; line-height: 18px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.grow { flex: 1; min-width: 0; }
+
+.top { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 24px; }
+.top svg { width: 22px; height: 22px; flex: none; }
+.top b { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; margin-bottom: 24px; }
+.head > .grow { flex: 1 1 320px; }
+.head h1 { display: flex; align-items: baseline; gap: 10px; }
+.head p { color: var(--text-2); max-width: 76ch; }
+.head h1::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); flex: none; translate: 0 -1px; }
+.head h1.ok::before { background: var(--accent); }
+.head h1.warn { color: var(--warn-text); } .head h1.warn::before { background: var(--warn); }
+.head h1.err { color: var(--err-text); } .head h1.err::before { background: var(--err); }
+
+section { margin-top: 32px; }
+.sec-head { display: flex; align-items: center; gap: 12px; min-height: 32px; padding-bottom: 6px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.sec-head h2 { flex: 1; min-width: 0; }
+.sec-head small { font: inherit; font-weight: 400; color: var(--text-3); margin-left: 8px; }
+.sec-hint { color: var(--text-2); margin-bottom: 12px; max-width: 76ch; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: 500 14px/1 var(--font); cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--surface-2); }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.sm { height: 26px; padding: 0 8px; font-size: 13px; }
+.input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--text); font: 14px var(--font); }
+.input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.input::placeholder { color: var(--text-3); }
+.input.mono { font: 12.5px var(--mono); }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label { font-weight: 500; }
+.hint { color: var(--text-3); font-size: 12px; line-height: 18px; }
+.form { display: flex; flex-direction: column; align-items: stretch; gap: 16px; max-width: 560px; margin-top: 12px; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.seg { display: inline-flex; padding: 2px; border-radius: 6px; background: var(--surface-3); gap: 2px; align-self: flex-start; }
+.seg button { height: 28px; border: 0; background: transparent; color: var(--text-2); font: 500 13px var(--font); padding: 0 10px; border-radius: 4px; cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); }
+.msg { color: var(--text-2); }
+.msg.err { color: var(--err-text); }
+
+.chip { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
+.chip.ok, .chip.busy { color: var(--text); } .chip.ok::before, .chip.busy::before { background: var(--accent); }
+.chip.warn { color: var(--warn-text); } .chip.warn::before { background: var(--warn); }
+.chip.err { color: var(--err-text); } .chip.err::before { background: var(--err); }
+.notice { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; padding: 8px 12px; border-radius: 6px; background: var(--surface-2); margin-bottom: 12px; overflow-wrap: anywhere; }
+#notices:not(:empty) { margin-bottom: 24px; }
+.notice.warn { background: var(--warn-soft); }
+.notice.err { background: var(--err-soft); }
+.notice > .grow { flex: 1 1 280px; }
+.notice .btn { margin: -2px 0; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 16px 32px; }
+.stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .k { color: var(--text-2); font-size: 12px; line-height: 18px; }
+.stat .v { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat .v small { font-size: 14px; color: var(--text-3); font-weight: 400; letter-spacing: 0; }
+.bar { height: 3px; margin: 4px 0; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--text-3); }
+.bar.warn span { background: var(--warn); }
+.kv { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 6px 24px; margin: 0; }
+.kv dt { color: var(--text-2); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+table { width: calc(100% + 16px); margin: 0 -8px; border-collapse: collapse; }
+th { text-align: left; font-weight: 500; font-size: 12px; line-height: 18px; color: var(--text-3); padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+td { padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 tr:last-child td { border-bottom: 0; }
-td.num { font-variant-numeric: tabular-nums; }
-.cat { font-size: 12px; font-weight: 600; text-transform: capitalize; }
-.cat::before { content: "●"; margin-right: 5px; }
-.cat.low { color: var(--low); } .cat.medium { color: var(--medium); } .cat.high { color: var(--high); }
-.cat.extreme { color: var(--extreme); } .cat.none { color: var(--none); }
-.empty { color: var(--muted); padding: 6px 0; }
-.err { color: var(--bad); font-size: 12.5px; }
-.scroll { overflow-x: auto; }
-#banner { display: none; margin-bottom: 16px; padding: 10px 14px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); }
-input, textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
-  border-radius: 8px; padding: 7px 10px; min-width: 0; }
-input:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-input[type=number] { width: 88px; }
-input:disabled, textarea:disabled { opacity: .6; }
-.notice { margin-bottom: 16px; padding: 10px 14px; border-radius: 10px; background: var(--bar); color: var(--ink); }
-.notice.warn { background: var(--warn-soft); color: var(--warn); }
-.notice code, .cmd { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px;
-  background: var(--bar); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
-.big { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.stack > * + * { margin-top: 12px; }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; margin-bottom: 14px; }
-.fields label { display: grid; gap: 4px; color: var(--muted); font-size: 12.5px; }
-.fields .unit { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.seg button { border: 0; border-radius: 0; background: transparent; }
-.seg button.on { background: var(--accent-soft); color: var(--accent); }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chips button { padding: 4px 10px; font-size: 12.5px; border-radius: 999px; }
-a { color: var(--accent); }
-.msg { font-size: 12.5px; min-height: 1.2em; }
-.msg.ok { color: var(--accent); } .msg.bad { color: var(--bad); }
-ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
-ol.steps li { counter-increment: s; display: grid; grid-template-columns: 28px 1fr; gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-ol.steps li:last-child { border-bottom: 0; }
-ol.steps li::before { content: counter(s); grid-row: span 2; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 12px; font-weight: 650; background: var(--bar); color: var(--muted); }
-ol.steps li.done::before { content: "✓"; background: var(--accent-soft); color: var(--accent); }
-ol.steps b { font-weight: 600; }
-.ro .ctl { display: none !important; }
+td:first-child { font-weight: 500; }
+.sub { display: block; color: var(--text-3); font-size: 12px; line-height: 18px; font-weight: 400; overflow-wrap: anywhere; }
+.sub.err { color: var(--err-text); }
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
+.steps li { counter-increment: s; position: relative; padding: 6px 0 6px 28px; overflow-wrap: anywhere; }
+.steps li::before { content: counter(s); position: absolute; left: 0; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.steps p { color: var(--text-2); }
+
+@media (max-width: 640px) { main { padding: 12px 16px 48px; } }
+@container (max-width: 640px) {
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .kv dd { margin-bottom: 8px; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  tr { display: flex; flex-wrap: wrap; gap: 2px 16px; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+  tbody tr:last-child { border-bottom: 0; }
+  td { display: flex; gap: 6px; padding: 0; border: 0; min-width: 0; }
+  td:first-child { flex: 1 1 100%; }
+  td:empty { display: none; }
+  td[data-label]:not(:first-child)::before { content: attr(data-label); color: var(--text-3); font-size: 12px; }
+}
 </style>
 </head>
 <body>
 <main>
-  <div id="banner">Cannot reach the node daemon. Retrying…</div>
-  <div class="notice" id="ronote" style="display:none">This page is read-only. To control the node, run <code>crowdvm-node open</code> on this machine.</div>
-  <div class="notice warn" id="evacnote" style="display:none"></div>
-  <div class="notice" id="updnote" style="display:none"></div>
-  <div class="notice warn" id="uploadnote" style="display:none"></div>
-  <header>
-    <div>
-      <h1 id="name">CrowdVM Node</h1>
-      <div class="sub mono" id="nodeid">—</div>
-    </div>
-    <span class="pill" id="conn">…</span>
-    <span class="pill" id="accept">…</span>
-    <div class="spacer"></div>
-    <button id="pause" class="ctl">Pause</button>
-  </header>
-
-  <div class="grid">
+  <div class="top">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><rect x="7" y="7" width="8" height="8" rx="2" fill="var(--accent-fg)"/><rect x="17" y="7" width="8" height="8" rx="2" fill="var(--accent-fg)" fill-opacity=".55"/><rect x="7" y="17" width="8" height="8" rx="2" fill="var(--accent-fg)" fill-opacity=".55"/><rect x="17.75" y="17.75" width="6.5" height="6.5" rx="1.5" fill="none" stroke="var(--accent-fg)" stroke-width="1.5"/></svg>
+    <b id="name">CrowdVM node</b>
+    <span id="dash"></span>
+  </div>
+  <div class="head">
+    <div class="grow" id="now" role="status">Loading…</div>
+    <div class="row" id="actions"></div>
+  </div>
+  <div id="notices"></div>
+  <div id="page" hidden>
+    <div class="stats" id="stats"></div>
     <section>
-      <h2>Availability</h2>
-      <div class="stack">
-        <div class="seg ctl" role="group" aria-label="Availability mode">
+      <div class="sec-head"><h2>Running here</h2></div>
+      <div id="vms"></div>
+    </section>
+    <section id="xfersec" hidden>
+      <div class="sec-head"><h2>Transfers</h2></div>
+      <div class="stats" id="xfers"></div>
+    </section>
+    <section>
+      <div class="sec-head"><h2>When to offer</h2></div>
+      <div id="schedro"></div>
+      <form class="form ctl" id="schedform">
+        <div class="seg" role="group" aria-label="When to offer">
           <button id="modeAlways" type="button">Always</button>
           <button id="modeSched" type="button">On a schedule</button>
         </div>
-        <div id="schedbox" class="stack">
-          <div class="row"><input id="sched" style="flex:1" placeholder="mon-fri 19:00-08:00; sat,sun" aria-label="Schedule">
-            <button id="schedSave" class="ctl primary">Save</button></div>
-          <div class="chips ctl">
-            <button data-s="mon-fri 18:00-08:00; sat,sun">Evenings and weekends</button>
-            <button data-s="daily 22:00-07:00">Nights</button>
-            <button data-s="weekends">Weekends</button>
+        <div class="field" id="schedbox">
+          <label for="sched">Schedule</label>
+          <input class="input mono" id="sched" placeholder="mon-fri 19:00-08:00; sat,sun" autocomplete="off" spellcheck="false">
+          <div class="hint">In this PC’s local time. Days: mon to sun, daily, weekdays, weekends. A range like 19:00-08:00 runs past midnight.</div>
+          <div class="row" id="presets">
+            <button class="btn sm" type="button" data-s="mon-fri 18:00-08:00; sat,sun">Evenings and weekends</button>
+            <button class="btn sm" type="button" data-s="daily 22:00-07:00">Nights</button>
+            <button class="btn sm" type="button" data-s="weekends">Weekends</button>
           </div>
-          <div class="sub">Local time. Days: mon–sun, daily, weekdays, weekends. A range like 19:00-08:00 runs past midnight.</div>
         </div>
-        <div id="now"></div>
-        <div class="row ctl"><button id="hold" style="display:none"></button><button id="unhold" style="display:none">Back to the schedule</button></div>
-        <div class="msg" id="availmsg"></div>
-      </div>
+        <div class="row" id="schedrow"><button class="btn primary" id="schedSave" type="submit">Save</button><span class="msg" id="schedmsg" role="status"></span></div>
+      </form>
     </section>
-
+    <section class="ctl">
+      <div class="sec-head"><h2>Limits</h2></div>
+      <p class="sec-hint">What the pool may use of this PC. A lower limit only keeps new sandboxes out. Running ones are never stopped.</p>
+      <form class="form" id="limits">
+        <div class="fields">
+          <div class="field"><label for="f-cpus">CPUs</label><input class="input" id="f-cpus" type="number" min="1" step="1"><div class="hint" id="u-cpus"></div></div>
+          <div class="field"><label for="f-memory">Memory in GiB</label><input class="input" id="f-memory" type="number" min="1" step="1"><div class="hint" id="u-memory"></div></div>
+          <div class="field"><label for="f-disk">Disk in GiB</label><input class="input" id="f-disk" type="number" min="1" step="1"><div class="hint">Empty: half of what is free on the drive.</div></div>
+          <div class="field"><label for="f-max">Sandboxes at once</label><input class="input" id="f-max" type="number" min="1" step="1"></div>
+        </div>
+        <div class="row"><button class="btn primary" type="submit">Save</button><span class="msg" id="limitsmsg" role="status"></span></div>
+      </form>
+    </section>
     <section>
-      <h2>Earned</h2>
-      <div class="big" id="earned">—</div>
-      <div class="sub" id="earned24">credits in total</div>
-      <p class="sub" id="earnhint">One credit is one hour of a default sandbox hosted here.</p>
-      <a id="dash1" target="_blank" rel="noreferrer noopener">History on the dashboard ↗</a>
+      <div class="sec-head"><h2>Benchmark<small id="score"></small></h2><button class="btn sm ctl" id="bench" type="button"></button></div>
+      <div id="benchrows"></div>
     </section>
-
-    <section class="wide">
-      <h2>Shared resources</h2>
-      <div class="fields">
-        <label>CPUs<span><input id="f-cpus" type="number" min="1" step="1"><span class="unit" id="u-cpus"></span></span></label>
-        <label>Memory<span><input id="f-memory" type="number" min="1" step="1"><span class="unit" id="u-memory"></span></span></label>
-        <label>Disk CrowdVM may use<span><input id="f-disk" type="number" min="1" step="1" title="Empty: half of what is free on the drive"><span class="unit">GiB</span></span></label>
-        <label>Max sandboxes<span><input id="f-max" type="number" min="1" step="1"></span></label>
-      </div>
-      <div class="row ctl"><button id="limitsSave" class="primary">Save</button><span class="sub">Applies at once. Running sandboxes are never stopped: a lower limit only keeps new ones out.</span></div>
-      <div class="msg" id="limitsmsg"></div>
-      <div class="notice warn" id="restartnote" style="display:none; margin-top:12px"></div>
-      <div id="meters" style="margin-top:14px"></div>
-      <div class="err" id="diskfull"></div>
-      <div class="sub" id="diskio"></div>
-    </section>
-
-    <section class="wide">
-      <h2>Running here</h2>
-      <div class="scroll"><table>
-        <thead><tr><th>Sandbox</th><th>State</th><th>Size</th><th>Running for</th><th>Written</th><th>Direct</th></tr></thead>
-        <tbody id="vms"></tbody>
-      </table></div>
-    </section>
-
     <section>
-      <h2>Server</h2>
-      <dl>
-        <dt>Address</dt><dd class="mono" id="server">—</dd>
-        <dt>Connected</dt><dd id="since">—</dd>
-        <dt>Heartbeat</dt><dd id="hb">—</dd>
-        <dt>Driver</dt><dd id="driver">—</dd>
-        <dt>Direct ports</dt><dd class="mono" id="direct">off</dd>
-        <dt>Snapshots</dt><dd id="snapint">—</dd>
-      </dl>
-      <div class="err" id="connerr"></div>
+      <div class="sec-head"><h2>Machine</h2></div>
+      <dl class="kv" id="machine"></dl>
     </section>
-
     <section>
-      <h2>Leave the pool</h2>
+      <div class="sec-head"><h2>Leave the pool</h2></div>
       <ol class="steps" id="leave"></ol>
-    </section>
-
-    <section class="wide">
-      <h2>Benchmark</h2>
-      <div class="row" style="margin-bottom:10px"><div class="score" style="margin:0"><b id="score">—</b><span class="tier" id="tier"></span><span class="sub" id="ranat"></span></div>
-        <div class="spacer"></div><button id="bench" class="ctl">Re-run benchmark</button></div>
-      <div class="scroll"><table>
-        <thead><tr><th>Dimension</th><th>Measured</th><th>Category</th></tr></thead>
-        <tbody id="benchrows"></tbody>
-      </table></div>
-    </section>
-
-    <section class="wide" id="xfersec" style="display:none">
-      <h2>Transfers</h2>
-      <div id="xfers"></div>
     </section>
   </div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// h("div.row", {attrs}, ...children) as in the dashboard. Children are text or nodes, never HTML strings.
+function h(sel, attrs, ...kids) {
+  if (attrs == null || typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs)) { kids.unshift(attrs); attrs = {}; }
+  const [tag, ...cls] = sel.split("."), el = document.createElement(tag);
+  if (cls.length) el.className = cls.join(" ");
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...kids.flat(9).filter((k) => k != null && k !== false && k !== ""));
+  return el;
+}
+// Redraw only what changed: focus and text selection survive the polling.
+function put(id, ...kids) {
+  const t = h("div", null, ...kids), el = $(id);
+  if (el._html === t.innerHTML) return;
+  el._html = t.innerHTML;
+  el.replaceChildren(...t.childNodes);
+}
+const btn = (label, onclick, cls = "", disabled = false) => h("button.btn" + cls, {type: "button", onclick, disabled}, label);
+const link = (href, text) => h("a", {href, target: "_blank", rel: "noreferrer noopener"}, text);
+const code = (t) => h("code", null, t);
+
 const num = (v, d = 0) => Number(v || 0).toLocaleString(undefined, {maximumFractionDigits: d});
-const gib = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1) + " GiB";
+const plural = (n, w, ws = w + "s") => num(n) + " " + (n === 1 ? w : ws);
+const gib = (mib) => num(mib / 1024, mib >= 10240 ? 0 : 1);
 const bytes = (b) => b < 0 ? "?" : b >= 1<<30 ? (b / (1<<30)).toFixed(2) + " GiB" : (b / (1<<20)).toFixed(1) + " MiB";
-const wholeGiB = (b) => num(Math.floor(b / 2 ** 30)) + " GiB"; // like status and the dashboard
+const wholeGiB = (b) => num(Math.floor(b / 2 ** 30)); // like status and the dashboard
 const set = (t) => t && !String(t).startsWith("0001");
 // Disk I/O in decimal units, as drives rate endurance (TBW), and the time it covers.
 const dec = (b) => b >= 1e12 ? (b / 1e12).toFixed(2) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
 const span = (s) => s < 3600 ? Math.max(1, Math.floor(s / 60)) + " min" : s < 48 * 3600 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days";
 function clock(t) {
-  const d = new Date(t), now = new Date();
-  const hm = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-  if (d.toDateString() === now.toDateString()) return hm;
-  return d.toLocaleDateString([], {weekday: "short"}) + " " + hm;
+  const d = new Date(t), hm = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  return d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString([], {weekday: "short"}) + " " + hm;
 }
 function ago(t) {
   if (!set(t)) return "—";
   const s = Math.max(0, (Date.now() - new Date(t)) / 1000);
-  if (s < 60) return Math.round(s) + "s ago";
-  if (s < 3600) return Math.round(s / 60) + "m ago";
-  if (s < 86400) return Math.round(s / 3600) + "h ago";
-  return new Date(t).toLocaleString();
+  return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : plural(Math.round(s / 86400), "day") + " ago";
 }
 function dur(t) {
   if (!set(t)) return "—";
   const m = Math.max(0, Math.round((Date.now() - new Date(t)) / 60000));
   return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
 }
-function meter(label, used, total, fmt) {
-  const pct = total > 0 ? Math.min(100, used / total * 100) : 0;
-  return `<div class="meter"><div class="row" style="justify-content:space-between"><span>${label}</span><span class="sub">${fmt(used)} / ${fmt(total)}</span></div>
-    <div class="track"><div class="fill ${pct > 85 ? "hot" : ""}" style="width:${pct}%"></div></div></div>`;
-}
-const cat = (c) => `<span class="cat ${esc(c || "none")}">${esc(c || "none")}</span>`;
-let state = null, schedMode = null, limitsDirty = false;
 
-function say(id, text, ok) { const e = $(id); e.textContent = text || ""; e.className = "msg " + (ok ? "ok" : "bad"); }
+let state = null;        // the last GET /api/status
+let down = false;        // the daemon does not answer
+let schedMode = null;    // the owner picked a mode and has not saved it
+let schedDirty = false, limitsDirty = false;
+let problem = "";        // the last action that failed
+let upd = null, updMsg = "", updating = false, restarting = false;
+
 // bugs-r12-opus 1: the login session lives in localStorage (per origin, so per
 // port; a cookie would go to every local port) and goes out in a header.
 // bugs-r13-opus 5: the page never sends the session's secret part. It sends
@@ -290,39 +288,37 @@ async function call(path, body) {
   return j;
 }
 const setKey = (key, value) => call("/api/config", {key, value});
+// Run an action of the page head or a notice; what goes wrong becomes a notice.
+async function act(fn) {
+  problem = "";
+  try { await fn(); } catch (e) { problem = e.message; }
+  refresh();
+}
+function say(id, text, ok) { $(id).textContent = text || ""; $(id).className = ok ? "msg" : "msg err"; }
 
-$("pause").onclick = async () => {
-  try { await setKey("paused", String(!state.paused)); } catch (e) { alert(e.message); }
+// ---------------- forms ----------------
+$("modeAlways").onclick = () => { schedMode = "always"; schedDirty = !!state.schedule; say("schedmsg", ""); renderSchedule(state); };
+$("modeSched").onclick = () => { schedMode = "sched"; schedDirty = !state.schedule; say("schedmsg", ""); renderSchedule(state); $("sched").focus(); };
+$("sched").oninput = () => { schedDirty = true; renderSchedule(state); };
+document.querySelectorAll("#presets button").forEach((b) => b.onclick = () => { $("sched").value = b.dataset.s; schedDirty = true; renderSchedule(state); });
+$("schedform").onsubmit = async (e) => {
+  e.preventDefault();
+  const always = scheduleMode(state) === "always", v = always ? "" : $("sched").value.trim();
+  if (!always && !v) { say("schedmsg", "Enter a schedule."); $("sched").focus(); return; }
+  try { await setKey("schedule", v); schedMode = null; schedDirty = false; say("schedmsg", always ? "Saved. It offers whenever it is not paused." : "Saved.", true); }
+  catch (e) { say("schedmsg", e.message); }
   refresh();
 };
-$("bench").onclick = async () => { try { await call("/api/bench"); } catch (e) { alert(e.message); } refresh(); };
-$("modeAlways").onclick = async () => {
-  if (!state.schedule) { schedMode = "always"; render(state); return; }
-  try { await setKey("schedule", ""); schedMode = null; say("availmsg", "Offers whenever it is not paused.", true); }
-  catch (e) { say("availmsg", e.message); }
-  refresh();
-};
-$("modeSched").onclick = () => { schedMode = "sched"; render(state); $("sched").focus(); };
-document.querySelectorAll(".chips button").forEach((b) => b.onclick = () => { $("sched").value = b.dataset.s; $("sched").focus(); });
-$("schedSave").onclick = async () => {
-  try { await setKey("schedule", $("sched").value.trim()); schedMode = null; say("availmsg", "Schedule saved.", true); }
-  catch (e) { say("availmsg", e.message); }
-  refresh();
-};
-$("hold").onclick = async () => {
-  try { await setKey("schedule-hold", $("hold").dataset.v); say("availmsg", ""); } catch (e) { say("availmsg", e.message); }
-  refresh();
-};
-$("unhold").onclick = async () => { try { await setKey("schedule-hold", ""); } catch (e) { say("availmsg", e.message); } refresh(); };
-
-["f-cpus", "f-memory", "f-disk", "f-max"].forEach((id) => $(id).oninput = () => { limitsDirty = true; });
-$("limitsSave").onclick = async () => {
+const FIELDS = ["f-cpus", "f-memory", "f-disk", "f-max"];
+FIELDS.forEach((id) => $(id).oninput = () => { limitsDirty = true; say("limitsmsg", ""); });
+$("limits").onsubmit = async (e) => {
+  e.preventDefault();
   const want = {cpus: $("f-cpus").value, memory: $("f-memory").value + "G", disk: $("f-disk").value ? $("f-disk").value + "G" : "auto", "max-sandboxes": $("f-max").value};
   const cur = limitValues(state.settings || {});
   try {
     for (const [k, v] of Object.entries(want)) if (String(v) !== String(cur[k])) await setKey(k, v);
     limitsDirty = false;
-    say("limitsmsg", "Saved and applied.", true);
+    say("limitsmsg", "Saved. It applies now.", true);
   } catch (e) { say("limitsmsg", e.message); }
   refresh();
 };
@@ -330,218 +326,224 @@ function limitValues(st) {
   const mib = parseInt(st.memory) || 0, disk = parseInt(st.disk);
   return {cpus: st.cpus, memory: Math.round(mib / 1024) + "G", disk: disk ? disk + "G" : "auto", "max-sandboxes": st["max-sandboxes"]};
 }
+$("bench").onclick = () => act(() => call("/api/bench"));
 
-function acceptState(s) {
-  const p = s.pause || {};
-  if (s.evacuation) return ["bad", s.evacuation.reason === "outdated" ? "Needs update" : "Evacuating"];
-  if (s.drained) return ["warn", "Drained"];
-  if (s.paused) return ["warn", s.vms.length ? `Paused · ${s.vms.length} still running` : "Paused"];
-  if (p.paused && p.reason === "hold") return ["warn", "Paused until " + clock(p.until)];
-  if (p.paused) return ["warn", "Outside schedule"];
-  return ["ok", "Offering"];
+// ---------------- what the page shows ----------------
+const dashURL = (s) => (s.server || "").replace(/\/+$/, "") + "/nodes";
+
+// The answer to "is my PC lending right now?": [kind, title, text].
+function answer(s) {
+  if (down) return ["", "Not running", restarting ? "The node restarts. This page comes back by itself." : "crowdvm-node does not answer on this machine. It may be restarting. This page keeps trying."];
+  if (!s.server) return ["warn", "Not joined", ["This PC is in no pool yet. Get the join command on the server’s dashboard: Nodes, then “Add a machine”."]];
+  const p = s.pause || {}, ev = s.evacuation, up = s.update || {}, n = s.vms.length, also = s.paused ? " You also paused it." : "";
+  const running = n === 0 ? "" : n === 1 ? " The sandbox that runs here continues." : ` The ${n} sandboxes that run here continue.`;
+  const moved = ev && (new Date(ev.deadline) > new Date()
+    ? [" Sandboxes still here at ", h("b", null, clock(ev.deadline)), " are stopped. Their disks are saved, and they resume on other nodes."]
+    : " Its sandboxes are moving to other nodes.");
+  if (!(s.connection || {}).connected) return ["err", "Disconnected", ["This node cannot reach its server, so no new sandboxes start here. It keeps trying.", running, also]];
+  if ((ev && ev.reason === "outdated") || up.state === "outdated") return ["warn", "Update required", ["No new sandboxes start here until this node is updated.", moved || running, also]];
+  if (ev) return ["warn", "Evacuating", ["This machine is being reclaimed. No new sandboxes start here.", moved, also]];
+  if (s.drained) return ["", "Drained", ["You or an admin drained this node on the server. No new sandboxes start here.", running, " To undo it, open the ", link(dashURL(s), "dashboard"), ".", also]];
+  if (s.paused) return ["", "Paused", ["No new sandboxes start here until you resume.", running,
+    n ? [" To get the machine back now, evacuate it on the ", link(dashURL(s), "dashboard"), "."] : ""]];
+  if (p.paused && p.reason === "hold") return ["", "Paused until " + clock(p.until), ["Then the schedule decides again.", running]];
+  if (p.paused) return ["", "Outside the schedule", ["No new sandboxes start here", set(p.until) ? ` until ${clock(p.until)}.` : ".", running]];
+  return ["ok", set(p.until) ? "Offering until " + clock(p.until) : "Offering", ["The pool can start sandboxes on this PC.",
+    s.scheduleHold ? " Then the schedule decides again." : set(p.until) ? " Then the schedule pauses it." : "", s.authorized ? " Pause keeps new ones out. Running ones continue." : ""]];
 }
 
-function renderAvailability(s) {
-  const p = s.pause || {}, hasSched = !!s.schedule, mode = schedMode || (hasSched ? "sched" : "always");
-  $("modeAlways").className = mode === "always" ? "on" : "";
-  $("modeSched").className = mode === "sched" ? "on" : "";
-  $("schedbox").style.display = mode === "sched" ? "" : "none";
-  if (document.activeElement !== $("sched") && schedMode !== "sched") $("sched").value = s.schedule || "";
-  $("sched").disabled = !s.authorized;
-  let now;
-  const n = s.vms.length;
-  if (s.paused) now = "<b>Paused by you.</b> No new sandboxes until you resume" + (n === 1 ? "; the one running here keeps running." : n ? `; the ${n} running here keep running.` : ".");
-  else if (p.paused && p.reason === "hold") now = `<b>Paused</b> until ${esc(clock(p.until))}, then the schedule takes over.`;
-  else if (p.paused) now = `<b>Outside the schedule.</b>` + (set(p.until) ? ` Offers again at ${esc(clock(p.until))}.` : "");
-  else if (s.scheduleHold) now = `<b>Offering</b> until ${esc(clock(p.until))} (held), then the schedule takes over.`;
-  else if (set(p.until)) now = `<b>Offering</b> until ${esc(clock(p.until))}.`;
-  else now = "<b>Offering</b> whenever the server has work.";
-  $("now").innerHTML = now;
-  const holdable = hasSched && !s.paused && set(p.until) && !s.scheduleHold;
-  $("hold").style.display = holdable ? "" : "none";
-  if (holdable) {
-    $("hold").dataset.v = p.paused ? "offer" : "pause";
-    $("hold").textContent = (p.paused ? "Offer until " : "Pause until ") + clock(p.until);
-  }
-  $("unhold").style.display = s.scheduleHold && !s.paused ? "" : "none";
+function actions(s) {
+  if (down || !s.authorized) return [];
+  const p = s.pause || {}, out = [];
+  if (s.schedule && !s.paused && s.scheduleHold) out.push(btn("Back to the schedule", () => act(() => setKey("schedule-hold", ""))));
+  else if (s.schedule && !s.paused && set(p.until)) out.push(btn((p.paused ? "Offer until " : "Pause until ") + clock(p.until), () => act(() => setKey("schedule-hold", p.paused ? "offer" : "pause"))));
+  out.push(btn(s.paused ? "Resume" : "Pause", () => act(() => setKey("paused", String(!s.paused))), s.paused ? ".primary" : ""));
+  return out;
 }
 
-function renderLimits(s) {
-  const st = s.settings || {}, h = s.host || {};
-  $("u-cpus").textContent = "of " + h.cpus;
-  $("u-memory").textContent = "GiB of " + Math.floor((h.memoryMiB || 0) / 1024);
-  $("f-cpus").max = h.cpus;
-  $("f-disk").placeholder = "auto: " + Math.floor(s.disk.limitBytes / 2 ** 30);
-  for (const id of ["f-cpus", "f-memory", "f-disk", "f-max"]) $(id).disabled = !s.authorized;
-  if (s.authorized && !limitsDirty && !document.activeElement.id.startsWith("f-")) {
-    const v = limitValues(st);
-    $("f-cpus").value = v.cpus; $("f-memory").value = parseInt(v.memory); $("f-disk").value = parseInt(v.disk) || ""; $("f-max").value = v["max-sandboxes"];
-  } else if (!s.authorized) {
-    const c = s.capacity;
-    $("f-cpus").value = c.vcpu; $("f-memory").value = Math.round(c.memoryMiB / 1024); $("f-disk").value = Math.floor(s.disk.limitBytes / 2 ** 30); $("f-max").value = c.maxSandboxes;
-  }
+function notices(s) {
+  const out = [], add = (kind, ...kids) => out.push(h("div.notice" + kind, null, ...kids));
+  const text = (...kids) => h("div.grow", null, ...kids);
+  if (problem) add(".err", text(problem));
+  if (down) return out;
+  if (!s.authorized) add("", text("This page is read-only. To control the node, run ", code("crowdvm-node open"), " on this machine."));
+  const c = s.connection || {};
+  if (s.server && !c.connected && c.lastError) add(".err", text("The last try failed: " + c.lastError));
+  out.push(updateNotice(s));
+  if (s.serverOutdated) add(".warn", text("The server is older than this node supports. Ask its operator to upgrade it."));
+  if (s.disk.full) add(".warn", text("No new sandboxes fit: " + s.disk.full + "."));
+  const ut = s.uploadTrouble;
+  if (ut) add(".warn", text("Snapshot uploads fail: " + plural(ut.layers, "layer") + ", since ", h("b", null, clock(ut.since)),
+    set(ut.retryAt) && new Date(ut.retryAt) > new Date() ? [". The next try is at ", h("b", null, clock(ut.retryAt))] : "", ".", h("span.sub", null, ut.error)));
   const pend = s.restartPending || [];
-  $("restartnote").style.display = pend.length ? "" : "none";
-  $("restartnote").innerHTML = pend.length ? `Saved, applies after a restart: <span class="cmd">${pend.map(esc).join(", ")}</span>. Running sandboxes keep running. ` +
-    (s.canRestart && s.authorized ? `<button id="restart" class="ctl">Restart node</button>` : `Restart the node from a terminal.`) : "";
-  if ($("restart")) $("restart").onclick = async () => {
-    try { await call("/api/restart"); $("restartnote").textContent = "Restarting… the page reconnects by itself."; }
-    catch (e) { alert(e.message); }
-  };
+  if (!pend.length) restarting = false;
+  if (pend.length) add(".warn", text("Saved, but it applies only after a restart: ", pend.map((k, i) => [i ? ", " : "", code(k)]), ". Running sandboxes continue.",
+    s.canRestart && s.authorized ? "" : " Restart the node from a terminal."),
+  s.canRestart && s.authorized ? btn(restarting ? "Restarting…" : "Restart node", () => act(async () => { await call("/api/restart"); restarting = true; }), ".sm", restarting) : "");
+  return out;
 }
 
 // Update: the node's own check (GET /api/update, cached by the daemon) or
 // the server's view in status.update {state, latest, deadline, command}.
-let upd = null, updMsg = "";
 async function checkUpdate() {
   try { upd = await (await fetch("/api/update", {cache: "no-store"})).json(); } catch (e) {}
-  if (state) renderUpdate(state);
+  if (state) render(state);
 }
-function renderUpdate(s) {
+function updateNotice(s) {
   const su = s.update && typeof s.update === "object" ? s.update : null;
-  const fromServer = su && su.state && !["", "current", "ok", "none"].includes(su.state);
-  const latest = (su && su.latest) || (upd && upd.latest) || "";
-  const show = updMsg || fromServer || (upd && upd.available);
-  $("updnote").style.display = show ? "" : "none";
-  if (!show) return;
-  $("updnote").className = "notice" + (su && set(su.deadline) ? " warn" : "");
-  if (updMsg) { $("updnote").textContent = updMsg; return; }
-  let h = `crowdvm-node <b>${esc(latest || "update")}</b> is available (this node runs ${esc(s.version)})`;
-  if (su && set(su.deadline)) h += `. Update by <b>${esc(clock(su.deadline))}</b>`;
-  h += ". Running sandboxes keep running. ";
-  h += s.authorized ? `<button id="update" class="ctl">Update node</button>` :
-    `Run <span class="cmd">${esc((su && su.command) || "crowdvm-node update")}</span> on this machine.`;
-  $("updnote").innerHTML = h;
-  if ($("update")) $("update").onclick = async () => {
-    $("update").disabled = true; $("update").textContent = "Updating…";
-    try {
-      const r = await call("/api/update");
-      updMsg = !r.updated ? "Already up to date." : r.restarting ? "Updated. The node restarts; the page reconnects by itself." :
-        "Updated to " + (r.latest || "the new version") + ". Restart the node to use it.";
-      upd = null;
-    } catch (e) { updMsg = "Update failed: " + e.message; }
-    renderUpdate(state);
-    setTimeout(() => { updMsg = ""; checkUpdate(); }, 15000);
-  };
+  const fromServer = su && su.state && !["current", "ok", "none"].includes(su.state);
+  if (updMsg) return h("div.notice", null, updMsg);
+  if (!fromServer && !(upd && upd.available)) return "";
+  const latest = (su && su.latest) || (upd && upd.latest);
+  return h("div.notice" + (fromServer && su.state !== "available" ? ".warn" : ""), null,
+    h("div.grow", null, latest ? ["crowdvm-node ", h("b", null, latest), " is available."] : "An update of crowdvm-node is available.", ` This node runs ${s.version}.`,
+      su && set(su.deadline) ? [" Update by ", h("b", null, clock(su.deadline)), "."] : "", " The update does not stop running sandboxes.",
+      s.authorized ? "" : [" Run ", code((su && su.command) || "crowdvm-node update"), " on this machine."]),
+    s.authorized ? btn(updating ? "Updating…" : "Update node", update, ".sm", updating) : "");
+}
+async function update() {
+  updating = true; render(state);
+  try {
+    const r = await call("/api/update");
+    updMsg = !r.updated ? "The node is already up to date." : r.restarting ? "Updated. The node restarts, and this page comes back by itself." :
+      "Updated to " + (r.latest || "the new version") + ". Restart the node to use it.";
+    upd = null;
+  } catch (e) { updMsg = "The update failed: " + e.message; }
+  updating = false; render(state);
+  setTimeout(() => { updMsg = ""; checkUpdate(); }, 15000);
+}
+
+const stat = ({label, value, of, pct, warn, hint}) => {
+  const fill = h("span", {style: `width:${Math.min(100, pct || 0)}%`});
+  return h("div.stat", null, h("span.k", null, label), h("span.v", null, String(value), of != null ? h("small", null, " / " + of) : ""),
+    pct != null ? h("div.bar" + (warn && pct >= 90 ? ".warn" : ""), null, fill) : "", hint ? h("span.hint", null, hint) : "");
+};
+const pct = (u, t) => t > 0 ? u / t * 100 : 0;
+const table = (cols, rows) => h("table", null, h("thead", null, h("tr", null, cols.map((c) => h("th", {scope: "col"}, c)))),
+  h("tbody", null, rows.map((r) => h("tr", null, r.map((v, i) => h("td", {"data-label": cols[i]}, v))))));
+
+const scheduleMode = (s) => schedMode || (s.schedule ? "sched" : "always");
+function renderSchedule(s) {
+  put("schedro", s.authorized ? "" : s.schedule ? ["On a schedule: ", code(s.schedule)] : "Always, unless it is paused.");
+  const mode = scheduleMode(s);
+  $("modeAlways").setAttribute("aria-pressed", mode === "always");
+  $("modeSched").setAttribute("aria-pressed", mode === "sched");
+  $("schedbox").hidden = mode !== "sched";
+  if (!schedDirty && document.activeElement !== $("sched")) $("sched").value = s.schedule || "";
+  $("schedSave").hidden = !schedDirty;
+  $("schedrow").hidden = !schedDirty && !$("schedmsg").textContent;
+}
+
+function renderLimits(s) {
+  const o = s.host || {};
+  $("u-cpus").textContent = `This PC has ${o.cpus}.`;
+  $("u-memory").textContent = `This PC has ${Math.floor((o.memoryMiB || 0) / 1024)}.`;
+  $("f-cpus").max = o.cpus;
+  $("f-disk").placeholder = "auto: " + Math.floor(s.disk.limitBytes / 2 ** 30);
+  if (limitsDirty || FIELDS.includes(document.activeElement.id)) return;
+  const v = limitValues(s.settings || {});
+  $("f-cpus").value = v.cpus; $("f-memory").value = parseInt(v.memory); $("f-disk").value = parseInt(v.disk) || ""; $("f-max").value = v["max-sandboxes"];
+}
+
+function renderBenchmark(s) {
+  const b = s.benchmark || {}, cs = b.categories || {}, ran = set(b.ranAt);
+  $("bench").disabled = s.benchmarkRunning;
+  $("bench").textContent = s.benchmarkRunning ? "Measuring…" : ran ? "Run again" : "Run";
+  put("score", ran ? `score ${num(b.score)} of 1000, ${b.tier} tier, measured ${ago(b.ranAt)} in ${num(b.durationMs / 1000, 1)} s` : "");
+  if (!ran) return put("benchrows", h("p.faint", null, s.benchmarkRunning ? "The node measures this PC for the first time." : "Not measured yet."));
+  const n = b.network || {}, v = b.virtualization || {}, c = b.cpu || {}, m = b.memory || {}, d = b.disk || {}, gpus = b.gpus || [];
+  const join = (...x) => x.filter(Boolean).join(" · ");
+  const row = (part, level, main, sub) => [part, level || "none", h("div", null, main, sub ? h("span.sub", null, sub) : "")];
+  put("benchrows", table(["Part", "Level", "Measured"], [
+    row("CPU", cs.cpu, c.model, `${c.cores} cores, ${c.threads} threads · single ${num(c.singleScore)}, multi ${num(c.multiScore)} units/s`),
+    row("Memory", cs.memory, gib(m.totalMiB) + " GiB", `${gib(m.availableMiB)} GiB free · copies ${num(m.bandwidthMBps / 1000, 1)} GB/s`),
+    row("Disk", cs.disk, num(d.freeGiB) + " GiB free", join(`write ${num(d.writeMBps)} MB/s`, `read ${num(d.readMBps)} MB/s`,
+      d.syncWriteP99Ms && `flush p99 ${num(d.syncWriteP99Ms, 1)} ms`, d.sustainedWriteMBps && `sustained ${num(d.sustainedWriteMBps)} MB/s`)),
+    row("Network", cs.network, n.downMbps ? `${num(n.downMbps)} Mbps down, ${num(n.upMbps)} Mbps up` : "not measured", n.downMbps && join(num(n.latencyMs, 2) + " ms", n.via)),
+    row("GPU", cs.gpu, gpus.length ? gpus.map((g) => h("div", null, join(g.model, g.vramMiB && gib(g.vramMiB) + " GiB", g.compute && "CC " + g.compute))) : "none"),
+    row("Virtualization", ["kvm", "whpx", "hvf"].includes(v.accel) ? "high" : v.accel === "tcg" ? "low" : "none", join(v.accel || "none", v.nested && "nested"), v.qemu ? "QEMU " + v.qemu : "QEMU not found"),
+  ]));
 }
 
 function renderLeave(s) {
-  const name = s.name || "<node>", n = s.vms.length, dash = esc(dashURL(s));
-  const steps = [
-    [s.drained, "Drain", s.drained ? "Takes no new sandboxes and no request waits for it." :
-      `Stop new sandboxes for good: <span class="cmd">crowdvm nodes drain ${esc(name)}</span> or Drain on the <a href="${dash}" target="_blank" rel="noreferrer noopener">dashboard</a>.`],
-    [s.drained && n === 0, "Move the sandboxes", n === 0 ? "Nothing runs here." : s.evacuation ?
-      `${n} left. At ${esc(clock(s.evacuation.deadline))} they are stopped (disks saved) and resumed on other nodes.` :
-      `${n} running. Wait for them to stop, or evacuate: <span class="cmd">crowdvm nodes evacuate ${esc(name)}</span>. Their users get a warning first.`],
-    [false, "Remove the node", `<span class="cmd">crowdvm nodes remove ${esc(name)}</span> or Remove on the <a href="${dash}" target="_blank" rel="noreferrer noopener">dashboard</a>.`],
-    [false, "Uninstall", `<span class="cmd">crowdvm-node uninstall-service</span>, then delete <span class="cmd">${esc(s.dataDir)}</span>.`],
-  ];
-  $("leave").innerHTML = steps.map(([done, t, d]) => `<li class="${done ? "done" : ""}"><b>${t}</b><span class="sub">${d}</span></li>`).join("");
+  const name = s.name || "<node>", n = s.vms.length, dash = () => link(dashURL(s), "dashboard");
+  const step = (title, done, ...text) => h("li", null, h("b", null, title), done ? h("span.faint", null, " done") : "", h("p", null, ...text));
+  put("leave",
+    step("Drain", s.drained, s.drained ? "It takes no new sandboxes, and no request waits for it." : ["Stop new sandboxes for good. Use Drain on the ", dash(), " or run ", code("crowdvm nodes drain " + name), "."]),
+    step("Move the sandboxes", s.drained && !n, !n ? "Nothing runs here." : s.evacuation ? `${n} left. They move at ${clock(s.evacuation.deadline)}.` :
+      [`${n} running. Wait until they stop, or use Evacuate on the `, dash(), " or run ", code("crowdvm nodes evacuate " + name), ". Their users get a warning first."]),
+    step("Remove the node", false, "Use Remove on the ", dash(), " or run ", code("crowdvm nodes remove " + name), "."),
+    step("Uninstall", false, "Run ", code("crowdvm-node uninstall-service"), ", then delete ", code(s.dataDir), "."));
 }
 
-const dashURL = (s) => (s.server || "").replace(/\/+$/, "") + "/nodes";
-
+const VM = {running: "ok", error: "err", stopped: ""};
 function render(s) {
   state = s;
-  document.body.classList.toggle("ro", !s.authorized);
-  $("ronote").style.display = s.authorized ? "none" : "";
-  $("name").textContent = s.name || "CrowdVM Node";
-  document.title = (s.name ? s.name + " · " : "") + "CrowdVM Node";
-  $("nodeid").textContent = (s.nodeId || "not joined") + " · v" + s.version + " · " + s.os + "/" + s.arch;
-  const c = s.connection || {};
-  $("conn").className = "pill " + (c.connected ? "ok" : s.server ? "bad" : "warn");
-  $("conn").textContent = c.connected ? "Connected" : s.server ? "Disconnected" : "Not joined";
-  const [cls, label] = acceptState(s);
-  $("accept").className = "pill " + cls;
-  $("accept").textContent = label;
-  $("pause").textContent = s.paused ? "Resume" : "Pause";
-  $("pause").className = "ctl" + (s.paused ? " primary" : "");
-  $("evacnote").style.display = s.evacuation ? "" : "none";
-  if (s.evacuation) $("evacnote").innerHTML = s.evacuation.reason === "outdated"
-    ? `This node misses a required update. Unless it is updated, sandboxes still here at <b>${esc(clock(s.evacuation.deadline))}</b> are stopped, with their disks saved, and resumed on other nodes.`
-    : `This machine is being reclaimed. Sandboxes still here at <b>${esc(clock(s.evacuation.deadline))}</b> are stopped, with their disks saved, and resumed on other nodes.`;
+  const [kind, title, text] = answer(s);
+  $("now").className = "grow";
+  put("now", h("h1" + (kind && "." + kind), null, title), h("p", null, text));
+  put("notices", notices(s));
+  // The buttons are redrawn when their time or the state changes.
+  put("actions", actions(s));
+  document.title = title + " · " + (s.name || "CrowdVM node");
+  $("name").textContent = s.name || "CrowdVM node";
+  $("page").hidden = down;
+  if (down) return;
+  put("dash", s.server ? link(dashURL(s), "Dashboard") : "");
+  document.querySelectorAll("section.ctl, section .ctl").forEach((e) => { e.hidden = !s.authorized; });
 
-  const ut = s.uploadTrouble;
-  $("uploadnote").style.display = ut ? "" : "none";
-  if (ut) $("uploadnote").innerHTML = `Failing snapshot uploads: ${num(ut.layers)}, since <b>${esc(clock(ut.since))}</b>` +
-    (set(ut.retryAt) && new Date(ut.retryAt) > new Date() ? `. The next try is at <b>${esc(clock(ut.retryAt))}</b>` : "") +
-    `.<div class="sub">${esc(ut.error)}</div>`;
+  const c = s.connection || {}, cap = s.capacity, u = s.usage, d = s.disk, o = s.host || {}, io = s.diskIO;
+  put("stats", [
+    {label: "vCPU in use", value: num(u.vcpu), of: num(cap.vcpu), pct: pct(u.vcpu, cap.vcpu)},
+    {label: "Memory in use", value: gib(u.memoryMiB), of: gib(cap.memoryMiB) + " GiB", pct: pct(u.memoryMiB, cap.memoryMiB)},
+    {label: "Disk in use", value: wholeGiB(d.usedBytes), of: wholeGiB(d.limitBytes) + " GiB", pct: pct(d.usedBytes, d.limitBytes), warn: true, hint: wholeGiB(d.freeBytes) + " GiB free on the drive"},
+    {label: "Sandboxes", value: num(u.vms), of: num(cap.maxSandboxes), pct: pct(u.vms, cap.maxSandboxes)},
+    {label: "Credits earned", value: num(s.earnedCredits, 2), hint: num(s.earned24h, 2) + " in the last 24 h"},
+  ].map(stat));
 
-  if (!$("update") || !$("update").disabled) renderUpdate(s); // not while an update runs
-  renderAvailability(s);
-  $("earned").textContent = num(s.earnedCredits, 2);
-  $("earned24").textContent = `credits in total · ${num(s.earned24h, 2)} in the last 24 h`;
-  $("dash1").href = dashURL(s);
-  $("dash1").style.display = s.server ? "" : "none";
-  renderLimits(s);
-
-  $("server").textContent = s.server || "—";
-  $("since").textContent = c.connected ? ago(c.since) : "no";
-  $("hb").textContent = ago(c.lastHeartbeat);
-  $("driver").textContent = s.driver;
-  $("direct").textContent = s.directHost || "off";
-  $("snapint").textContent = s.snapshotIntervalSec > 0 ? "every " + Math.round(s.snapshotIntervalSec / 60) + " min" : "off";
-  $("connerr").textContent = !c.connected && c.lastError ? c.lastError : "";
-
-  const cap = s.capacity, u = s.usage;
-  $("meters").innerHTML =
-    meter("vCPU in use", u.vcpu, cap.vcpu, (v) => num(v)) +
-    meter("Memory in use", u.memoryMiB, cap.memoryMiB, gib) +
-    meter(`Disk used by CrowdVM <span class="sub">· ${wholeGiB(s.disk.freeBytes)} free on the drive</span>`, s.disk.usedBytes, s.disk.limitBytes, wholeGiB) +
-    meter("Sandboxes", u.vms, cap.maxSandboxes, (v) => num(v));
-  $("diskfull").textContent = s.disk && s.disk.full ? "No new sandboxes fit: " + s.disk.full + "." : "";
-  const io = s.diskIO;
-  $("diskio").textContent = io ? `Disk ${io.device}: ${dec(io.writtenBytes)} written, ${dec(io.readBytes)} read in the last ${span(io.seconds)}. ` +
-    "That is the whole disk, not only sandboxes; writes wear an SSD." : "";
-
-  const b = s.benchmark || {}, cs = b.categories || {};
-  $("bench").disabled = s.benchmarkRunning;
-  $("bench").textContent = s.benchmarkRunning ? "Benchmarking…" : "Re-run benchmark";
-  if (!set(b.ranAt)) {
-    $("score").textContent = "—"; $("tier").className = "tier"; $("tier").textContent = "";
-    $("ranat").textContent = s.benchmarkRunning ? "running…" : "not run yet";
-    $("benchrows").innerHTML = "";
-  } else {
-    $("score").textContent = num(b.score);
-    $("tier").className = "tier " + esc(b.tier); $("tier").textContent = b.tier;
-    $("ranat").textContent = "of 1000 · " + ago(b.ranAt) + " · took " + (b.durationMs / 1000).toFixed(1) + "s";
-    const n = b.network || {}, v = b.virtualization || {};
-    const gpus = (b.gpus || []).map((g) => esc(g.model) + (g.vramMiB ? " · " + gib(g.vramMiB) : "") + (g.compute ? " · CC " + esc(g.compute) : "")).join("<br>") || "none";
-    const rows = [
-      ["CPU", `${esc(b.cpu.model)}<br><span class="sub">${b.cpu.cores} cores / ${b.cpu.threads} threads · single ${num(b.cpu.singleScore)} · multi ${num(b.cpu.multiScore)} units/s</span>`, cs.cpu],
-      ["Memory", `${gib(b.memory.totalMiB)} <span class="sub">(${gib(b.memory.availableMiB)} free) · ${num(b.memory.bandwidthMBps / 1000, 1)} GB/s copy</span>`, cs.memory],
-      ["Disk", `${num(b.disk.freeGiB)} GiB free <span class="sub">· write ${num(b.disk.writeMBps)} MB/s · read ${num(b.disk.readMBps)} MB/s${b.disk.syncWriteP99Ms ? ` · flush p99 ${num(b.disk.syncWriteP99Ms, 1)} ms` : ""}${b.disk.sustainedWriteMBps ? ` · sustained ${num(b.disk.sustainedWriteMBps)} MB/s` : ""}</span>`, cs.disk],
-      ["Network", n.downMbps ? `${num(n.downMbps)} ↓ / ${num(n.upMbps)} ↑ Mbps <span class="sub">· ${num(n.latencyMs, 2)} ms · ${esc(n.via)}</span>` : `<span class="sub">not measured</span>`, cs.network],
-      ["GPU", gpus, cs.gpu],
-      ["Virtualization", `${esc(v.accel)}${v.nested ? " · nested" : ""} <span class="sub">${v.qemu ? "· QEMU " + esc(v.qemu) : "· QEMU not found"}</span>`, ["kvm","whpx","hvf"].includes(v.accel) ? "high" : v.accel === "tcg" ? "low" : "none"],
-    ];
-    $("benchrows").innerHTML = rows.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${cat(r[2])}</td></tr>`).join("");
-  }
-
-  $("vms").innerHTML = (s.vms || []).length ? s.vms.map((v) => `<tr>
-      <td class="mono">${esc(v.sandboxId)}</td>
-      <td><span class="pill ${v.state === "running" ? "ok" : v.state === "error" ? "bad" : v.state === "stopped" ? "" : "warn"}">${esc(v.state)}</span>${v.error ? `<div class="err">${esc(v.error)}</div>` : ""}</td>
-      <td class="num">${esc(v.size.name || "")} <span class="sub">${v.size.vcpu} vCPU · ${gib(v.size.memoryMiB)}</span></td>
-      <td>${dur(v.startedAt)}</td>
-      <td>${v.diskIO ? dec(v.diskIO.writtenBytes) + ` <span class="sub">in ${span(v.diskIO.seconds)}</span>` : "—"}</td>
-      <td class="mono">${esc(Object.entries(v.direct || {}).map(([k, a]) => k + " " + a).join(", ")) || "—"}</td></tr>`).join("")
-    : `<tr><td colspan="6" class="empty">Nothing runs here right now.</td></tr>`;
-  renderLeave(s);
+  const vms = s.vms || [];
+  put("vms", !vms.length ? h("p.faint", null, "Nothing runs here right now.") : table(["Sandbox", "State", "Size", "Running for", "Written", "Direct"], vms.map((v) => [
+    code(v.sandboxId),
+    h("div", null, v.paused ? h("span.chip.warn", null, v.paused === "node_disk_full" ? "paused, drive full" : "paused") : h("span.chip" + (v.state in VM ? VM[v.state] && "." + VM[v.state] : ".busy"), null, v.state),
+      v.error ? h("span.sub.err", null, v.error) : ""),
+    h("div", null, v.size.name || "", h("span.sub", null, `${v.size.vcpu} vCPU, ${gib(v.size.memoryMiB)} GiB`)),
+    dur(v.startedAt),
+    v.diskIO ? h("div", null, dec(v.diskIO.writtenBytes), h("span.sub", null, "in " + span(v.diskIO.seconds))) : "",
+    Object.keys(v.direct || {}).length ? h("div", null, Object.entries(v.direct).map(([k, a]) => h("div", null, h("span.faint", null, k + " "), code(a)))) : "",
+  ])));
 
   const xs = s.transfers || [];
-  $("xfersec").style.display = xs.length ? "" : "none";
-  $("xfers").innerHTML = xs.map((x) => meter(`${x.direction === "upload" ? "↑" : "↓"} ${esc(x.kind)} <span class="mono">${esc(x.id)}</span>`,
-    x.bytes, x.total > 0 ? x.total : x.bytes, bytes)).join("");
+  $("xfersec").hidden = !xs.length;
+  put("xfers", xs.map((x) => stat({label: [x.direction === "upload" ? "Uploading " : "Downloading ", x.kind, " ", code(x.id)],
+    value: bytes(x.bytes), of: x.total > 0 ? bytes(x.total) : null, pct: x.total > 0 ? pct(x.bytes, x.total) : null, hint: x.error})));
+
+  renderSchedule(s);
+  if (s.authorized) renderLimits(s);
+  renderBenchmark(s);
+  put("machine", [
+    ["Server", s.server ? code(s.server) : null],
+    ["Connected", c.connected ? ["since " + clock(c.since), h("span.faint", null, ", last heartbeat " + ago(c.lastHeartbeat))] : "no"],
+    ["Earnings", ["One credit is one hour of a default sandbox hosted here. ", s.server ? link(dashURL(s).replace(/nodes$/, "credits"), "History") : ""]],
+    ["Hardware", `${o.cpus} CPUs, ${Math.floor((o.memoryMiB || 0) / 1024)} GiB memory`],
+    ["Disk traffic", io ? [`${dec(io.writtenBytes)} written, ${dec(io.readBytes)} read in the last ${span(io.seconds)}`, h("span.faint", null, ` on ${io.device}. This is the whole disk, not only sandboxes. Writes wear an SSD.`)] : null],
+    ["Snapshots", s.snapshotIntervalSec > 0 ? "every " + Math.round(s.snapshotIntervalSec / 60) + " min" : "off"],
+    ["Direct ports", s.directHost ? code(s.directHost) : "off"],
+    ["Driver", s.driver],
+    ["Version", `${s.version}, ${s.os}/${s.arch}`],
+    ["Node ID", s.nodeId ? code(s.nodeId) : null],
+  ].filter(([, v]) => v != null).map(([k, v]) => [h("dt", null, k), h("dd", null, v)]));
+  renderLeave(s);
 }
 
+const EMPTY = {vms: [], disk: {}};
 async function refresh() {
+  let s;
   try {
     const r = await fetch("/api/status", {cache: "no-store", headers: await sessHeaders({}, "GET", "/api/status")});
-    render(await r.json());
-    $("banner").style.display = "none";
-  } catch (e) {
-    $("banner").style.display = "block";
-  }
+    s = await r.json();
+    down = false;
+  } catch (e) { down = true; }
+  render(s || state || EMPTY);
 }
 refresh();
 setInterval(refresh, 2000);
