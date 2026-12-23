@@ -184,7 +184,8 @@ func (s *Server) askUpload(ctx context.Context, c *NodeConn, id string) bool {
 
 // uploadStranded asks node c (every online node when nil) to upload the
 // layers it holds that the server recorded but does not store, oldest
-// first, when something still needs them.
+// first, when something still needs them and the node does not already upload
+// them (a layer waits there while others go up).
 func (s *Server) uploadStranded(ctx context.Context, c *NodeConn) {
 	needed, _ := s.snapshotsNeeded(false)
 	q := `SELECT s.id, l.node_id FROM snapshots s JOIN snapshot_locations l ON l.snapshot_id=s.id
@@ -207,8 +208,20 @@ func (s *Server) uploadStranded(ctx context.Context, c *NodeConn) {
 		}
 	}
 	rows.Close()
+	busy := map[string]map[string]bool{} // node -> layers it uploads
 	for _, r := range list {
-		if n := s.nodes.get(r.node); n != nil && s.askUpload(ctx, n, r.id) {
+		n := s.nodes.get(r.node)
+		if n == nil {
+			continue
+		}
+		if busy[r.node] == nil {
+			busy[r.node] = map[string]bool{}
+			up, _ := s.nodeSnapshots(ctx, n, true) // unknown: ask, it does no harm
+			for _, l := range up {
+				busy[r.node][l.ID] = true
+			}
+		}
+		if !busy[r.node][r.id] && s.askUpload(ctx, n, r.id) {
 			s.Log.Info("asked a node to upload a snapshot the server does not store yet", "node", r.node, "snapshot", r.id)
 		}
 	}
