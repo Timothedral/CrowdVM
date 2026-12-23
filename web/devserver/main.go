@@ -1284,11 +1284,17 @@ func routes(mux *http.ServeMux) {
 
 	// environments
 	A("GET /environments", func(w http.ResponseWriter, r *http.Request, u *user) {
-		ok(w, 200, "environments.list", M{"environments": envs})
+		list := []M{}
+		for _, e := range envs {
+			if owner, _ := e["owner"].(M); str(owner, "id") == r.URL.Query().Get("org") {
+				list = append(list, envView(e))
+			}
+		}
+		ok(w, 200, "environments.list", M{"environments": list})
 	})
 	A("GET /environments/{eid}", func(w http.ResponseWriter, r *http.Request, u *user) {
 		if e := envByID(r.PathValue("eid")); e != nil {
-			ok(w, 200, "environment.info", M{"environment": e})
+			ok(w, 200, "environment.info", M{"environment": envView(e)})
 			return
 		}
 		fail(w, 404, "environment_not_found", "No such environment.")
@@ -1307,6 +1313,10 @@ func routes(mux *http.ServeMux) {
 				for _, x := range envs {
 					x["isDefault"] = false
 				}
+			}
+			if k == "repositories" {
+				e["selectedRepositories"] = envRepos(v)
+				continue
 			}
 			e[k] = v
 		}
@@ -1343,12 +1353,12 @@ func routes(mux *http.ServeMux) {
 		e["selectedRepositories"] = append(e["selectedRepositories"].([]M), M{"id": fmt.Sprintf("repo_%x", rand.Uint32()), "url": str(b, "url"), "baseBranch": str(b, "branch"), "path": str(b, "path"), "setupScript": str(b, "setupScript")})
 	}))
 	A("DELETE /environments/{eid}/repos/{rid}", envMut(func(e M, r *http.Request) {
-		e["selectedRepositories"] = without(e["selectedRepositories"].([]M), "id", r.PathValue("rid"))
+		e["selectedRepositories"] = without(e["selectedRepositories"].([]M), "databaseId", r.PathValue("rid"))
 	}))
 
 	// AI credentials
 	A("GET /credential-profiles", func(w http.ResponseWriter, r *http.Request, u *user) {
-		ok(w, 200, "credential_profile.list", M{"profiles": profiles})
+		ok(w, 200, "credential_profile.list", M{"profiles": profiles, "credentials": credCatalog()})
 	})
 	A("POST /credential-profiles", func(w http.ResponseWriter, r *http.Request, u *user) {
 		b := body(r)
