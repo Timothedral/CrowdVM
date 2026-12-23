@@ -592,6 +592,8 @@ func testSavedSnapshots(t *testing.T, c *cluster) {
 	c.cli(t, "snapshot", "rm", "e2e-saved").ok(t)
 	expect(t, !strings.Contains(c.cli(t, "snapshot", "list").out, "e2e-saved"), "snapshot rm")
 
+	// A node takes two sandboxes, and the next step needs both places on node 1.
+	c.cliWith(t, cliOpt{cfgDir: bob.cfg}, "delete", z, "--yes").ok(t)
 	testDeployAfterMerge(t, c)
 }
 

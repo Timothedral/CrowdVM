@@ -248,7 +248,10 @@ func lastLine(s string) string {
 // testDiskCleanup: Boat troubleshooting: at 95% disk boat deletes "pulled Docker images
 // that no container uses ... boat never deletes your own files" (opus-3 N6, opus-4 B1).
 func testDiskCleanup(t *testing.T, c *cluster) {
-	id := c.newSandbox(t, "--name", "disk-cleanup")
+	// Alone on its node (the shared sandbox is on node 1): sandboxes split the
+	// node's room by what they write, and the fallocate below writes nothing, so
+	// beside another one the disk would not stay full.
+	id := c.newSandbox(t, "--name", "disk-cleanup", "--node", c.nodes[1].name)
 	pull := c.execR(t, id, "for i in 1 2 3; do docker pull -q alpine:3 >/dev/null && docker pull -q busybox:1.36 >/dev/null && exit 0; sleep 5; done; exit 1")
 	if pull.code != 0 {
 		t.Skipf("cannot pull images (internet access from the guest?): %v", pull)
@@ -262,6 +265,11 @@ func testDiskCleanup(t *testing.T, c *cluster) {
 	images := func() string {
 		return c.execR(t, id, "docker image ls --format '{{.Repository}}:{{.Tag}}' | sort | tr '\\n' ' '").out
 	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("in the sandbox: %s", c.execR(t, id, "df -B1M /; date; sudo journalctl --no-pager -n 60 -u 'crowdvm*' | cut -c1-300; docker image ls --digests; docker ps -a").out)
+		}
+	}()
 	eventually(t, 3*time.Minute, 5*time.Second, "unused pulled image deleted at 95% disk", func() (bool, string) {
 		out := images()
 		return !strings.Contains(out, "alpine:3"), out
