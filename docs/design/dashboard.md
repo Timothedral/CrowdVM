@@ -34,7 +34,7 @@ Helper classes: `.row` (+`.wrap`, `.between`, `.end`), `.stack` (+`.tight` 4, `.
 
 | Function (`ui.js`) | Use |
 |---|---|
-| `pageHead({title, crumbs, meta, actions})` | Top of every page. `crumbs: [{label, href}]` on a detail page. `meta`: one quiet line of facts. `actions`: at most one primary button, then plain ones, then `menuButton`. No `lede`. |
+| `pageHead({title, crumbs, meta, actions})` | Top of every page. `crumbs: [{label, href}]` on a detail page. `meta`: one quiet line of facts. `actions`: at most one primary button, then plain ones, then `menuButton`. No text under the title. |
 | `section({title, count, actions, hint, body})` | A titled part of a page with a hairline under the title. `count` is quiet text after the title, `hint` one sentence. |
 | `facts([[label, value], …])` | Label and value pairs. A pair with a `null` value is left out. |
 | `stats([{label, value, of, pct, warn, hint}])` | The 2 to 5 numbers that sum up a page or section. `pct` adds a bar, `warn` as in `usage`. |

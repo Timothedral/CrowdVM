@@ -198,11 +198,6 @@ export async function stopSandbox(sb, force = false) {
   catch (e) { toastErr(e); return false; }
 }
 
-export async function resumeSandbox(sb) {
-  try { await api.post(`/sandboxes/${sb.id}/resume`, {}); toast(`Resuming ${sb.name}`); return true; }
-  catch (e) { toastErr(e); return false; }
-}
-
 // The sandbox's current auto-stop as a ttlControl value (null = never).
 const ttlOf = (sb) => (sb.ttlSeconds == null ? 'never' : TTLS.find(([v]) => Number(v) === sb.ttlSeconds)?.[0] || '3600');
 

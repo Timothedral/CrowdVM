@@ -186,11 +186,11 @@ export const idText = (id) => h('span.row', { style: { gap: '2px' } }, h('code.i
 
 // ---------------- page layout ----------------
 // pageHead({title, crumbs: [{label, href}], meta: [..], actions}). meta is one quiet line of facts under the title.
-export function pageHead({ title, lede, meta, actions, crumbs }) {
+export function pageHead({ title, meta, actions, crumbs }) {
   return h('header.page-head',
     h('div.grow',
       crumbs ? h('nav.crumbs', { 'aria-label': 'Breadcrumb' }, crumbs.flatMap((c, i) => [i ? '/' : null, c.href ? h('a', { href: c.href }, c.label) : h('span', c.label)])) : null,
-      h('h1', title), meta ? h('div.meta', meta.filter(Boolean).map((m) => h('span', m))) : null, lede ? h('p.lede', lede) : null),
+      h('h1', title), meta ? h('div.meta', meta.filter(Boolean).map((m) => h('span', m))) : null),
     actions ? h('div.actions', actions) : null);
 }
 // section({title, count, actions, hint, body}): a titled part of a page. No box.
@@ -268,8 +268,11 @@ export function segmented(options, value, onChange, label) {
 
 // Sub-pages of one thing: tabs([[key, label], …], current, base). Each tab is a link to base/key.
 export function tabs(items, current, base) {
-  return h('nav.tabs', { 'aria-label': 'Sections' }, items.map(([key, label]) =>
+  const el = h('nav.tabs', { 'aria-label': 'Sections' }, items.map(([key, label]) =>
     h('a', { href: key ? `${base}/${key}` : base, 'aria-current': key === current ? 'page' : null }, label)));
+  // On a phone the row scrolls: bring the current tab into view.
+  requestAnimationFrame(() => { const a = el.querySelector('[aria-current]'); if (a) el.scrollLeft = a.offsetLeft - (el.clientWidth - a.offsetWidth) / 2; });
+  return el;
 }
 
 // ---------------- brand ----------------
