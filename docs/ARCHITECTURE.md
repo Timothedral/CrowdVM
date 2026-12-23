@@ -326,10 +326,10 @@ per-command cgroups under the delegated transient unit
   named save, a download, an evacuation, and when someone wants to remove the node; within 30 s on
   a drained node or one short of space; else an hour after the stop
   (`StopUploadDelay`), or once the node is back. After a resume on the same node they
-  go up with the next layer (`resting`). A layer merged away meanwhile is not asked
+  go up with the next layer, or when the server got no copy for a day (`resting`). A layer merged away meanwhile is not asked
   for. Until a layer is stored, the node keeps it. Saves, forks and periodic layers go
-  up at once. Nodes before 0.1.7 also send the layers of a stop at once; a server
-  before 0.1.7 asks a newer node for them within 30 s.
+  up at once. Nodes before 0.1.8 also send the layers of a stop at once; a server
+  before 0.1.8 asks a newer node for them within 30 s.
 * **Lazy chain fetch (LIFE-013).** On nodes with `NodeInfo.LazyChain` (qemu
   with the `http` and `copy-on-read` block drivers; `crowdvm-node config set
   lazy-chain false` turns it off) the server does not pre-fetch a chain: the

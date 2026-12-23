@@ -93,6 +93,30 @@ func TestStoppedDiskRestsOnItsNode(t *testing.T) {
 	})
 }
 
+// Stopped and resumed on one node again and again, never away for an hour: the
+// server still gets a copy a day.
+func TestDiskResumedInTimeIsCopiedOnceADay(t *testing.T) {
+	env, a, _ := twoNodes(t, servertest.NodeOptions{UploadOnRequest: true})
+	id, first := lazyStop(t, env)
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	env.WaitState(env.AdminKey, id, "ready")
+	env.S.UploadStranded()
+	if r := a.UploadRequests(); len(r) != 0 {
+		t.Fatalf("asked for %v on the first day", r)
+	}
+	_, _ = env.S.DB.Exec(`UPDATE sandboxes SET created_at=created_at-? WHERE id=?`, (25 * time.Hour).Milliseconds(), id)
+	env.S.UploadStranded()
+	env.Eventually("the disk is stored", func() bool { return isStored(env, first) })
+	n := len(a.UploadRequests())
+	second := stopUntilArchived(t, env, env.AdminKey, id)
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	env.WaitState(env.AdminKey, id, "ready")
+	env.S.UploadStranded()
+	if r := a.UploadRequests(); len(r) != n || isStored(env, second) {
+		t.Fatalf("asked for %v right after a copy", r[n:])
+	}
+}
+
 // What needs a stopped disk on the server gets it at once.
 func TestStoppedDiskGoesUpWhenNeeded(t *testing.T) {
 	env, a, b := twoNodes(t, servertest.NodeOptions{UploadOnRequest: true})

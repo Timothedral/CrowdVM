@@ -53,7 +53,7 @@ type NodeOptions struct {
 	// NoUpload: do not upload snapshots taken by stop/snapshot.
 	NoUpload bool
 	// UploadOnRequest: the layers of a stop stay here until the server asks
-	// for them, as on nodes since 0.1.7. Off, it uploads them at once, like
+	// for them, as on nodes since 0.1.8. Off, it uploads them at once, like
 	// an older node.
 	UploadOnRequest bool
 	// SnapshotUploadError reports a failed upload before the snapshot call returns.
