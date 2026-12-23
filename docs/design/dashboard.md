@@ -44,7 +44,8 @@ Helper classes: `.row` (+`.wrap`, `.between`, `.end`), `.stack` (+`.tight` 4, `.
 | `usage(used, total, unit, label, warn)` | "12 / 24 GiB" over a thin bar. With `warn` it turns amber from 90 %: only for what must not run full (disk). Fully booked vCPU and memory are good use, not a problem. |
 | `btn(label, {kind, size, onClick, title, disabled})` | `kind`: `''`, `primary`, `ghost`, `danger`, `danger solid`. A button has a label **or** an icon (`btn('', {ico, title})`), never both. A label that opens a dialog ends in `…`. |
 | `menuButton(items, {label, title})`, `openMenu(anchor, items)` | `items: [{label, onClick, href, danger, disabled, title, checked} \| '-' \| {header}]`. Text only. Destructive item last, after `'-'`. |
-| `modal({title, desc, body, actions, wide, submit})` | `actions: [{label, kind, submit, onClick}]`. `onClick` may be async; throw an `Error` to show it in the dialog; return `false` to keep it open. |
+| `nameButton(label, onClick)` | The name in a table's first column when it opens a dialog instead of a page. |
+| `modal({title, desc, body, actions, wide, keep, submit})` | `actions: [{label, kind, submit, onClick}]`. `onClick` may be async; throw an `Error` to show it in the dialog; return `false` to keep it open. A click beside it closes it only while nothing was typed; `keep: true` never. |
 | `confirmDialog({title, desc, confirm, danger, typeToConfirm})` | Resolves `true` or `false`. Every destructive action asks. `secretDialog` shows a secret once. |
 | `field(label, control, hint)`, `checkbox(name, title, desc)` | Form rows. Controls: `h('input.input')`, `h('select.select')`, `h('textarea.textarea')`, plus `.mono` for code. |
 | `toast(text)`, `toastErr(e)` | Result of an action. `notice`: `h('div.notice.warn', icon('alert'), h('div', …))` for a state of the page (`.warn`, `.err`, or none). |

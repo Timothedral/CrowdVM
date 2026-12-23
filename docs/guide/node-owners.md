@@ -399,7 +399,7 @@ may still do, the `auto-update` setting and when it is unavailable).
 
 ## Leaving the pool
 
-The page's "Leave the pool" box walks through it:
+The page's "Leave the pool" section walks through it:
 
 1. Drain: `crowdvm nodes drain <node>`.
 2. Wait for the sandboxes to stop, or evacuate: `crowdvm nodes evacuate <node>`.

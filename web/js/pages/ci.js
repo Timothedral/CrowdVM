@@ -1,8 +1,7 @@
 // CI runners: GitHub Actions jobs with runs-on: crowdvm, each in a fresh sandbox. What fails or waits first, then the jobs and repositories.
 import { h, btn, icon, time, duration, num, plural, every, patch } from '../dom.js';
 import { api } from '../api.js';
-import { pageHead, section, card, facts, stats, status, table, modal, segmented, empty, loading, errorBox, copyable, toast, toastErr, field, checkbox, menuButton, confirmDialog } from '../ui.js';
-import { nameButton } from './environment.js';
+import { pageHead, section, card, facts, stats, status, table, modal, segmented, empty, loading, errorBox, copyable, toast, toastErr, field, checkbox, menuButton, confirmDialog, nameButton } from '../ui.js';
 
 const JOB = {
   queued: ['busy', 'queued'], running: ['ok', 'running'], success: ['', 'passed'], failure: ['err', 'failed'],

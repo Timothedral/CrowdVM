@@ -4,7 +4,7 @@ import { auth, errText } from '../api.js';
 import { brand, field } from '../ui.js';
 
 // gate(home, …kids): the logo and one narrow column in the middle of the window. No box.
-export const gate = (home, ...kids) => h('div.auth', h('div.auth-card', { style: { background: 'none' } }, brand(home), kids));
+export const gate = (home, ...kids) => h('div.auth', h('div.auth-card', brand(home), kids));
 // A form of such a page: submit(button) runs with the button busy, and what it throws is shown above the button.
 export function gateForm(label, submit, ...fields) {
   const err = h('div.notice.err', { role: 'alert', hidden: true });

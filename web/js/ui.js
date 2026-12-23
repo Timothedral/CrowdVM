@@ -17,7 +17,7 @@ export const toastErr = (e) => toast(errText(e), 'err');
 // ---------------- dialogs ----------------
 // modal({title, desc, body, actions: [{label, kind, submit, onClick(close, form)}], wide, submit, onClose})
 // onClick may be async; the dialog closes unless it returns false, and shows what it throws.
-export function modal({ title, desc, body, actions = [], wide = false, onClose, submit }) {
+export function modal({ title, desc, body, actions = [], wide = false, keep = false, onClose, submit }) {
   const dlg = h('dialog.dlg', { class: wide ? 'wide' : '', 'aria-labelledby': 'dlg-t' });
   const form = h('form', { method: 'dialog', style: { display: 'contents' }, novalidate: true });
   const close = (v) => { if (dlg.open) dlg.close(v); };
@@ -50,7 +50,9 @@ export function modal({ title, desc, body, actions = [], wide = false, onClose, 
   );
   dlg.append(form);
   dlg.addEventListener('close', () => { onClose?.(dlg.returnValue); dlg.remove(); });
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); }); // backdrop
+  // A click beside the dialog closes it, unless that would lose something: typed text, or a secret shown once (keep).
+  form.addEventListener('input', () => { keep = true; });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg && !keep) close(); });
   document.body.append(dlg);
   dlg.showModal();
   // Start in the first field of a form, else on the last button, never on the close button.
@@ -81,11 +83,14 @@ export function confirmDialog({ title, desc, confirm = 'Confirm', danger = false
 // Show a secret once, with a copy button.
 export function secretDialog({ title, desc, secret, extra }) {
   modal({
-    title, desc,
+    title, desc, keep: true,
     body: h('div.stack', h('div.notice.warn', icon('lock'), h('div', 'Copy it now. It will not be shown again.')), copyable(secret, { secret: true }), extra),
     actions: [{ label: 'Done', kind: 'primary', onClick: () => true }],
   });
 }
+
+// The name in a table's first column when it opens a dialog, not a page.
+export const nameButton = (label, onClick) => h('button.link.primary-cell', { type: 'button', style: { textAlign: 'left' }, onclick: onClick }, label);
 
 // ---------------- menus ----------------
 // openMenu(anchor, [{label, onClick, href, danger, disabled, title, checked} | '-' | {header}]). Text only.

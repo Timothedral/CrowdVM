@@ -48,7 +48,7 @@ function explorer(ctx, root, ops) {
   if (!ops.length) return root.replaceChildren(empty({ title: 'No operations', text: 'The server published an empty API description.' }));
   let q = '', selected = ops.find((o) => o.key === ctx.query.get('op')) || ops.find((o) => o.key === 'GET /sandboxes') || ops[0];
   const list = h('nav.ops', { 'aria-label': 'Operations' }), detail = h('div.op-detail');
-  root.replaceChildren(h('div.explorer', { style: { overflow: 'visible' } },
+  root.replaceChildren(h('div.explorer',
     h('div.ops-pane', h('div.ops-search', searchBox('Filter by path, summary or scope', (v) => { q = v; drawList(); })), list), detail));
 
   function drawList() {

@@ -141,7 +141,7 @@ function drawNotices() {
   const me = session.me || {}, w = session.credits?.wallet || session.credits || {};
   const bal = w.balanceCredits ?? w.balance, enforced = w.enforced ?? session.credits?.enforced;
   const out = [];
-  if (me.closed) {
+  if (me.closed && location.pathname !== '/account') { // that page says it itself
     out.push(h('div.notice.err', icon('alert'), h('div', h('b', 'This account is closed. '), 'Sandboxes are stopped and changes are refused.',
       me.purgeAt ? ` Its data is deleted on ${new Date(me.purgeAt).toLocaleDateString()}. ` : ' ', h('a', { href: '/account' }, 'Reopen it'))));
   }
@@ -248,6 +248,7 @@ async function render() {
     // The first page waits for the org list: its requests must carry the viewed organization.
     if (!shell) { buildShell(); await refreshShell(); if (ctl.signal.aborted) return; }
     drawSidebar();
+    drawNotices();
     host = h('div.content');
     shell.main.replaceChildren(host);
     toggleNav(false);

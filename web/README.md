@@ -36,7 +36,7 @@ user to `/login?next=…`. Optional endpoints are marked *(opt)*. When one retur
 | Method | Path | Body → response |
 |---|---|---|
 | POST | `/auth/login` | `{username,password}` → sets cookie, `{user}` (401 on bad credentials) |
-| POST | `/auth/signup` | `{username,password}` → sets cookie, `{user}` |
+| POST | `/auth/signup` | `{username,password,inviteCode?}` → sets cookie, `{user}` |
 | POST | `/auth/logout` | clears cookie |
 | GET | `/auth/me` | `{user:{id,login,displayName,isAdmin?,createdAt?}}`, 401 if no session |
 | PATCH | `/auth/me` *(opt)* | `{displayName}` → `{user}` |

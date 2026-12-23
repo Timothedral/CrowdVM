@@ -2,7 +2,7 @@
 // Every change saves at once and makes a new version. After each one the page is drawn again from the server's answer.
 import { h, icon, btn, time, bytes, plural } from '../dom.js';
 import { api } from '../api.js';
-import { pageHead, section, status, table, loading, errorBox, modal, field, toast, toastErr, confirmDialog, menuButton, checkbox } from '../ui.js';
+import { pageHead, section, status, table, loading, errorBox, modal, field, toast, toastErr, confirmDialog, menuButton, checkbox, nameButton } from '../ui.js';
 
 // Calls on an organization's environment carry ?org= (the server scopes environments by it).
 export const scopedApi = (org) => {
@@ -17,7 +17,6 @@ export const envVars = (txt = '') => txt.split('\n').map((l) => l.trim()).filter
 // How many sandboxes run on an older version than the latest.
 export const behind = (e) => (e.versions || []).filter((v) => v.versionNumber < (e.latestVersionNumber ?? e.versions.length)).reduce((s, v) => s + (v.sandboxCount || 0), 0);
 // The name of a row that opens a dialog instead of a page.
-export const nameButton = (label, onClick) => h('button.link.primary-cell', { type: 'button', style: { textAlign: 'left' }, onclick: onClick }, label);
 
 // "Who can use this environment / profile": everyone in the organization, or only some members. save(access) stores it.
 export function accessSection({ what, orgName, access, members, canEdit = true, save }) {

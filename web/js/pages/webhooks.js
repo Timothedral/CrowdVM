@@ -1,8 +1,7 @@
 // Webhooks: signed POSTs when a sandbox changes state. The list says whether the last one arrived.
 import { h, icon, btn, time, plural } from '../dom.js';
 import { api } from '../api.js';
-import { pageHead, section, facts, status, table, loading, errorBox, modal, field, toast, toastErr, confirmDialog, secretDialog, menuButton, empty, copyBtn } from '../ui.js';
-import { nameButton } from './environment.js';
+import { pageHead, section, facts, status, table, loading, errorBox, modal, field, toast, toastErr, confirmDialog, secretDialog, menuButton, empty, copyBtn, nameButton } from '../ui.js';
 
 const EVENTS = [
   ['sandbox.ready', 'Ready', 'Booted and accepting commands.'],
