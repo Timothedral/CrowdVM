@@ -1,4 +1,4 @@
-// Shared UI pieces: toasts, dialogs, menus, chips, meters, tables.
+// Shared UI pieces. When to use which: docs/design/dashboard.md.
 import { h, icon, btn, copy, num } from './dom.js';
 import { errText } from './api.js';
 
@@ -15,26 +15,27 @@ export function toast(msg, kind = '') {
 export const toastErr = (e) => toast(errText(e), 'err');
 
 // ---------------- dialogs ----------------
-// modal({title, desc, body, actions:[{label, kind, onClick(close, form) -> bool|Promise}] , wide, onClose})
+// modal({title, desc, body, actions: [{label, kind, submit, onClick(close, form)}], wide, submit, onClose})
+// onClick may be async; the dialog closes unless it returns false, and shows what it throws.
 export function modal({ title, desc, body, actions = [], wide = false, onClose, submit }) {
   const dlg = h('dialog.dlg', { class: wide ? 'wide' : '', 'aria-labelledby': 'dlg-t' });
   const form = h('form', { method: 'dialog', style: { display: 'contents' }, novalidate: true });
   const close = (v) => { if (dlg.open) dlg.close(v); };
   const err = h('div.notice.err', { hidden: true, role: 'alert' });
   const footBtns = actions.map((a) => {
-    const b = btn(a.label, { kind: a.kind, ico: a.ico, type: a.submit ? 'submit' : 'button' });
+    const b = btn(a.label, { kind: a.kind, type: a.submit ? 'submit' : 'button' });
     if (!a.submit) b.addEventListener('click', () => run(a, b));
     return b;
   });
   async function run(a, b) {
     err.hidden = true;
     if (!a.onClick) return close();
-    const label = b.innerHTML;
     b.disabled = true;
-    if (a.busy !== false) b.prepend(h('span.spinner'));
+    const spin = a.busy !== false ? h('span.spinner') : null;
+    if (spin) b.prepend(spin);
     try { const r = await a.onClick(close, form); if (r !== false) close(); }
     catch (e) { err.replaceChildren(icon('alert'), h('div', errText(e))); err.hidden = false; }
-    finally { if (b.isConnected) { b.disabled = false; b.innerHTML = label; } }
+    finally { spin?.remove(); b.disabled = false; }
   }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -43,7 +44,7 @@ export function modal({ title, desc, body, actions = [], wide = false, onClose, 
   });
   form.append(
     h('div.dlg-head', h('div', h('h2#dlg-t', title), desc ? h('p', desc) : null),
-      btn('', { kind: 'ghost', size: 'sm', ico: 'x', title: 'Close', onClick: () => close() })),
+      btn('', { kind: 'ghost', ico: 'x', title: 'Close', onClick: () => close() })),
     h('div.dlg-body', err, body),
     actions.length ? h('div.dlg-foot', footBtns) : null,
   );
@@ -52,7 +53,7 @@ export function modal({ title, desc, body, actions = [], wide = false, onClose, 
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); }); // backdrop
   document.body.append(dlg);
   dlg.showModal();
-  submit && setTimeout(() => form.querySelector('input,textarea,select')?.focus(), 0);
+  submit && setTimeout(() => form.querySelector('.dlg-body :is(input,textarea,select)')?.focus(), 0);
   return { dlg, form, close };
 }
 
@@ -76,7 +77,7 @@ export function confirmDialog({ title, desc, confirm = 'Confirm', danger = false
   });
 }
 
-// Show a one-time secret with copy button.
+// Show a secret once, with a copy button.
 export function secretDialog({ title, desc, secret, extra }) {
   modal({
     title, desc,
@@ -86,25 +87,26 @@ export function secretDialog({ title, desc, secret, extra }) {
 }
 
 // ---------------- menus ----------------
-// menu(anchorButton, [{label, ico, onClick, danger, href, disabled, title} | '-' | {header}])
+// openMenu(anchor, [{label, onClick, href, danger, disabled, title, checked} | '-' | {header}]). Text only.
 export function openMenu(anchor, items) {
   document.querySelector('.menu')?._close?.();
   const el = h('div.menu', { role: 'menu' });
   for (const it of items) {
     if (!it) continue;
-    if (it === '-') { el.append(h('hr')); continue; }
+    if (it === '-') { if (el.lastChild && el.lastChild.tagName !== 'HR') el.append(h('hr')); continue; }
     if (it.header) { el.append(h('div.label', it.header)); continue; }
-    const tag = it.href ? 'a' : 'button';
-    el.append(h(tag, { role: 'menuitem', href: it.href, class: it.danger ? 'danger' : '', disabled: it.disabled, title: it.title, type: it.href ? null : 'button',
-      onclick: (e) => { close(); it.onClick?.(e); } }, it.ico ? icon(it.ico) : null, it.label));
+    el.append(h(it.href ? 'a' : 'button', { role: it.checked == null ? 'menuitem' : 'menuitemradio', 'aria-checked': it.checked == null ? null : String(it.checked),
+      href: it.href, class: it.danger ? 'danger' : '', disabled: it.disabled, title: it.title, type: it.href ? null : 'button',
+      onclick: (e) => { close(); it.onClick?.(e); } }, h('span', it.label), it.checked ? icon('check', 'sm check') : null));
   }
+  if (el.lastChild?.tagName === 'HR') el.lastChild.remove();
   document.body.append(el);
   const r = anchor.getBoundingClientRect(), mw = el.offsetWidth, mh = el.offsetHeight;
   let left = Math.min(r.right - mw, innerWidth - mw - 8); if (left < 8) left = Math.min(r.left, innerWidth - mw - 8);
   let top = r.bottom + 4; if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 4);
   Object.assign(el.style, { left: `${Math.max(8, left)}px`, top: `${top}px` });
   anchor.setAttribute('aria-expanded', 'true');
-  const items$ = [...el.querySelectorAll('[role=menuitem]:not([disabled])')];
+  const items$ = [...el.querySelectorAll('[role^=menuitem]:not([disabled])')];
   items$[0]?.focus();
   function onKey(e) {
     const i = items$.indexOf(document.activeElement);
@@ -113,7 +115,7 @@ export function openMenu(anchor, items) {
     else if (e.key === 'ArrowUp') { e.preventDefault(); items$[(i - 1 + items$.length) % items$.length]?.focus(); }
     else if (e.key === 'Tab') close();
   }
-  function onDown(e) { if (!el.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) close(); }
+  function onDown(e) { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); }
   function close() {
     el.remove(); anchor.setAttribute('aria-expanded', 'false');
     document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onDown, true);
@@ -124,49 +126,43 @@ export function openMenu(anchor, items) {
   document.addEventListener('pointerdown', onDown, true);
   addEventListener('resize', close);
 }
-export function menuButton(items, { label = '', title = 'More actions', ico = 'more', size = 'sm', kind = 'ghost' } = {}) {
+// A button that opens a menu. Without a label it is the "more" button of a row or a page head.
+export function menuButton(items, { label = '', title = 'More actions', ico = 'more', size, kind = label ? '' : 'ghost' } = {}) {
   const b = btn(label, { kind, ico, title, size, attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' } });
   b.addEventListener('click', (e) => { e.stopPropagation(); openMenu(b, typeof items === 'function' ? items() : items); });
   return b;
 }
 
-// ---------------- chips & badges ----------------
+// ---------------- status ----------------
+// status(kind, text): a dot and a word. kind: '' neutral, 'ok' live, 'busy' changing, 'warn', 'err', 'off' stopped or absent.
+export const status = (kind, text, title) => h('span.chip', { class: kind, title }, text);
 const STATE = {
-  init: ['info busy', 'starting'], provisioning: ['info busy', 'provisioning'], provisioned: ['info busy', 'starting'],
-  cloning: ['info busy', 'cloning'], ready: ['ok', 'ready'], idle: ['ok', 'idle'], running: ['accent live', 'working'],
-  archiving: ['warn busy', 'stopping'], archived: ['', 'stopped'], stopped: ['', 'stopped'], error: ['err', 'error'],
-  cancelled: ['', 'cancelled'], saving: ['info busy', 'saving'], failed: ['err', 'failed'], completed: ['ok', 'completed'],
-  active: ['ok', 'active'], revoked: ['', 'revoked'], expired: ['err', 'expired'], online: ['ok live', 'online'], offline: ['', 'offline'],
-  pending: ['info busy', 'pending'], done: ['ok', 'done'], queued: ['info busy', 'queued'], finished: ['ok', 'finished'],
-  interrupted: ['warn', 'interrupted'], degraded: ['warn', 'degraded'],
+  init: ['busy', 'starting'], provisioning: ['busy', 'starting'], provisioned: ['busy', 'starting'], cloning: ['busy', 'copying'],
+  ready: ['ok', 'ready'], idle: ['ok', 'idle'], running: ['ok', 'working'], archiving: ['busy', 'stopping'],
+  archived: ['off', 'stopped'], stopped: ['off', 'stopped'], cancelled: ['off', 'cancelled'], error: ['err', 'error'], failed: ['err', 'failed'],
+  saving: ['busy', 'saving'], pending: ['busy', 'pending'], queued: ['busy', 'queued'], completed: ['ok', 'completed'], done: ['ok', 'done'],
+  finished: ['ok', 'finished'], active: ['ok', 'active'], online: ['ok', 'online'], offline: ['off', 'offline'], revoked: ['off', 'revoked'],
+  expired: ['err', 'expired'], interrupted: ['warn', 'interrupted'], degraded: ['warn', 'degraded'],
 };
+// The status of an API state name (sandbox, snapshot, command, key).
 export function stateChip(state, label) {
-  const [cls, text] = STATE[state] || ['', state || 'unknown'];
-  return h('span.chip', { class: cls, title: state }, label || text);
+  const [kind, text] = STATE[state] || ['', state || 'unknown'];
+  return status(kind, label || text, state);
 }
 export const isLive = (s) => ['ready', 'idle', 'running'].includes(s);
 export const isBusy = (s) => ['init', 'provisioning', 'provisioned', 'cloning', 'archiving'].includes(s);
 export const isStopped = (s) => s === 'archived' || s === 'stopped';
 
-export function tierBadge(tier) {
-  if (!tier) return h('span.tier.silver', 'unrated');
-  return h('span.tier', { class: tier, title: `${tier} tier` }, icon('medal'), tier);
+// "12 / 24 GiB" over a thin bar. The bar is grey and turns amber from 90 %.
+const bar = (pct) => h('div.bar', { class: pct >= 90 ? 'warn' : '' }, h('span', { style: { width: `${Math.min(100, pct || 0)}%` } }));
+export function usage(used, total, unit = '', label) {
+  return h('div.use', { role: 'meter', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': total || 0, 'aria-valuenow': used || 0 },
+    h('div', num(used || 0), h('span', ` / ${num(total || 0)}${unit && ` ${unit}`}`)), bar(total > 0 ? (used / total) * 100 : 0));
 }
-const LEVELS = { none: 0, low: 1, medium: 2, high: 3, extreme: 4 };
-const CAT_ICONS = { cpu: 'cpu', memory: 'memory', disk: 'disk', network: 'network', gpu: 'gpu' };
-export function catChip(cat, level = 'none') {
-  const n = LEVELS[level] ?? 0;
-  return h('span.cat', { class: level, title: `${cat}: ${level}` }, icon(CAT_ICONS[cat] || 'box', 'sm'), cat,
-    h('span.lv', { 'aria-hidden': 'true' }, [1, 2, 3, 4].map((i) => h('i', { class: i <= n ? 'on' : '' }))),
-    h('span.sr-only', level));
-}
-
-export function meter(label, used, total, fmt = num) {
-  const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
-  return h('div.meter', { role: 'meter', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': total || 0, 'aria-valuenow': used || 0 },
-    h('div.top', h('span', label), h('span', h('b', fmt(used || 0)), ' / ', fmt(total || 0))),
-    h('div.bar', { class: pct >= 90 ? 'err' : pct >= 70 ? 'warn' : '' }, h('span', { style: { width: `${pct}%` } })));
-}
+// stats([{label, value, of, pct, hint}]): the few numbers that sum a page up. pct adds a bar.
+export const stats = (items) => h('div.stats', items.filter(Boolean).map((s) => h('div.stat',
+  h('span.k', s.label), h('span.v', s.value, s.of != null ? h('small', ` / ${s.of}`) : null),
+  s.pct != null ? bar(s.pct) : null, s.hint ? h('span.d', s.hint) : null)));
 
 export function copyable(text, { secret = false, label = 'Copy' } = {}) {
   const b = btn('', { kind: 'ghost', size: 'sm', ico: 'copy', title: label });
@@ -177,44 +173,61 @@ export function copyable(text, { secret = false, label = 'Copy' } = {}) {
 }
 export function copyBtn(text, title = 'Copy') {
   const b = btn('', { kind: 'ghost', size: 'sm', ico: 'copy', title });
-  b.addEventListener('click', async (e) => { e.stopPropagation(); if (await copy(text)) toast('Copied to clipboard'); });
+  b.addEventListener('click', async (e) => { e.stopPropagation(); if (await copy(text)) toast('Copied'); });
   return b;
 }
 export const idText = (id) => h('span.row', { style: { gap: '2px' } }, h('code.idlink', id), copyBtn(id, 'Copy id'));
 
-// ---------------- layout bits ----------------
-export function pageHead({ title, lede, actions, crumbs }) {
+// ---------------- page layout ----------------
+// pageHead({title, crumbs: [{label, href}], meta: [..], actions}). meta is one quiet line of facts under the title.
+export function pageHead({ title, lede, meta, actions, crumbs }) {
   return h('header.page-head',
     h('div.grow',
-      crumbs ? h('nav.crumbs', { 'aria-label': 'Breadcrumb' }, crumbs.flatMap((c, i) => [i ? icon('chevron', 'sm') : null, c.href ? h('a', { href: c.href }, c.label) : h('span', c.label)])) : null,
-      h('h1', title), lede ? h('p.lede', lede) : null),
+      crumbs ? h('nav.crumbs', { 'aria-label': 'Breadcrumb' }, crumbs.flatMap((c, i) => [i ? '/' : null, c.href ? h('a', { href: c.href }, c.label) : h('span', c.label)])) : null,
+      h('h1', title), meta ? h('div.meta', meta.filter(Boolean).map((m) => h('span', m))) : null, lede ? h('p.lede', lede) : null),
     actions ? h('div.actions', actions) : null);
 }
+// section({title, count, actions, hint, body}): a titled part of a page. No box.
+export function section({ title, count, actions, hint, body }) {
+  return h('section.sec',
+    h('div.sec-head', h('h2', title, count != null ? h('small', count) : null), actions),
+    hint ? h('p.sec-hint', hint) : null, body);
+}
+// facts([[label, value], …]): label and value pairs. Pairs without a value are left out.
+export const facts = (rows) => h('dl.kv', rows.filter((r) => r && r[1] != null && r[1] !== false).flatMap(([k, v]) => [h('dt', k), h('dd', v)]));
+// A box. Only for a tool with its own inside: a terminal, a file browser, a chart.
 export function card({ title, sub, actions, body, foot, flush = false, cls = '' }) {
   return h('section.card', { class: cls },
     title ? h('div.card-head', h('div', h('h2', title), sub ? h('div.sub', sub) : null), actions ? h('div.row', actions) : null) : null,
     flush ? body : h('div.card-body', body),
     foot ? h('div.card-foot', foot) : null);
 }
-export function empty({ ico = 'box', title, text, action }) {
-  return h('div.empty', h('div.ico', icon(ico, 'lg')), h('h3', title), text ? h('p', text) : null, action);
-}
+export const empty = ({ title, text, action }) => h('div.empty', h('h3', title), text ? h('p', text) : null, action);
 export const loading = (text = 'Loading…') => h('div.loading', h('span.spinner'), text);
 export function errorBox(e, retry) {
   return h('div.notice.err', { role: 'alert' }, icon('alert'), h('div.grow', errText(e)), retry ? btn('Retry', { size: 'sm', onClick: retry }) : null);
 }
 
-// table({cols:[{label, cls, render(row)}], rows, onRow(row), empty})
+// table({cols: [{label, name, cls, render(row)}], rows, onRow(row), rowLabel(row), emptyEl})
+// The first column is the name of the row. When the page is too narrow for the columns, a row shows its name and under it
+// the other cells with their labels (name: '' hides a label, cls 'wrap' lets a cell wrap and gives it a line of its own).
 export function table({ cols, rows, onRow, emptyEl, rowLabel }) {
   if (!rows.length && emptyEl) return emptyEl;
-  return h('div.table-wrap', h('table.t',
+  const name = (c) => c.name ?? (typeof c.label === 'string' ? c.label : null);
+  return h('div.table-wrap', h('table.t.rows',
     h('thead', h('tr', cols.map((c) => h('th', { class: c.cls, scope: 'col' }, c.label)))),
     h('tbody', rows.map((r) => {
-      const tr = h('tr', { class: onRow ? 'clickable' : '' }, cols.map((c) => h('td', { class: c.cls }, c.render(r))));
+      const tr = h('tr', { class: onRow ? 'clickable' : '' }, cols.map((c) => h('td', { class: c.cls, 'data-label': name(c) }, c.render(r))));
       if (onRow) tr.addEventListener('click', (e) => { if (!e.target.closest('a,button,input,select,label')) onRow(r, e); });
       if (rowLabel) tr.setAttribute('aria-label', rowLabel(r));
       return tr;
     }))));
+}
+// The filter field of a list. "/" focuses it.
+export function searchBox(label, onInput) {
+  const input = h('input.input', { type: 'search', placeholder: label, 'aria-label': label, 'data-search': '' });
+  input.addEventListener('input', () => onInput(input.value.trim().toLowerCase()));
+  return h('div.search', icon('search'), input);
 }
 
 export function field(label, control, hint, { full = false, id } = {}) {
@@ -228,13 +241,13 @@ export function checkbox(name, title, desc, checked = false) {
   return h('label.check', h('input', { type: 'checkbox', name, checked }), h('div', h('div.t', title), desc ? h('div.d', desc) : null));
 }
 
-// Segmented single-choice control. Returns element with .value getter.
+// One choice of a few: segmented([[value, label, count?], …], value, onChange, ariaLabel). The element has .value.
 export function segmented(options, value, onChange, label) {
   const el = h('div.seg', { role: 'radiogroup', 'aria-label': label });
-  const draw = () => el.replaceChildren(...options.map(([v, l]) => h('button', {
+  const draw = () => el.replaceChildren(...options.map(([v, l, n]) => h('button', {
     type: 'button', role: 'radio', 'aria-checked': String(v === value), tabindex: v === value ? '0' : '-1',
     onclick: () => { value = v; draw(); onChange?.(v); },
-  }, l)));
+  }, l, n != null ? h('small', n) : null)));
   el.addEventListener('keydown', (e) => {
     const i = options.findIndex(([v]) => v === value);
     const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
@@ -247,9 +260,10 @@ export function segmented(options, value, onChange, label) {
   return el;
 }
 
+// Sub-pages of one thing: tabs([[key, label], …], current, base). Each tab is a link to base/key.
 export function tabs(items, current, base) {
-  return h('nav.tabs', { 'aria-label': 'Sections' }, items.map(([key, label, ico]) =>
-    h('a', { href: key ? `${base}/${key}` : base, 'aria-current': key === current ? 'page' : null }, ico ? icon(ico) : null, label)));
+  return h('nav.tabs', { 'aria-label': 'Sections' }, items.map(([key, label]) =>
+    h('a', { href: key ? `${base}/${key}` : base, 'aria-current': key === current ? 'page' : null }, label)));
 }
 
 // ---------------- brand ----------------

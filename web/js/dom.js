@@ -1,4 +1,4 @@
-// Tiny DOM + formatting helpers. h('div.card#x', {attrs}, ...children)
+// Tiny DOM + formatting helpers. h('div.row#x', {attrs}, ...children). Children are text, never HTML.
 import { icon } from './icons.js';
 
 export function h(sel, attrs, ...kids) {
@@ -35,11 +35,13 @@ export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export { icon };
 
+// A button has a label or an icon, never both: btn('Stop', {onClick}) or btn('', {ico: 'copy', title: 'Copy'}).
+// kind: '' | 'primary' | 'ghost' | 'danger' | 'danger solid'. size: '' | 'sm'.
 export function btn(label, opts = {}) {
   const { kind = '', ico, onClick, title, type = 'button', size, disabled, attrs = {} } = opts;
   const cls = ['btn', kind, size, !label && ico ? 'icon' : ''].filter(Boolean).join(' ');
   return h('button', { type, class: cls, onclick: onClick, title, 'aria-label': !label ? title : null, disabled, ...attrs },
-    ico ? icon(ico) : null, label || null);
+    label || (ico ? icon(ico) : null));
 }
 
 // ---------------- formatting ----------------

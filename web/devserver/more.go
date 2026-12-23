@@ -15,6 +15,9 @@ import (
 func moreRoutes(mux *http.ServeMux) {
 	notices := []M{{"id": "ntc_demo1", "kind": "credits_low", "level": "warning", "title": "Credits are low",
 		"message": "Your wallet covers about 3 more hours of a default sandbox.", "createdAt": ts(ago(2 * time.Hour)), "dismissedAt": nil}}
+	if emptyAcct {
+		notices = nil
+	}
 	mux.HandleFunc("GET /api/v1/notices", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
 		ok(w, 200, "notice.list", M{"notices": notices})
 	}))

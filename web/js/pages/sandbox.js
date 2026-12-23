@@ -1,25 +1,16 @@
-// Sandbox detail: header, actions, tabs. Tab bodies live in js/tabs/*.js.
+// One sandbox: head, actions, tabs. The overview is here; the other tab bodies are js/tabs/*.js.
 import { h, icon, btn, time, every, patch, ago, duration, num, bytes } from '../dom.js';
 import { api } from '../api.js';
-import { pageHead, card, stateChip, menuButton, loading, errorBox, tabs, copyable, idText, isLive, isStopped, isBusy } from '../ui.js';
-import { sandboxMenu, stopSandbox, resumeDialog, forkDialog, extendDialog, sizeText, nodeNames, nodeOf, sbAccess, CREATOR_ONLY, shareLabels } from '../sbx.js';
+import { pageHead, section, facts, stats, stateChip, menuButton, loading, errorBox, tabs, copyable, idText, isLive, isStopped, isBusy } from '../ui.js';
+import { sandboxMenu, stopSandbox, resumeDialog, forkDialog, extendDialog, sizeText, nodeNames, nodeOf, sbAccess, CREATOR_ONLY, shareText, problem } from '../sbx.js';
 
-const TABS = [
-  ['', 'Overview', 'activity'],
-  ['console', 'Console', 'terminal'],
-  ['files', 'Files', 'folder'],
-  ['agent', 'Agent', 'bot'],
-  ['desktop', 'Desktop', 'monitor'],
-  ['metrics', 'Metrics', 'chart'],
-  ['snapshots', 'Snapshots', 'camera'],
-  ['ports', 'Public URLs', 'globe'],
-];
+const TABS = [['', 'Overview'], ['console', 'Console'], ['files', 'Files'], ['agent', 'Agent'], ['desktop', 'Desktop'], ['metrics', 'Metrics'], ['snapshots', 'Snapshots'], ['ports', 'Public URLs']];
 
 export default async function (ctx) {
   const id = ctx.params.id, tab = ctx.params.tab || '';
   const base = `/sandboxes/${id}`;
   if (!TABS.some(([k]) => k === tab)) return ctx.nav(base, { replace: true });
-  let sb = null;
+  let sb = null, names = {};
 
   const head = h('div');
   const body = h('div', loading());
@@ -29,38 +20,42 @@ export default async function (ctx) {
   async function load() {
     const r = await api.get(`/sandboxes/${id}`, undefined, { signal: ctx.signal });
     sb = r.sandbox || r;
+    if (sb.nodeId && !sb.node) names = await nodeNames();
     ctx.title(sb.name);
     drawHead();
     return sb;
   }
 
   function drawHead() {
-    patch(head, sb, () => {
-      const live = isLive(sb.state), stopped = isStopped(sb.state), acc = sbAccess(sb);
-      const primary = [];
-      if (live && acc !== 'view') primary.push(h('a.btn', { href: `${base}/desktop` }, icon('monitor'), h('span.hide-sm', 'Desktop')));
-      if (live || isBusy(sb.state)) primary.push(btn('Stop', { ico: 'stop', onClick: () => stopSandbox(sb).then((ok) => ok && load()) }));
-      if ((stopped || sb.state === 'error') && acc !== 'view') primary.push(btn('Resume', { kind: 'primary', ico: 'play', onClick: () => resumeDialog(sb).then((ok) => ok && load()) }));
-      primary.push(btn('', { ico: 'fork', title: acc === 'owner' ? 'Fork' : `Fork: ${CREATOR_ONLY}`, disabled: acc !== 'owner', onClick: () => forkDialog(ctx, sb) }));
-      primary.push(menuButton(() => sandboxMenu(ctx, sb, (deleted) => deleted === true ? ctx.nav('/sandboxes') : load()), { kind: '', size: '', title: 'More actions' }));
+    patch(head, [sb, Object.keys(names).length], () => {
+      const live = isLive(sb.state), stopped = isStopped(sb.state), acc = sbAccess(sb), p = problem(sb);
+      const node = !stopped && nodeOf(sb, names);
+      const reload = (ok) => ok && load();
       return [
         pageHead({
-          crumbs: [{ label: 'Sandboxes', href: '/sandboxes' }, { label: sb.id }],
-          title: h('span.row.wrap', { style: { gap: '10px' } }, sb.name || sb.id, stateChip(sb.state), shareLabels(sb),
-            acc !== 'owner' && sb.createdBy ? h('span.faint.small', { style: { fontWeight: 400 } }, `by ${sb.createdBy}`) : null,
-            sb.health === 'degraded' ? h('span.chip.warn', { title: sb.healthReason || '' }, 'degraded') : null),
-          actions: primary,
+          crumbs: [{ label: 'Sandboxes', href: '/sandboxes' }],
+          title: [sb.name || sb.id, stateChip(sb.state)],
+          meta: [idText(sb.id), node && ['on ', h('a', { href: `/nodes/${encodeURIComponent(node.id)}` }, node.name)], sb.type,
+            live ? (sb.archiveAfter ? `stops ${ago(sb.archiveAfter)}` : 'never stops') : stopped && sb.stoppedAt ? `stopped ${ago(sb.stoppedAt)}` : null,
+            acc !== 'owner' && sb.createdBy ? `by ${sb.createdBy}` : null, shareText(sb)],
+          actions: [
+            live && acc !== 'view' ? h('a.btn', { href: `${base}/desktop` }, 'Desktop') : null,
+            live || isBusy(sb.state) ? btn('Stop', { onClick: () => stopSandbox(sb).then(reload) }) : null,
+            (stopped || sb.state === 'error') && acc !== 'view' ? btn('Resume', { kind: 'primary', onClick: () => resumeDialog(sb).then(reload) }) : null,
+            btn('Fork', { title: acc === 'owner' ? null : CREATOR_ONLY, disabled: acc !== 'owner', onClick: () => forkDialog(ctx, sb) }),
+            menuButton(() => sandboxMenu(ctx, sb, (deleted) => (deleted === true ? ctx.nav('/sandboxes') : load())), { kind: '' }),
+          ],
         }),
-        sb.error && (sb.state === 'error' || stopped) ? h('div.notice.err', { style: { marginBottom: '12px' } }, icon('alert'), h('div', h('b', sb.state === 'error' ? 'Error: ' : 'Stopped: '), sb.error)) : null,
-        sb.health === 'degraded' ? h('div.notice.warn', { style: { marginBottom: '12px' } }, icon('alert'), h('div', h('b', 'Degraded. '), sb.healthReason || 'The server cannot fully reach this machine. It keeps running.', sb.degradedSince ? ` Since ${ago(sb.degradedSince)}.` : '')) : null,
-        sb.hydrated === false && sb.hydration ? h('div.notice', { style: { marginBottom: '12px' } }, h('span.spinner'), h('div', 'Restoring files from the snapshot', sb.hydration.percent != null ? ` (${sb.hydration.percent}%)` : '', '. The sandbox is already usable.')) : null,
+        p ? h('div.notice', { class: p[0] }, icon('alert'), h('div', p[1], sb.health === 'degraded' && sb.degradedSince ? ` Since ${ago(sb.degradedSince)}.` : '')) : null,
+        sb.error && stopped ? h('div.notice.err', icon('alert'), h('div', h('b', 'Stopped: '), sb.error)) : null,
+        sb.hydrated === false && sb.hydration ? h('div.notice', h('span.spinner'), h('div', 'Restoring files from the snapshot', sb.hydration.percent != null ? ` (${sb.hydration.percent}%)` : '', '. You can use the sandbox already.')) : null,
       ];
     });
   }
 
   try { await load(); } catch (e) {
     if (e.name === 'AbortError') return;
-    body.replaceChildren(errorBox(e.status === 404 ? new Error(`Sandbox ${id} does not exist, or you cannot see it.`) : e));
+    body.replaceChildren(errorBox(e.status === 404 ? new Error(`There is no sandbox ${id}, or you cannot see it.`) : e));
     return;
   }
   const sbListeners = [];
@@ -77,45 +72,39 @@ export default async function (ctx) {
 // ---------------- overview ----------------
 async function overview(ctx, body) {
   const sb = ctx.sb;
-  const details = h('div'), connect = h('div'), side = h('div.stack');
-  body.replaceChildren(h('div.grid.side', h('div.stack', details, connect), side));
-
+  const details = h('div'), usage = h('div'), procs = h('div'), cmds = h('div');
   const names = await nodeNames();
-  const drawDetails = (sb) => patch(details, sb, () => card({
-    title: 'Details',
-    actions: isLive(sb.state) ? btn('Auto-stop', { size: 'sm', ico: 'clock', onClick: () => extendDialog(sb).then((ok) => ok && ctx.reload()) }) : null,
-    body: h('dl.kv',
-      h('dt', 'ID'), h('dd', idText(sb.id)),
-      h('dt', 'State'), h('dd', stateChip(sb.state), sb.stop?.status === 'failing' ? h('span.small.faint', `stop retrying: ${sb.stop.error}`) : null),
-      h('dt', 'Size'), h('dd', h('span', { style: { textTransform: 'capitalize' } }, sb.type || '—'), h('span.faint', `· ${sizeText(sb)} · ${sb.billingMultiplier ?? '?'}× credits`)),
-      h('dt', 'Node'), h('dd', nodeOf(sb, names) && !isStopped(sb.state) ? [icon('server', 'sm'), h('a', { href: '/nodes' }, nodeOf(sb, names).name), nodeOf(sb, names).tier ? h('span.tier', { class: nodeOf(sb, names).tier }, nodeOf(sb, names).tier) : null] : h('span.faint', isStopped(sb.state) ? 'None while stopped. Resume picks a node.' : '—')),
-      h('dt', 'Environment'), h('dd', sb.environment ? [h('a', { href: '/environments' }, sb.environment), sb.environmentVersion ? h('span.faint', `version ${sb.environmentVersion}`) : null] : h('span.faint', 'none (nothing passed in)')),
-      h('dt', 'Auto-stop'), h('dd', sb.archiveAfter && isLive(sb.state) ? [h('span', ago(sb.archiveAfter)), h('span.faint', `(${duration(sb.ttlSeconds)} after start or resume)`)] : h('span.faint', sb.ttlSeconds == null ? 'off' : duration(sb.ttlSeconds))),
-      h('dt', 'Last snapshot'), h('dd', sb.snapshotCompletedAt ? time(sb.snapshotCompletedAt) : h('span.faint', 'none yet'),
-        sb.lastSnapshotStatus && sb.lastSnapshotStatus !== 'completed' ? stateChip(sb.lastSnapshotStatus === 'in_progress' ? 'saving' : sb.lastSnapshotStatus) : null),
-      sb.setupStatus ? [h('dt', 'Setup script'), h('dd', stateChip(sb.setupStatus), sb.setupError ? h('code.small', sb.setupError) : null)] : null,
-      h('dt', 'Created'), h('dd', time(sb.createdAt), sb.createdBy ? h('span.faint', `by ${sb.createdBy}`) : null),
-      sb.visibility ? [h('dt', 'Visibility'), h('dd', h('span.chip.plain', { class: sb.visibility === 'shared' ? 'accent' : '' }, sb.visibility), sb.access && sb.access !== 'owner' ? h('span.faint', `you can ${sb.access}`) : null)] : null,
-      sb.labels && Object.keys(sb.labels).length ? [h('dt', 'Labels'), h('dd', Object.entries(sb.labels).map(([k, v]) => h('span.tag', `${k}=${v}`)))] : null,
-      sb.lastReboot ? [h('dt', 'Last reboot'), h('dd', time(sb.lastReboot.at), h('span.faint', sb.lastReboot.reason))] : null,
-    ),
-  }));
+
+  const drawDetails = (sb) => patch(details, sb, () => {
+    const node = !isStopped(sb.state) && nodeOf(sb, names), live = isLive(sb.state);
+    return section({ title: 'Details', body: facts([
+      ['Size', [sb.type || '—', h('span.faint', `${sizeText(sb)} · ${sb.billingMultiplier ?? '?'}× credits`)]],
+      ['Node', node ? [h('a', { href: `/nodes/${encodeURIComponent(node.id)}` }, node.name), node.tier ? h('span.faint', `${node.tier} tier`) : null]
+        : h('span.faint', isStopped(sb.state) ? 'None while stopped. Resume picks one.' : '—')],
+      ['Environment', sb.environment ? [h('a', { href: '/environments' }, sb.environment), sb.environmentVersion ? h('span.faint', `version ${sb.environmentVersion}`) : null] : h('span.faint', 'none')],
+      ['Auto-stop', [live && sb.archiveAfter ? [ago(sb.archiveAfter), h('span.faint', `${duration(sb.ttlSeconds)} after each start`)] : h('span.faint', sb.ttlSeconds == null ? 'off' : `after ${duration(sb.ttlSeconds)}`),
+        live && sbAccess(sb) === 'owner' ? h('button.link', { type: 'button', onclick: () => extendDialog(sb).then((ok) => ok && ctx.reload()) }, 'Change') : null]],
+      ['Last snapshot', [sb.snapshotCompletedAt ? time(sb.snapshotCompletedAt) : h('span.faint', 'none yet'),
+        sb.lastSnapshotStatus && sb.lastSnapshotStatus !== 'completed' ? stateChip(sb.lastSnapshotStatus === 'in_progress' ? 'saving' : sb.lastSnapshotStatus) : null]],
+      ['Setup script', sb.setupStatus ? [stateChip(sb.setupStatus), sb.setupError ? h('code', sb.setupError) : null] : null],
+      ['Created', [time(sb.createdAt), sb.createdBy ? h('span.faint', `by ${sb.createdBy}`) : null]],
+      ['Visibility', sb.visibility ? [sb.visibility, sb.access && sb.access !== 'owner' ? h('span.faint', `you can ${sb.access}`) : null] : null],
+      ['Labels', Object.keys(sb.labels || {}).length ? h('span.tags', Object.entries(sb.labels).map(([k, v]) => h('span.tag', `${k}=${v}`))) : null],
+      ['Last reboot', sb.lastReboot ? [time(sb.lastReboot.at), h('span.faint', sb.lastReboot.reason)] : null],
+    ]) });
+  });
   drawDetails(sb);
   ctx.onSandbox(drawDetails);
 
-  const origin = location.origin;
-  connect.append(card({
-    title: 'Connect', sub: 'From your machine, with the crowdvm CLI signed in to this server.',
-    body: h('div.stack',
-      h('div.field', h('span.label', 'SSH'), copyable(`crowdvm ssh ${sb.id}`)),
-      h('div.field', h('span.label', 'Run a command'), copyable(`crowdvm exec ${sb.id} -- uname -a`)),
-      h('div.field', h('span.label', 'Use the API'), copyable(`curl -H "Authorization: Bearer $CROWDVM_API_KEY" ${origin}/api/v1/sandboxes/${sb.id}`)),
-      sb.sshEndpoint ? h('div.field', h('span.label', 'Direct SSH on the LAN'), copyable(`ssh -p ${sb.sshEndpoint.split(':').pop()} user@${sb.sshEndpoint.split(':')[0]}`)) : null),
-  }));
+  const cmd = (label, text) => h('div.field', h('span.label', label), copyable(text));
+  body.replaceChildren(h('div.grid.side',
+    h('div.stack.loose', details, section({ title: 'Connect', hint: 'From your computer, with the crowdvm CLI signed in to this server.', body: h('div.form',
+      cmd('SSH', `crowdvm ssh ${sb.id}`),
+      cmd('Run a command', `crowdvm exec ${sb.id} -- uname -a`),
+      cmd('Use the API', `curl -H "Authorization: Bearer $CROWDVM_API_KEY" ${location.origin}/api/v1/sandboxes/${sb.id}`),
+      sb.sshEndpoint ? cmd('Direct SSH on the LAN', `ssh -p ${sb.sshEndpoint.split(':').pop()} user@${sb.sshEndpoint.split(':')[0]}`) : null) })),
+    h('div.stack.loose', usage, procs, cmds)));
 
-  // side column: usage, processes, recent commands
-  const usage = h('div'), procs = h('div'), cmds = h('div');
-  side.append(usage, procs, cmds);
   // A teammate's private sandbox (view access) answers 403 for processes and history: do not ask.
   const priv = sbAccess(sb) === 'view';
   const loadSide = async () => {
@@ -124,25 +113,22 @@ async function overview(ctx, body) {
       isLive(ctx.sb.state) && !priv ? api.get(`/sandboxes/${sb.id}/processes`) : Promise.reject(new Error(priv ? 'private' : 'stopped')),
       priv ? Promise.reject(new Error('private')) : api.get(`/sandboxes/${sb.id}/command-history`, { limit: 6 }),
     ]);
-    patch(usage, u.value || null, (x) => card({
-      title: 'Usage', sub: 'Since creation',
-      body: x ? h('div.grid.cols-2', { style: { gap: '8px' } },
-        h('div.stat', { style: { padding: 0 } }, h('span.k', 'Machine time'), h('span.v', duration(x.seconds / (x.billingMultiplier || 1)))),
-        h('div.stat', { style: { padding: 0 } }, h('span.k', 'Credits'), h('span.v', num(x.credits ?? x.seconds / 3600, 2)), h('span.d', `${x.billingMultiplier}× rate${x.running ? ' · metering' : ''}`)))
-        : h('p.faint', 'No usage data.'),
+    patch(usage, u.value || null, (x) => section({ title: 'Usage', count: 'since it was created', body: x ? stats([
+      { label: 'Machine time', value: duration(x.seconds / (x.billingMultiplier || 1)) },
+      { label: 'Credits', value: num(x.credits ?? x.seconds / 3600, 2), hint: `${x.billingMultiplier}× rate${x.running ? ', counting' : ''}` },
+    ]) : h('p.faint', 'No usage data.') }));
+    const cut = (text) => h('code.truncate', { style: { display: 'block', maxWidth: '180px' }, title: text }, text);
+    patch(procs, p.value || (p.reason?.message === 'stopped' ? 'stopped' : null), (x) => section({
+      title: 'Top processes', count: x?.live === false ? `sampled ${ago(x.sampledAt)}` : x?.total ? `of ${x.total}` : null,
+      body: x === 'stopped' ? h('p.faint', 'Not running.') : !x ? h('p.faint', 'Not available.')
+        : h('div.table-wrap', h('table.t', h('thead', h('tr', h('th', 'Command'), h('th.num', 'CPU'), h('th.num', 'Memory'))),
+          h('tbody', (x.processes || []).slice(0, 6).map((pr) => h('tr', h('td', cut(pr.command)), h('td.num', `${num(pr.cpuPercent, 1)}%`), h('td.num', bytes((pr.memoryMB || 0) * 1048576, 0))))))),
     }));
-    patch(procs, p.value || (p.reason?.message === 'stopped' ? 'stopped' : null), (x) => card({
-      title: 'Top processes', sub: x?.live === false ? `Last sample ${ago(x.sampledAt)}` : x?.total ? `${x.total} total` : null, flush: true,
-      body: x === 'stopped' ? h('div.card-body.faint', 'Not running.') : !x ? h('div.card-body.faint', 'Unavailable.') :
-        h('div.table-wrap', h('table.t', h('thead', h('tr', h('th', 'Command'), h('th.num', 'CPU'), h('th.num', 'Mem'))),
-          h('tbody', (x.processes || []).slice(0, 6).map((pr) => h('tr', h('td', h('code.truncate', { style: { display: 'block', maxWidth: '140px' }, title: pr.command }, pr.command)),
-            h('td.num', `${num(pr.cpuPercent, 1)}%`), h('td.num', bytes((pr.memoryMB || 0) * 1048576, 0))))))),
-    }));
-    patch(cmds, c.value?.commands || null, (list) => card({
-      title: 'Recent commands', flush: true, actions: h('a.btn.sm.ghost', { href: `/sandboxes/${sb.id}/console` }, 'Console', icon('chevron', 'sm')),
-      body: priv ? h('div.card-body.faint', 'Private to its creator.') : !list?.length ? h('div.card-body.faint', 'No commands yet.') : h('div.table-wrap', h('table.t', h('tbody', list.map((cm) => h('tr',
-        h('td', h('code.truncate', { style: { display: 'block', maxWidth: '190px' }, title: cm.command }, cm.command), h('div.faint.small', ago(cm.startedAt))),
-        h('td.act', cm.status === 'exited' ? h('span.chip', { class: cm.exitCode === 0 ? 'ok' : 'err' }, `exit ${cm.exitCode}`) : stateChip(cm.status === 'running' ? 'running' : cm.status, cm.status)))))))
+    patch(cmds, c.value?.commands || null, (list) => section({
+      title: 'Recent commands', actions: h('a', { href: `/sandboxes/${sb.id}/console` }, 'Console'),
+      body: priv ? h('p.faint', 'Private to its creator.') : !list?.length ? h('p.faint', 'No commands yet.') : h('div.table-wrap', h('table.t', h('tbody', list.map((cm) => h('tr',
+        h('td', cut(cm.command), h('span.sub', ago(cm.startedAt))),
+        h('td.num', cm.status === 'exited' ? (cm.exitCode === 0 ? h('span.faint', 'exit 0') : h('span.chip.err', `exit ${cm.exitCode}`)) : stateChip(cm.status === 'running' ? 'running' : cm.status, cm.status))))))),
     }));
   };
   loadSide().catch(() => {});

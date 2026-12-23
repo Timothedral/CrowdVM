@@ -36,6 +36,7 @@ import (
 var (
 	mu        sync.Mutex
 	autologin bool
+	emptyAcct bool
 	now       = time.Now()
 )
 
@@ -53,8 +54,12 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8480", "listen address")
 	flag.BoolVar(&autologin, "autologin", false, "treat every request as signed in (for screenshots)")
 	dir := flag.String("dir", "", "serve the dashboard from this directory instead of the embedded copy (live edits)")
+	flag.BoolVar(&emptyAcct, "empty", false, "start as a new account: no sandboxes, nodes, snapshots, keys, webhooks or notices")
 	flag.Parse()
 	seed()
+	if emptyAcct {
+		sandboxes, nodes, saved, keys, hooks, myInvites, orgs = nil, nil, nil, nil, nil, nil, orgs[:1]
+	}
 
 	mux := http.NewServeMux()
 	routes(mux)
@@ -193,7 +198,7 @@ type sandbox struct {
 	Commands                                                              []M
 	Convs                                                                 []*conv
 	Snaps                                                                 []M
-	Degraded                                                              string
+	Degraded, Access                                                      string
 }
 
 type conv struct {
@@ -273,6 +278,9 @@ func (s *sandbox) json(full bool) M {
 	if s.Node != "" && s.State != "archived" {
 		m["nodeId"] = s.Node
 	}
+	if s.Access != "" {
+		m["access"] = s.Access
+	}
 	return m
 }
 
@@ -280,12 +288,21 @@ func (s *sandbox) json(full bool) M {
 func flatNode(n M, detail bool) M {
 	info := n["info"].(M)
 	b := info["benchmark"].(M)
-	m := M{"id": n["id"], "name": n["name"], "online": n["online"], "disabled": false, "ownerId": "acct_" + n["owner"].(M)["login"].(string),
+	owner := n["owner"].(M)["login"].(string)
+	if owner == "dana" { // the signed-in demo user owns these
+		owner = "demo"
+	}
+	m := M{"id": n["id"], "name": n["name"], "online": n["online"], "disabled": n["disabled"] == true, "ownerId": "acct_" + owner, "owner": n["owner"],
 		"os": info["os"], "arch": info["arch"], "driver": info["driver"], "version": info["version"], "labels": info["labels"],
 		"capacity": info["capacity"], "usage": n["usage"], "tier": b["tier"], "score": b["score"], "categories": b["categories"],
-		"gpus": len(b["gpus"].([]M)), "nested": b["virtualization"].(M)["nested"], "accel": b["virtualization"].(M)["accel"], "lastSeenAt": n["lastSeenAt"]}
+		"gpus": len(b["gpus"].([]M)), "nested": b["virtualization"].(M)["nested"], "accel": b["virtualization"].(M)["accel"], "lastSeenAt": n["lastSeenAt"],
+		"paused": n["paused"] == true, "pauseReason": n["pauseReason"], "evacuation": n["evacuation"], "update": n["update"], "directHost": n["directHost"]}
+	if n["online"] == true {
+		m["connectedAt"] = ts(ago(26 * time.Hour))
+	}
 	if detail {
 		m["benchmark"] = b
+		m["remoteAddr"], m["earnedCredits"], m["noSnapshotSandboxes"] = "192.168.178.31:51844", 41.5, 0
 	}
 	return m
 }
@@ -355,7 +372,35 @@ func seed() {
 			bench("silver", 512, "Intel Core i7-1165G7", 4, 8, 32, [3]float64{340, 2900, 1800}, [3]float64{1.1, 900, 880}, "tailscale", []M{},
 				map[string]string{"cpu": "medium", "memory": "medium", "disk": "high", "network": "medium", "gpu": "none"}),
 			[4]int{6, 20, 300, 3}, [4]int{0, 0, 0, 0}, 3*time.Hour+12*time.Minute),
+		// Paused, a required update and a 40-character name, all at once.
+		node("node_p8l4s6ue", "render-workstation-building-c-room-0412b", "dana", "linux", true, map[string]string{"room": "c-0412", "gpu": "rtx", "owner-team": "render"},
+			bench("gold", 638, "AMD Ryzen 7 5700X 8-Core", 8, 16, 64, [3]float64{1900, 3660, 1936}, [3]float64{14.8, 51, 8}, "tailscale",
+				[]M{{"vendor": "nvidia", "model": "NVIDIA GeForce RTX 3080", "vramMiB": 10240, "compute": "8.6"}},
+				map[string]string{"cpu": "high", "memory": "high", "disk": "high", "network": "low", "gpu": "high"}),
+			[4]int{10, 16, 300, 8}, [4]int{0, 0, 0, 0}, 2*time.Second),
+		// Joined a minute ago: no benchmark yet.
+		node("node_n0b3nch1", "fresh-join", "lee", "linux", true, nil,
+			M{"score": 0, "tier": "", "categories": M{}, "gpus": []M{}, "disk": M{"freeGiB": 230.0}, "virtualization": M{"accel": "kvm", "nested": false}},
+			[4]int{4, 8, 100, 2}, [4]int{0, 0, 0, 0}, time.Second),
 	}
+	set := func(id string, kv M) {
+		n := nodeByID(id)
+		for k, v := range kv {
+			n[k] = v
+		}
+	}
+	upd := func(state, version, msg string) M {
+		return M{"state": state, "version": version, "latest": "0.1.6", "command": "crowdvm-node update", "message": msg}
+	}
+	set("node_p8l4s6ue", M{"paused": true, "pauseReason": "owner", "directHost": "192.168.178.31",
+		"update": upd("outdated", "0.1.3", "This crowdvm-node misses a required update: it gets no new sandboxes. Run `crowdvm-node update`.")})
+	nodeByID("node_p8l4s6ue")["info"].(M)["version"] = "0.1.3"
+	set("node_q2z6r3vn", M{"update": upd("available", "0.1.0", "crowdvm-node 0.1.6 is available. Run `crowdvm-node update`.")})
+	// Being evacuated: drained, its sandboxes move when the grace period ends.
+	set("node_m4b8w1pe", M{"disabled": true, "evacuation": M{"startedAt": ts(ago(2 * time.Minute)), "deadline": ts(time.Now().Add(8 * time.Minute)), "reason": "owner"}})
+	// A nearly full drive: 56 of the 60 GiB it may use, 3 GiB free on the drive.
+	u := nodeByID("node_x9t1c5md")["usage"].(M)
+	u["diskUsedGiB"], u["diskFreeGiB"] = 56, 3
 
 	mk := func(id, name, state, typ, env, nodeID string, created time.Duration, ttl *int, labels map[string]string) *sandbox {
 		s := &sandbox{ID: id, Name: name, State: state, Type: typ, Env: env, EnvVersion: 3, Node: nodeID, TTL: ttl, Created: ago(created),
@@ -389,6 +434,10 @@ func seed() {
 	d := mk("bx_h9j3l5nx", "bench-nightly", "running", "default", "base", "node_d3n7y8hs", 6*time.Hour, ip(14400), nil)
 	d.Degraded = "Node mini-01 answers heartbeats slowly (2.4 s)."
 	mk("bx_e2g7i9oz", "playground", "archived", "small", "", "", 12*24*time.Hour, nil, nil)
+	// A teammate's private sandbox with a 40-character name and many labels.
+	e := mk("bx_z4v8q1ws", "customer-demo-environment-acme-gmbh-0042", "idle", "xlarge", "customer-demos", "node_m4b8w1pe", 9*time.Hour, nil,
+		map[string]string{"customer": "acme-gmbh", "stage": "demo", "ticket": "SUP-20418", "region": "eu"})
+	e.CreatedBy, e.Access, e.Visibility = "Sam Okafor", "view", "private"
 
 	a.Ports = []M{{"port": 3000, "url": "http://bx_k7m2p9qd-3000.192.168.1.20.nip.io/?_token=tok_9a8b7c", "access": "private", "isProtected": true, "title": "Next.js dev"}}
 	a.Commands = []M{
@@ -764,6 +813,44 @@ func routes(mux *http.ServeMux) {
 			return
 		}
 		fail(w, 404, "node_not_found", "No such node.")
+	})
+	A("PATCH /nodes/{nid}", func(w http.ResponseWriter, r *http.Request, u *user) {
+		n := nodeByID(r.PathValue("nid"))
+		if n == nil {
+			fail(w, 404, "node_not_found", "No such node.")
+			return
+		}
+		b := body(r)
+		if v := str(b, "name"); v != "" {
+			n["name"] = v
+		}
+		if v, has := b["disabled"].(bool); has {
+			n["disabled"] = v
+		}
+		if v, has := b["labels"].(M); has {
+			n["info"].(M)["labels"] = v
+		}
+		ok(w, 200, "node.updated", M{"node": flatNode(n, true)})
+	})
+	A("DELETE /nodes/{nid}", func(w http.ResponseWriter, r *http.Request, u *user) {
+		nodes = without(nodes, "id", r.PathValue("nid"))
+		ok(w, 200, "node.removed", nil)
+	})
+	A("POST /nodes/{nid}/evacuate", func(w http.ResponseWriter, r *http.Request, u *user) {
+		n := nodeByID(r.PathValue("nid"))
+		if n == nil {
+			fail(w, 404, "node_not_found", "No such node.")
+			return
+		}
+		grace, _ := body(r)["graceSec"].(float64)
+		n["disabled"], n["evacuation"] = true, M{"startedAt": ts(time.Now()), "deadline": ts(time.Now().Add(time.Duration(grace) * time.Second)), "reason": "owner"}
+		ok(w, 202, "node.evacuating", M{"node": flatNode(n, true)})
+	})
+	A("DELETE /nodes/{nid}/evacuate", func(w http.ResponseWriter, r *http.Request, u *user) {
+		if n := nodeByID(r.PathValue("nid")); n != nil {
+			delete(n, "evacuation")
+		}
+		ok(w, 200, "node.evacuation_cancelled", nil)
 	})
 	A("POST /join-tokens", func(w http.ResponseWriter, r *http.Request, u *user) {
 		tok := fmt.Sprintf("cvmj_%016x", rand.Uint64())

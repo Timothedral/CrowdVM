@@ -1,31 +1,19 @@
-// App shell: session bootstrap, routing, sidebar, keyboard shortcuts.
+// App shell: session, routing, sidebar, keyboard shortcuts.
 import { h, icon, btn, initials, num } from './dom.js';
-import { api, auth, setUnauthorizedHandler, setOrgScope, errText } from './api.js';
-import { openMenu, modal, toastErr, toast, brand } from './ui.js';
+import { api, auth, setUnauthorizedHandler, setOrgScope } from './api.js';
+import { openMenu, modal, toastErr, toast, brand, empty, errorBox } from './ui.js';
 
-
-const ADMIN_NAV = ['Server', [['/admin', 'Admin', 'shield', 'x']]];
-const NAV = [
-  ['Compute', [
-    ['/sandboxes', 'Sandboxes', 'box', 's'],
-    ['/snapshots', 'Saved snapshots', 'camera', 'p'],
-    ['/nodes', 'Nodes', 'server', 'n'],
-  ]],
-  ['Configure', [
-    ['/environments', 'Environments', 'layers', 'e'],
-    ['/ai', 'AI credentials', 'sparkles', 'a'],
-    ['/keys', 'API keys', 'key', 'k'],
-    ['/webhooks', 'Webhooks', 'webhook', 'w'],
-    ['/telemetry', 'Telemetry', 'activity', 't'],
-    ['/ci', 'CI runners', 'git', 'i'],
-    ['/api-explorer', 'API explorer', 'braces', 'r'],
-  ]],
-  ['Account', [
-    ['/org', 'Organization', 'users', 'o'],
-    ['/credits', 'Credits & usage', 'coins', 'c'],
-    ['/account', 'Account', 'user', 'u'],
-  ]],
+// [path, label, key after "g"]. MAIN is the sidebar. SETTINGS replaces it on a settings page; a gap divides its groups.
+const MAIN = [['/sandboxes', 'Sandboxes', 's'], ['/snapshots', 'Snapshots', 'p'], ['/nodes', 'Nodes', 'n'], ['/environments', 'Environments', 'e'], ['/credits', 'Credits', 'c']];
+const SETTINGS = [
+  [['/account', 'Account', 'u'], ['/org', 'Organization', 'o']],
+  [['/ai', 'AI credentials', 'a'], ['/keys', 'API keys', 'k']],
+  [['/webhooks', 'Webhooks', 'w'], ['/ci', 'CI runners', 'i'], ['/telemetry', 'Telemetry', 't'], ['/api-explorer', 'API explorer', 'r']],
 ];
+const ADMIN = [['/admin', 'Admin', 'x']];
+const settings = () => [...SETTINGS, session.me?.isAdmin ? ADMIN : []];
+const allNav = () => [...MAIN, ...settings().flat()];
+const at = (href) => location.pathname === href || location.pathname.startsWith(href + '/');
 
 // [pattern, module, {public, bare}]
 const ROUTES = [
@@ -37,7 +25,7 @@ const ROUTES = [
   [/^\/sandboxes$/, 'sandboxes'],
   [/^\/sandboxes\/(?<id>[\w-]+)(?:\/(?<tab>[\w-]+))?$/, 'sandbox'],
   [/^\/snapshots$/, 'snapshots'],
-  [/^\/nodes$/, 'nodes'],
+  [/^\/nodes(?:\/(?<id>[^/]+))?$/, 'nodes'],
   [/^\/environments$/, 'environments'],
   [/^\/environments\/(?<id>[^/]+)$/, 'environment'],
   [/^\/ai$/, 'ai'],
@@ -92,7 +80,7 @@ export async function refreshShell() {
     applyView(session.orgs.find((o) => o.id === stored) || session.active);
   }
   session.credits = credits.status === 'fulfilled' ? credits.value : null;
-  if (shell) drawSidebarDynamic();
+  if (shell) drawSidebar();
 }
 
 function applyView(o) {
@@ -106,22 +94,16 @@ export function setView(id) {
   if (!o) return;
   try { localStorage.setItem(VIEW_KEY, o.id); } catch { /* private mode */ }
   applyView(o);
-  if (shell) drawSidebarDynamic();
   render();
 }
 
-// Sidebar "CLI and API keys bill … Change": the only control that sets the active wallet.
-function changeWallet(anchor) {
-  openMenu(anchor, [
-    { header: 'CLI and API keys bill' },
-    ...session.orgs.map((o) => ({ label: `${orgLabel(o)}${o.active ? '  ✓' : ''}`, onClick: async () => {
-      if (o.active) return;
-      try { await api.patch('/orgs/active', { org: o.type === 'personal' ? null : o.id }); await refreshShell(); toast(`The CLI and API keys now bill ${orgLabel(o)}`); }
-      catch (e) { toastErr(e); }
-    } })),
-  ]);
-}
 const orgLabel = (o) => (o.type === 'personal' ? `${o.name} (personal)` : o.name);
+// The only control that sets the active wallet: what the CLI and API keys bill when a request names no organization.
+async function setWallet(o) {
+  if (o.active) return;
+  try { await api.patch('/orgs/active', { org: o.type === 'personal' ? null : o.id }); await refreshShell(); toast(`The CLI and API keys now bill ${orgLabel(o)}`); }
+  catch (e) { toastErr(e); }
+}
 
 // ---------------- theme ----------------
 export function getTheme() { try { return localStorage.getItem('crowdvm.theme') || 'system'; } catch { return 'system'; } }
@@ -140,13 +122,8 @@ function buildShell() {
   const notices = h('div.shell-notices', { role: 'status', 'aria-live': 'polite' });
   const app = h('div.app', h('a.skip-link', { href: '#main' }, 'Skip to content'), sidebar, h('div.main', topbar, notices, main));
   root.replaceChildren(app);
-  shell = { app, sidebar, main, notices, orgSlot: h('div.org-switch'), footSlot: h('div.sidebar-foot'), counts: {} };
-  const navEl = h('nav.nav', [...NAV, session.me?.isAdmin ? ADMIN_NAV : null].filter(Boolean).map(([group, items]) => [
-    h('div.nav-label', group),
-    items.map(([href, label, ico]) => h('a', { href, onclick: () => toggleNav(false) }, icon(ico), h('span', label), shell.counts[href] = h('span.count'))),
-  ]));
-  sidebar.append(brand('/sandboxes'), shell.orgSlot, navEl, shell.footSlot);
-  drawSidebarDynamic();
+  shell = { app, sidebar, main, notices, counts: {}, back: '/sandboxes' };
+  drawSidebar();
 }
 
 function toggleNav(open) {
@@ -159,30 +136,29 @@ function toggleNav(open) {
   }
 }
 
-// Account-wide alerts above every page: closed account, credits running out.
+// Account-wide alerts above every page: a closed account, server notices, credits running out.
 function drawNotices() {
   const me = session.me || {}, w = session.credits?.wallet || session.credits || {};
   const bal = w.balanceCredits ?? w.balance, enforced = w.enforced ?? session.credits?.enforced;
   const out = [];
   if (me.closed) {
     out.push(h('div.notice.err', icon('alert'), h('div', h('b', 'This account is closed. '), 'Sandboxes are stopped and changes are refused.',
-      me.purgeAt ? ` Its data is purged on ${new Date(me.purgeAt).toLocaleDateString()}. ` : ' ', h('a', { href: '/account' }, 'Reopen it'))));
+      me.purgeAt ? ` Its data is deleted on ${new Date(me.purgeAt).toLocaleDateString()}. ` : ' ', h('a', { href: '/account' }, 'Reopen it'))));
   }
-  // Server notices (credits, failing stops, node loss, disk full…), newest first, dismissable.
-  const LV = { error: 'err', warning: 'warn' };
   const shown = session.notices.slice(0, 3);
   for (const n of shown) {
-    out.push(h('div.notice', { class: LV[n.level] || '' }, icon(n.level === 'error' || n.level === 'warning' ? 'alert' : 'info'),
-      h('div.grow', n.title ? h('b', n.title, ' ') : null, n.message, n.sandboxId ? [' ', h('a', { href: `/sandboxes/${n.sandboxId}` }, 'Open sandbox')] : null),
+    const lv = { error: 'err', warning: 'warn' }[n.level];
+    out.push(h('div.notice', { class: lv || '' }, icon(lv ? 'alert' : 'info'),
+      h('div.grow', n.title ? h('b', n.title, '. ') : null, n.message, n.sandboxId ? [' ', h('a', { href: `/sandboxes/${n.sandboxId}` }, 'Open sandbox')] : null),
       btn('', { kind: 'ghost', size: 'sm', ico: 'x', title: 'Dismiss', onClick: () => dismiss(n.id) })));
   }
   if (session.notices.length > shown.length) {
     out.push(h('div.row.end.small', h('span.muted', `${session.notices.length - shown.length} more notices`), btn('Dismiss all', { kind: 'ghost', size: 'sm', onClick: () => dismiss() })));
   }
   if (enforced && bal != null && bal < 2 && !session.notices.some((n) => /credit|grace|balance|billing/.test(n.kind))) {
-    out.push(h('div.notice', { class: bal <= 0 ? 'err' : 'warn' }, icon('coins'), h('div',
+    out.push(h('div.notice', { class: bal <= 0 ? 'err' : 'warn' }, icon('alert'), h('div',
       bal <= 0 ? 'You are out of credits: new sandboxes do not start and running ones are stopped. ' : `Credits are low (${num(bal, 1)} left, about ${num(bal, 1)} hours of a default sandbox). `,
-      h('a', { href: '/credits' }, 'Credits & usage'))));
+      h('a', { href: '/credits' }, 'Credits'))));
   }
   shell.notices.replaceChildren(...out);
 }
@@ -195,42 +171,40 @@ async function dismiss(id) {
   } catch (e) { toastErr(e); }
 }
 
-function drawSidebarDynamic() {
+function drawSidebar() {
   drawNotices();
-  const { orgSlot, footSlot } = shell;
-  orgSlot.replaceChildren();
-  if (session.orgs.length > 1) {
-    const sel = h('select.select.sm', { id: 'org-view', title: 'What the dashboard shows, and where the sandboxes and keys you create here bill' },
-      session.orgs.map((o) => h('option', { value: o.id, selected: o.id === session.view?.id }, orgLabel(o))));
-    sel.addEventListener('change', () => setView(sel.value));
-    const change = h('button.link', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => changeWallet(change) }, 'Change');
-    orgSlot.append(h('label.org-label', { for: 'org-view' }, 'Viewing'), sel,
-      h('div.org-wallet', { title: 'The active wallet: what the CLI and API keys bill when a request names no organization' },
-        'CLI and API keys bill: ', h('b.truncate', session.active ? session.active.name : '—'), ' · ', change));
-  }
-  const me = session.me || {};
-  const name = me.displayName || me.login || me.username || 'You';
-  const c = session.credits;
-  const userBtn = btn('', { kind: 'ghost', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false', class: 'btn ghost user-btn' } });
-  userBtn.replaceChildren(h('span.avatar', initials(name)), h('span.truncate', { style: { textAlign: 'left', flex: 1 } }, name), icon('down', 'sm'));
-  userBtn.addEventListener('click', () => {
-    const t = getTheme();
-    openMenu(userBtn, [
-      { header: me.login || me.username || '' },
-      { label: 'Account', ico: 'user', onClick: () => nav('/account') },
-      { label: 'Keyboard shortcuts', ico: 'keyboard', onClick: showShortcuts },
-      '-',
-      { header: 'Theme' },
-      ...[['system', 'System', 'laptop'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']].map(([v, l, i]) =>
-        ({ label: `${l}${t === v ? '  ✓' : ''}`, ico: i, onClick: () => setTheme(v) })),
-      '-',
-      { label: 'Sign out', ico: 'logout', danger: true, onClick: logout },
-    ]);
-  });
-  footSlot.replaceChildren(
-    c ? h('a.credit-pill', { href: '/credits', title: 'Credit balance' }, icon('coins'), h('span', h('b', num(c.balance ?? c.wallet?.balanceCredits, 1)), ' credits'),
-      (c.enforced ?? c.wallet?.enforced) === false ? h('span.faint', { style: { marginLeft: 'auto' } }, 'not enforced') : null) : null,
-    userBtn);
+  const inSettings = settings().flat().some(([href]) => at(href));
+  if (!inSettings) shell.back = location.pathname + location.search;
+  const c = session.credits, balance = c?.balance ?? c?.wallet?.balanceCredits;
+  const right = { '/credits': balance != null ? num(balance, 1) : '', ...shell.counts };
+  const link = ([href, label]) => h('a', { href, 'aria-current': at(href) ? 'page' : null, onclick: () => toggleNav(false) },
+    h('span.grow', label), right[href] ? h('span.count', right[href]) : null);
+  const menuBtn = (kids, items, label) => {
+    const b = h('button.nav-btn', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label, onclick: () => openMenu(b, items()) }, kids, icon('down', 'sm'));
+    return b;
+  };
+  // What the dashboard shows, and where the sandboxes and keys made here bill. The wallet of the CLI is set apart.
+  const org = session.orgs.length > 1 ? menuBtn(h('span.grow', session.view ? orgLabel(session.view) : '—'), () => [
+    { header: 'Show in the dashboard' },
+    ...session.orgs.map((o) => ({ label: orgLabel(o), checked: o.id === session.view?.id, onClick: () => setView(o.id) })),
+    '-', { header: 'CLI and API keys bill' },
+    ...session.orgs.map((o) => ({ label: orgLabel(o), checked: !!o.active, onClick: () => setWallet(o) })),
+  ], 'Organization') : null;
+  const me = session.me || {}, name = me.displayName || me.login || me.username || 'You', theme = getTheme();
+  const user = menuBtn([h('span.avatar', initials(name)), h('span.grow', name)], () => [
+    { header: me.login || me.username || '' },
+    { label: 'Account', onClick: () => nav('/account') },
+    { label: 'Keyboard shortcuts', onClick: showShortcuts },
+    '-', { header: 'Theme' },
+    ...[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => ({ label: l, checked: theme === v, onClick: () => setTheme(v) })),
+    '-', { label: 'Sign out', onClick: logout },
+  ], 'Account menu');
+  shell.sidebar.replaceChildren(...[brand('/sandboxes'),
+    inSettings
+      ? h('nav.nav', { 'aria-label': 'Settings' }, h('a', { href: shell.back }, icon('back', 'sm'), h('span', 'Back')), h('div.nav-title', 'Settings'),
+        settings().flatMap((g, i) => [i && g.length ? h('div.gap') : null, g.map(link)]))
+      : [org ? h('div.nav.org', org) : null, h('nav.nav', MAIN.map(link))],
+    h('div.nav.sidebar-foot', inSettings ? null : h('a', { href: '/settings', onclick: () => toggleNav(false) }, h('span', 'Settings')), user)].flat().filter(Boolean));
 }
 
 async function logout() {
@@ -239,21 +213,15 @@ async function logout() {
   nav('/login', { replace: true });
 }
 
-function setActiveNav() {
-  if (!shell) return;
-  for (const a of shell.sidebar.querySelectorAll('.nav a')) {
-    const on = location.pathname === a.getAttribute('href') || location.pathname.startsWith(a.getAttribute('href') + '/');
-    a.toggleAttribute('aria-current', on);
-    if (on) a.setAttribute('aria-current', 'page');
-  }
-}
-export function setNavCount(href, n) { if (shell?.counts[href]) shell.counts[href].textContent = n ? String(n) : ''; }
+// A number at the right of a sidebar entry, set by its page (running sandboxes, nodes online).
+export function setNavCount(href, n) { if (shell) { shell.counts[href] = n ? String(n) : ''; drawSidebar(); } }
 
 // ---------------- router ----------------
 async function render() {
   const path = location.pathname.replace(/\/+$/, '') || '/';
   if (path === '/' && location.hash.startsWith('#/')) return nav(location.hash.slice(1), { replace: true }); // old /#/path links (e.g. in emails)
   if (path === '/') return nav(session.me ? '/sandboxes' : '/login', { replace: true });
+  if (path === '/settings') return nav('/account', { replace: true });
   if (path === '/dashboard') {
     const q = new URLSearchParams(location.search), tab = q.get('tab');
     q.delete('tab');
@@ -279,7 +247,7 @@ async function render() {
   } else {
     // The first page waits for the org list: its requests must carry the viewed organization.
     if (!shell) { buildShell(); await refreshShell(); if (ctl.signal.aborted) return; }
-    setActiveNav();
+    drawSidebar();
     host = h('div.content');
     shell.main.replaceChildren(host);
     toggleNav(false);
@@ -293,8 +261,7 @@ async function render() {
   if (!mod) {
     ctx.title('Not found');
     host.className = 'content';
-    host.append(h('div.empty', { style: { minHeight: '60vh', justifyContent: 'center' } }, h('div.ico', icon('alert', 'lg')), h('h3', 'Page not found'),
-      h('p', `Nothing lives at ${path}.`), h('a.btn', { href: '/sandboxes' }, 'Go to sandboxes')));
+    host.append(empty({ title: 'Page not found', text: `There is no page at ${path}.`, action: h('a.btn', { href: '/sandboxes' }, 'Go to sandboxes') }));
     return;
   }
   try {
@@ -305,7 +272,7 @@ async function render() {
   } catch (e) {
     if (e.name === 'AbortError' || ctl.signal.aborted) return;
     console.error(e);
-    host.replaceChildren(h('div.notice.err', { role: 'alert' }, icon('alert'), h('div', errText(e))));
+    host.replaceChildren(errorBox(e));
   }
 }
 
@@ -328,7 +295,7 @@ document.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('dialog[open]') || !shell) return;
   if (gPending && Date.now() - gPending < 1200) {
     gPending = 0;
-    const item = NAV.flatMap(([, i]) => i).find((i) => i[3] === e.key);
+    const item = allNav().find((i) => i[2] === e.key);
     if (item) { e.preventDefault(); nav(item[0]); }
     return;
   }
@@ -343,10 +310,10 @@ function showShortcuts() {
   modal({
     title: 'Keyboard shortcuts',
     body: h('table.t', h('tbody',
-      row(['c'], 'Create (sandbox, key, …) on the current page'),
-      row(['/'], 'Focus search'),
-      row(['?'], 'Show this help'),
-      NAV.flatMap(([, items]) => items).map(([, label, , k]) => row(['g', k], `Go to ${label}`)),
+      row(['c'], 'Create on this page (a sandbox, a key, …)'),
+      row(['/'], 'Filter the list'),
+      row(['?'], 'Show this list'),
+      allNav().map(([, label, k]) => row(['g', k], `Go to ${label}`)),
       row(['Esc'], 'Close dialog or menu'))),
     actions: [{ label: 'Close', onClick: () => true }],
   });

@@ -6,7 +6,7 @@ Plain HTML, CSS and ES modules. There is no build step. `web.FS` (`//go:embed`) 
 The server mounts `web.FS` at `/`:
 
 - If a request path matches a file, serve the file.
-- If it does not, serve `index.html`. The client routes `/sandboxes/...`, `/nodes`, `/device`, `/desktop/{id}` and so on.
+- If it does not, serve `index.html`. The client routes `/sandboxes/...`, `/nodes`, `/nodes/{id}`, `/device`, `/desktop/{id}` and so on.
 - `/api/*` and `/auth/*` must never fall back to `index.html`. Unknown API paths get a JSON 404 envelope.
 
 ## Develop
@@ -14,10 +14,15 @@ The server mounts `web.FS` at `/`:
 ```sh
 go run ./web/devserver -dir web            # http://127.0.0.1:8480, demo / demo, edits are live
 go run ./web/devserver -autologin          # skip sign-in (screenshots)
+go run ./web/devserver -autologin -empty   # a new account: no sandboxes, nodes, snapshots or keys
 ```
 
+How pages are built (principles, tokens, components, page patterns): `docs/design/dashboard.md`.
+
 The devserver keeps a mock of every endpoint below in memory. It also runs a fake RFB
-server, so the noVNC desktop viewer works end to end.
+server, so the noVNC desktop viewer works end to end. Its nodes cover the hard cases:
+paused with a required update and a 40-character name, a nearly full drive, offline,
+no benchmark yet, and one that is being evacuated.
 
 ## What the server must provide
 

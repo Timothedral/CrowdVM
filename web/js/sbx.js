@@ -1,7 +1,7 @@
 // Sandbox actions and dialogs shared by the list, detail and snapshot pages.
 import { h, icon, btn, duration, parseTTL, mib, num, copy } from './dom.js';
 import { api, isMissing, errText } from './api.js';
-import { modal, toast, toastErr, confirmDialog, field, segmented, isLive, isStopped, isBusy } from './ui.js';
+import { modal, toast, toastErr, confirmDialog, field, segmented, stats, isLive, isStopped, isBusy } from './ui.js';
 
 // The server's GET /nodes may return NodeInfo nested under `info` or flattened; accept both.
 export function normalizeNode(n) {
@@ -158,7 +158,7 @@ export async function createSandboxDialog(ctx, preset = {}) {
       submit: true,
       actions: [
         { label: 'Cancel', onClick: () => true },
-        { label: 'Create sandbox', kind: 'primary', ico: 'plus', submit: true, onClick: async () => {
+        { label: 'Create sandbox', kind: 'primary', submit: true, onClick: async () => {
           const b = { type: sizes.querySelector('input:checked')?.value || 'default', ttlSeconds: ttl.read() };
           if (name.value.trim()) b.name = name.value.trim();
           if (src === 'snapshot') { if (!snapSel.value) throw new Error('Pick a saved snapshot, or start from the base image.'); b.from = snapSel.value; }
@@ -212,7 +212,7 @@ export function resumeDialog(sb) {
   return new Promise((resolve) => modal({
     title: `Resume ${sb.name}`, desc: 'Boots from the latest snapshot, on any node that fits.', wide: true,
     body: h('div.stack', h('div.field', h('span.label', 'Size'), sizes), h('div.field', h('span.label', 'Auto-stop after'), ttl)),
-    actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Resume', kind: 'primary', ico: 'play', submit: true, onClick: async () => {
+    actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Resume', kind: 'primary', submit: true, onClick: async () => {
       await api.post(`/sandboxes/${sb.id}/resume`, { type: sizes.querySelector('input:checked').value, ttlSeconds: ttl.read() });
       toast(`Resuming ${sb.name}`); resolve(true);
     } }],
@@ -228,7 +228,7 @@ export function forkDialog(ctx, sb) {
     title: `Fork ${sb.name}`, wide: true, submit: true,
     desc: isLive(sb.state) ? 'Takes a live snapshot and boots a copy next to it. The original keeps running.' : 'Boots a copy from its latest snapshot.',
     body: h('div.stack', field('Name', name), h('div.field', h('span.label', 'Size'), sizes), h('div.field', h('span.label', 'Auto-stop after'), ttl)),
-    actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Fork', kind: 'primary', ico: 'fork', submit: true, onClick: async () => {
+    actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Fork', kind: 'primary', submit: true, onClick: async () => {
       const r = await api.post(`/sandboxes/${sb.id}/fork`, { name: name.value.trim() || undefined, type: sizes.querySelector('input:checked').value, ttlSeconds: ttl.read() });
       const nb = r.sandbox || r;
       toast(`Forked into ${nb.name || nb.id}`);
@@ -291,7 +291,7 @@ export function saveSnapshotDialog(sb) {
     title: 'Save as snapshot', submit: true,
     desc: 'Freezes the current disk under a name. Create new sandboxes from it, or share it with a code.',
     body: field('Name', name, 'Lowercase letters, digits and dashes. Reusing a name replaces it.'),
-    actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Save snapshot', kind: 'primary', ico: 'camera', submit: true, onClick: async () => {
+    actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Save snapshot', kind: 'primary', submit: true, onClick: async () => {
       if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name.value)) { name.setAttribute('aria-invalid', 'true'); throw new Error('Use 1–63 lowercase letters, digits or dashes, starting with a letter or digit.'); }
       await api.post('/saved-snapshots', { sandboxId: sb.id, name: name.value });
       toast(`Saving snapshot ${name.value}`);
@@ -331,16 +331,14 @@ export function aiUsageDialog(sb) {
     blocked = !!r.blocked;
     const t = r.totals || {};
     toggle.textContent = blocked ? 'Allow AI access' : 'Block AI access';
-    toggle.className = `btn sm ${blocked ? 'primary' : 'danger'}`;
+    toggle.className = `btn sm ${blocked ? '' : 'danger'}`;
     box.replaceChildren(h('div.stack',
-      h('div.row.between', h('span.small.muted', `Since ${r.since || '—'}${r.proxied ? '' : '. This sandbox does not use the credentials proxy, so its requests are not counted.'}`), toggle),
+      h('div.row.between', h('span.muted', `Since ${r.since || '—'}${r.proxied ? '' : '. This sandbox does not use the credentials proxy, so its requests are not counted.'}`), toggle),
       blocked ? h('div.notice.warn', icon('lock'), h('div', 'AI access is blocked: proxied requests from this sandbox are refused.')) : null,
-      h('div.grid.cols-3', { style: { gap: '8px' } },
-        h('div.card.stat', h('span.k', 'Requests'), h('span.v', num(t.requests)), t.errors ? h('span.d', `${num(t.errors)} errors`) : null),
-        h('div.card.stat', h('span.k', 'Tokens in / out'), h('span.v', { style: { fontSize: '15px' } }, `${num(t.inputTokens)} / ${num(t.outputTokens)}`)),
-        h('div.card.stat', h('span.k', 'Cost'), h('span.v', `$${num(r.dollars, 2)}`))),
-      (r.usage || []).length ? h('div.table-wrap', h('table.t', h('thead', h('tr', ['Provider', 'Model', 'Requests', 'Tokens'].map((x) => h('th', { scope: 'col' }, x)))),
-        h('tbody', r.usage.map((u) => h('tr', h('td', u.provider || u.credential || '—'), h('td', h('code.small', u.model || '—')), h('td.num', num(u.requests)), h('td.num', num((u.inputTokens || 0) + (u.outputTokens || 0)))))))) : null));
+      stats([{ label: 'Requests', value: num(t.requests), hint: t.errors ? `${num(t.errors)} errors` : null },
+        { label: 'Tokens in', value: num(t.inputTokens) }, { label: 'Tokens out', value: num(t.outputTokens) }, { label: 'Cost', value: `$${num(r.dollars, 2)}` }]),
+      (r.usage || []).length ? h('div.table-wrap', h('table.t', h('thead', h('tr', ['Provider', 'Model', 'Requests', 'Tokens'].map((x, i) => h('th', { scope: 'col', class: i > 1 ? 'num' : '' }, x)))),
+        h('tbody', r.usage.map((u) => h('tr', h('td', u.provider || u.credential || '—'), h('td', h('code', u.model || '—')), h('td.num', num(u.requests)), h('td.num', num((u.inputTokens || 0) + (u.outputTokens || 0)))))))) : null));
   };
   toggle.addEventListener('click', async () => {
     try { const x = await api.put(`/sandboxes/${sb.id}/ai-access`, { blocked: !blocked }); draw({ blocked: x.blocked }); toast(blocked ? 'AI access blocked' : 'AI access allowed'); } catch (e) { toastErr(e); }
@@ -354,15 +352,20 @@ export function aiUsageDialog(sb) {
 export const sbAccess = (sb) => sb.access || 'owner';
 export const CREATOR_ONLY = 'Only its creator can do this.';
 
-// Boat's sharing labels for an organization sandbox: view only (a teammate's private one),
-// private or shared (your own). Personal sandboxes have no visibility and get none.
-export function shareLabels(sb) {
+// How an organization sandbox is shared: view only (a teammate's private one), private or shared
+// (your own). A personal sandbox has no visibility and gets no word.
+export function shareText(sb) {
   const acc = sbAccess(sb);
-  if (acc === 'view') return h('span.chip.plain.warn', { title: 'Private to its creator. You can look at it and stop it.' }, 'view only');
-  if (acc !== 'owner' || !sb.visibility) return null;
-  return sb.visibility === 'private'
-    ? h('span.chip.plain', { title: 'Your teammates see it as view only. Pick Share with org in the row menu to share it.' }, 'private')
-    : h('span.chip.plain', { title: 'Every member of the organization can use it.' }, 'shared');
+  if (acc === 'view') return 'view only';
+  return acc === 'owner' && sb.visibility ? sb.visibility : null;
+}
+
+// What is wrong with a sandbox, if anything: [kind, text].
+export function problem(sb) {
+  if (sb.state === 'error') return ['err', sb.error || 'It failed. Resume it to try again.'];
+  if (sb.stop?.status === 'failing') return ['warn', `Stopping fails and is tried again: ${sb.stop.error}`];
+  if (sb.health === 'degraded') return ['warn', sb.healthReason || 'The server cannot fully reach this machine. It keeps running.'];
+  return null;
 }
 
 // Menu items for one sandbox (list rows and the detail header).
@@ -374,24 +377,23 @@ export function sandboxMenu(ctx, sb, after) {
   // Creator-only items stay in the menu, disabled with the reason.
   const mine = (it) => (own ? it : { ...it, disabled: true, title: CREATOR_ONLY, onClick: null });
   return [
-    { label: 'Open', ico: 'chevron', onClick: () => ctx.nav(`/sandboxes/${sb.id}`) },
-    live && use ? { label: 'Desktop', ico: 'monitor', onClick: () => ctx.nav(`/sandboxes/${sb.id}/desktop`) } : null,
-    live && use ? { label: 'Browser', ico: 'globe', onClick: () => openBrowser(sb) } : null,
-    live && use ? { label: 'Console', ico: 'terminal', onClick: () => ctx.nav(`/sandboxes/${sb.id}/console`) } : null,
-    use ? { label: 'Copy SSH command', ico: 'copy', onClick: () => copy(`crowdvm ssh ${sb.id}`).then(() => toast('SSH command copied')) } : null,
-    { label: 'AI usage…', ico: 'sparkles', onClick: () => aiUsageDialog(sb) },
+    live && use ? { label: 'Desktop', onClick: () => ctx.nav(`/sandboxes/${sb.id}/desktop`) } : null,
+    live && use ? { label: 'Browser', onClick: () => openBrowser(sb) } : null,
+    live && use ? { label: 'Console', onClick: () => ctx.nav(`/sandboxes/${sb.id}/console`) } : null,
+    use ? { label: 'Copy SSH command', onClick: () => copy(`crowdvm ssh ${sb.id}`).then(() => toast('SSH command copied')) } : null,
+    { label: 'AI usage…', onClick: () => aiUsageDialog(sb) },
     '-',
-    live || isBusy(sb.state) ? { label: 'Stop', ico: 'stop', onClick: () => done(stopSandbox(sb)) } : null,
-    use && (stopped || sb.state === 'error') ? { label: 'Resume…', ico: 'play', onClick: () => done(resumeDialog(sb)) } : null,
-    mine({ label: 'Fork…', ico: 'fork', onClick: () => forkDialog(ctx, sb) }),
-    use ? { label: 'Save as snapshot…', ico: 'camera', onClick: () => saveSnapshotDialog(sb) } : null,
-    live ? mine({ label: 'Auto-stop…', ico: 'clock', onClick: () => done(extendDialog(sb)) }) : null,
-    mine({ label: 'Rename…', ico: 'edit', onClick: () => done(renameDialog(sb)) }),
-    sb.visibility && own ? { label: sb.visibility === 'shared' ? 'Make private' : 'Share with org', ico: sb.visibility === 'shared' ? 'lock' : 'share', onClick: () => done(toggleShare(sb)) } : null,
-    use && (live || sb.state === 'error') ? { label: 'Recover', ico: 'lifebuoy', onClick: () => done(recoverSandbox(sb)) } : null,
-    sb.state === 'archiving' && (own || orgOwner) ? { label: 'Force stop', ico: 'stop', danger: true, onClick: () => done(stopSandbox(sb, true)) } : null,
+    live || isBusy(sb.state) ? { label: 'Stop', onClick: () => done(stopSandbox(sb)) } : null,
+    use && (stopped || sb.state === 'error') ? { label: 'Resume…', onClick: () => done(resumeDialog(sb)) } : null,
+    mine({ label: 'Fork…', onClick: () => forkDialog(ctx, sb) }),
+    use ? { label: 'Save as snapshot…', onClick: () => saveSnapshotDialog(sb) } : null,
+    live ? mine({ label: 'Auto-stop…', onClick: () => done(extendDialog(sb)) }) : null,
+    mine({ label: 'Rename…', onClick: () => done(renameDialog(sb)) }),
+    sb.visibility && own ? { label: sb.visibility === 'shared' ? 'Make private' : 'Share with org', onClick: () => done(toggleShare(sb)) } : null,
+    use && (live || sb.state === 'error') ? { label: 'Recover', onClick: () => done(recoverSandbox(sb)) } : null,
+    sb.state === 'archiving' && (own || orgOwner) ? { label: 'Force stop', danger: true, onClick: () => done(stopSandbox(sb, true)) } : null,
     '-',
-    mine({ label: 'Delete…', ico: 'trash', danger: true, onClick: () => deleteSandbox(sb).then((r) => r && (after ? after(true) : null)) }),
+    mine({ label: 'Delete…', danger: true, onClick: () => deleteSandbox(sb).then((r) => r && (after ? after(true) : null)) }),
   ];
 }
 
