@@ -1,49 +1,56 @@
-// Sign in / sign up.
-import { h, icon } from '../dom.js';
+// Sign in and create an account: /login, /signup?invite=CODE. Also the frame of the other pages without a sidebar.
+import { h, icon, btn } from '../dom.js';
 import { auth, errText } from '../api.js';
-import { brand } from '../ui.js';
+import { brand, field } from '../ui.js';
 
-export default async function (ctx) {
-  const signup = ctx.path === '/signup';
-  ctx.title(signup ? 'Create account' : 'Sign in');
-  const next = ctx.query.get('next') || '/sandboxes';
+// gate(home, …kids): the logo and one narrow column in the middle of the window. No box.
+export const gate = (home, ...kids) => h('div.auth', h('div.auth-card', { style: { background: 'none' } }, brand(home), kids));
+// A form of such a page: submit(button) runs with the button busy, and what it throws is shown above the button.
+export function gateForm(label, submit, ...fields) {
   const err = h('div.notice.err', { role: 'alert', hidden: true });
-  const user = h('input.input', { name: 'username', autocomplete: 'username', required: true, autocapitalize: 'none', spellcheck: 'false', minlength: 2 });
-  const pass = h('input.input', { name: 'password', type: 'password', autocomplete: signup ? 'new-password' : 'current-password', required: true, minlength: signup ? 8 : 1 });
-  const submit = h('button.btn.primary', { type: 'submit' }, signup ? 'Create account' : 'Sign in');
-  const form = h('form.stack', { novalidate: true },
-    err,
-    h('div.field', h('label', { for: 'u' }, 'Username'), Object.assign(user, { id: 'u' })),
-    h('div.field', h('label', { for: 'p' }, 'Password'), Object.assign(pass, { id: 'p' }),
-      signup ? h('div.hint', 'At least 8 characters.') : null),
-    submit);
+  const button = btn(label, { kind: 'primary', type: 'submit' });
+  const form = h('form.stack', { novalidate: true, style: { gap: '16px' } }, fields, err, button);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.hidden = true;
-    if (!user.value.trim() || !pass.value) { err.replaceChildren(icon('alert'), h('div', 'Enter a username and a password.')); err.hidden = false; return; }
-    if (signup && pass.value.length < 8) { err.replaceChildren(icon('alert'), h('div', 'Use at least 8 characters for the password.')); err.hidden = false; pass.focus(); return; }
-    submit.disabled = true; submit.prepend(h('span.spinner'));
-    try {
-      const r = await (signup ? auth.signup : auth.login)({ username: user.value.trim(), password: pass.value });
-      ctx.session.me = r.user || r;
+    const spin = h('span.spinner');
+    button.disabled = true; button.prepend(spin);
+    try { await submit(); } catch (e2) {
+      err.replaceChildren(icon('alert'), h('div', errText(e2))); err.hidden = false;
+    } finally { spin.remove(); button.disabled = false; }
+  });
+  return form;
+}
+
+export default async function (ctx) {
+  const signup = ctx.path === '/signup';
+  const next = ctx.query.get('next') || '/sandboxes', q = ctx.query.toString();
+  const text = (attrs) => h('input.input', { required: true, autocapitalize: 'none', spellcheck: 'false', ...attrs });
+  const user = text({ name: 'username', autocomplete: 'username' });
+  const pass = text({ name: 'password', type: 'password', autocomplete: signup ? 'new-password' : 'current-password' });
+  // An admin's link carries an invite code. Without one, the field appears when the server asks for a code.
+  const invite = text({ name: 'invite', autocomplete: 'off', class: 'mono', value: ctx.query.get('invite') || '' });
+  const inviteField = h('div', { hidden: !invite.value }, field('Invite code', invite));
+  const stop = (el, message) => { el.focus(); throw new Error(message); };
+
+  ctx.title(signup ? 'Create account' : 'Sign in');
+  ctx.root.append(gate('/',
+    h('h1', { style: { marginBottom: '16px' } }, signup ? 'Create your account' : 'Sign in'),
+    gateForm(signup ? 'Create account' : 'Sign in', async () => {
+      const username = user.value.trim(), password = pass.value, inviteCode = invite.value.trim() || undefined;
+      if (!username || !password) stop(username ? pass : user, 'Enter a username and a password.');
+      if (signup && password.length < 8) stop(pass, 'Use at least 8 characters for the password.');
+      try {
+        const r = await (signup ? auth.signup({ username, password, inviteCode }) : auth.login({ username, password }));
+        ctx.session.me = r.user || r;
+      } catch (e) {
+        if (e.code === 'signup_closed' || e.code === 'invalid_invite') { inviteField.hidden = false; invite.focus(); } else pass.select();
+        throw e.status === 401 ? new Error('Wrong username or password.') : e;
+      }
       // full navigation: rebuilds the shell with the new session
       location.replace(next.startsWith('/') && !next.startsWith('//') ? next : '/sandboxes');
-    } catch (e2) {
-      err.replaceChildren(icon('alert'), h('div', e2.status === 401 ? 'Wrong username or password.' : errText(e2)));
-      err.hidden = false;
-      submit.disabled = false; submit.querySelector('.spinner')?.remove();
-      pass.select();
-    }
-  });
-  const q = ctx.query.toString();
-  ctx.root.append(h('div.auth', h('div.auth-card',
-    h('div.card', h('div.card-body',
-      brand('/'),
-      h('h1', signup ? 'Create your account' : 'Sign in to CrowdVM'),
-      h('p.sub', signup ? 'Run persistent Ubuntu sandboxes on machines your crowd shares.' : 'Persistent Ubuntu sandboxes on your crowd’s machines.'),
-      form,
-      h('p.alt', signup ? ['Already have an account? ', h('a', { href: `/login${q ? '?' + q : ''}` }, 'Sign in')]
-        : ['New here? ', h('a', { href: `/signup${q ? '?' + q : ''}` }, 'Create an account')]))),
-    h('p.alt.faint', { style: { marginTop: '16px' } }, 'Self-hosted · LAN & Tailscale'))));
+    }, field('Username', user), field('Password', pass, signup ? 'At least 8 characters.' : null), signup ? inviteField : null),
+    h('p.alt', signup ? 'Already have an account? ' : 'New here? ',
+      h('a', { href: `${signup ? '/login' : '/signup'}${q ? `?${q}` : ''}` }, signup ? 'Sign in' : 'Create an account'))));
   user.focus();
 }

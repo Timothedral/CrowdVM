@@ -1,33 +1,29 @@
 // Accept an organization invite link: /invite?code=cvi_…
-import { h, icon } from '../dom.js';
-import { api, errText } from '../api.js';
-import { brand } from '../ui.js';
+import { h } from '../dom.js';
+import { api } from '../api.js';
+import { gate, gateForm } from './auth.js';
 
 export default async function (ctx) {
   ctx.title('Join organization');
-  const code = ctx.query.get('code') || '';
-  const body = h('div.stack');
-  const join = h('button.btn.primary', { type: 'button' }, 'Join organization');
-  const msg = h('div', { role: 'status', 'aria-live': 'polite' });
-  join.addEventListener('click', async () => {
-    join.disabled = true; msg.replaceChildren();
-    try {
-      const r = await api.post('/org-invites/accept', { code });
+  const me = ctx.session.me || {}, code = ctx.query.get('code') || '';
+  const page = h('div');
+  ctx.root.append(gate('/sandboxes', page));
+  if (!code) {
+    page.append(h('h1', 'This link has no invite code'), h('p.sub', 'Ask the person who invited you for a new link.'), h('p.alt', h('a', { href: '/sandboxes' }, 'Open the dashboard')));
+    return;
+  }
+  page.append(h('h1', 'Join the organization?'),
+    h('p.sub', 'You join as ', h('b', me.login || me.username || 'you'), ' and share sandboxes and credits with its members. Your personal sandboxes and snapshots stay yours.'),
+    gateForm('Join', async () => {
+      let r;
+      try { r = await api.post('/org-invites/accept', { code }); } catch (e) {
+        throw e.status === 404 ? new Error('This invite is wrong, used, revoked or expired. Ask for a new link.') : e;
+      }
       await ctx.refreshShell?.();
-      body.replaceChildren(h('div.empty', h('div.ico', { style: { background: 'var(--ok-soft)', color: 'var(--ok-text)' } }, icon('check', 'lg')),
-        h('h3', `You joined ${r.org?.name || 'the organization'}`), h('p', 'Pick it in the sidebar’s Viewing list to see its sandboxes and bill the ones you create there.'),
-        h('a.btn.primary', { href: '/org' }, 'Open organization')));
-    } catch (e) {
-      join.disabled = false;
-      msg.replaceChildren(h('div.notice.err', icon('alert'), h('div', e.status === 404 ? 'This invite is wrong, used, revoked or expired. Ask for a new link.' : errText(e))));
-    }
-  });
-  const me = ctx.session.me || {};
-  body.append(h('h1', 'Join an organization'),
-    h('p.sub', 'You were invited to share sandboxes and a credit wallet with a team.'),
-    code ? h('div.stack', h('div.notice', icon('info'), h('div', 'You join as ', h('b', me.login || me.username || 'you'), '. Your personal sandboxes and snapshots stay yours.')), msg, join,
-      h('a.btn.ghost', { href: '/sandboxes' }, 'Not now'))
-      : h('div.notice.err', icon('alert'), h('div', 'The link has no invite code.')));
-  ctx.root.append(h('div.auth', h('div.auth-card', h('div.card', h('div.card-body', brand('/sandboxes'), body)))));
-  join.focus();
+      page.replaceChildren(h('h1', `You joined ${r.org?.name || 'the organization'}`),
+        h('p.sub', { role: 'status' }, 'Pick it at the top of the sidebar to see its sandboxes. The ones you create there use its credits.'),
+        h('a.btn.primary', { href: '/org' }, 'Open organization'));
+    }),
+    h('p.alt', h('a', { href: '/sandboxes' }, 'Not now')));
+  page.querySelector('.btn.primary').focus();
 }
