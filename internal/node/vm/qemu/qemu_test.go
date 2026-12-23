@@ -554,7 +554,8 @@ func TestBootTimeout(t *testing.T) {
 	d.SetNotify(func(s proto.VMStatus) { mu.Lock(); states = append(states, s.State); mu.Unlock() })
 	d.Store().ImportImage("empty", img)
 	ctx := context.Background()
-	spec := proto.VMSpec{SandboxID: "sb", ImageID: "empty", Size: proto.Size{VCPU: 1, MemoryMiB: 128, DiskGiB: 1}}
+	spec := proto.VMSpec{SandboxID: "sb", ImageID: "empty", Size: proto.Size{VCPU: 1, MemoryMiB: 128, DiskGiB: 1},
+		Guest: proto.GuestConfig{Boot: proto.BootCreate, FirstBoot: true}}
 	if err := d.Start(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -576,15 +577,28 @@ func TestBootTimeout(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("qemu still running after boot timeout")
 	}
-	if st, _ := d.Status("sb"); st.State != proto.VMError {
+	if st, _ := d.Status("sb"); st.State != proto.VMError || !st.NeverUp {
 		t.Fatalf("state %+v", st)
+	}
+	// A guest that answered once may hold work: a later timeout says so.
+	d.mu.Lock()
+	d.vms["sb"].fresh = false
+	d.mu.Unlock()
+	if err := d.Restart(ctx, "sb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Wait(ctx, "sb"); err == nil || !strings.Contains(err.Error(), "boot timeout") {
+		t.Fatalf("wait: %v", err)
+	}
+	if st, _ := d.Status("sb"); st.State != proto.VMError || st.NeverUp {
+		t.Fatalf("state of one that was up before: %+v", st)
 	}
 	if err := d.Destroy(ctx, "sb"); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(states, []string{proto.VMStarting, proto.VMError}) {
+	if !slices.Equal(states, []string{proto.VMStarting, proto.VMError, proto.VMStarting, proto.VMError}) {
 		t.Fatalf("notified states %v", states)
 	}
 	if ents, _ := os.ReadDir(filepath.Join(dir, "data", "vms")); len(ents) != 0 {

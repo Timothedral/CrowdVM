@@ -232,3 +232,6 @@ var restartPolicy = func(user bool) string {
 	out, _ := exec.Command("systemctl", args...).Output()
 	return strings.TrimSpace(string(out))
 }
+
+// RestartTask: logon tasks are for Windows.
+func RestartTask(string, []string, func() bool) error { return ErrNoTask }

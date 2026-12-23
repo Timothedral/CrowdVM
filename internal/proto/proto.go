@@ -514,6 +514,9 @@ type VMStatus struct {
 	Error      string    `json:"error,omitempty"`
 	StartedAt  time.Time `json:"startedAt,omitempty"`
 	GuestReady bool      `json:"guestReady"`
+	// NeverUp: a new sandbox whose guest did not answer once before the boot
+	// timeout: its disk holds no work.
+	NeverUp bool `json:"neverUp,omitempty"`
 	// Paused: the node halted the running VM (PausedDiskFull);
 	// nothing is lost and it goes on by itself. GuestReady is false meanwhile,
 	// which is all that older servers look at.

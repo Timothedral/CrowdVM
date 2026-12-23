@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"github.com/crowdvm/crowdvm/internal/proto"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,32 @@ func TestPeriodicLayerRecordedWhenTaken(t *testing.T) {
 	if r := env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.lastSnapshotStatus") == "in_progress" {
 		t.Fatalf("snapshot status: %s", r)
 	}
+}
+
+// The server asks a node only for the layers it does not already upload.
+func TestNoRequestWhileUploading(t *testing.T) {
+	env := servertest.New(t)
+	node := env.StartNode(servertest.NodeOptions{})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	node.HoldUploads()
+	defer node.ReleaseUploads()
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.WaitState(key, id, "archived")
+	layer := head(env, id)
+	env.S.UploadStranded()
+	if r := node.UploadRequests(); len(r) != 0 {
+		t.Fatalf("asked for %v, which the node already uploads", r)
+	}
+	// The upload was cut off: now somebody has to ask.
+	if err := node.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	env.Eventually("asked for the layer", func() bool {
+		env.S.UploadStranded()
+		return slices.Contains(node.UploadRequests(), layer)
+	})
 }
 
 // B2: stop then resume while a periodic layer uploads: same node at once,

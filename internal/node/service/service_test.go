@@ -11,6 +11,27 @@ import (
 	"testing"
 )
 
+// The node's process, from netstat of a German Windows.
+func TestListenerPID(t *testing.T) {
+	const out = "\r\nAktive Verbindungen\r\n\r\n  Proto  Lokale Adresse         Remoteadresse          Status           PID\r\n" +
+		"  TCP    0.0.0.0:135            0.0.0.0:0              ABH\x99REN         1204\r\n" +
+		"  TCP    127.0.0.1:7171         0.0.0.0:0              ABH\x99REN         9116\r\n" +
+		"  TCP    127.0.0.1:7171         127.0.0.1:52011        HERGESTELLT     9116\r\n" +
+		"  TCP    127.0.0.1:52011        127.0.0.1:7171         HERGESTELLT     4321\r\n" +
+		"  TCP    127.0.0.1:17171        0.0.0.0:0              ABH\x99REN         555\r\n" +
+		"  TCP    [::]:8080              [::]:0                 ABH\x99REN         700\r\n" +
+		"  TCP    127.0.0.1:8080         0.0.0.0:0              ABH\x99REN         701\r\n" +
+		"  UDP    0.0.0.0:7171           *:*                                    888\r\n"
+	if pid, err := listenerPID(out, "7171"); pid != 9116 || err != nil {
+		t.Errorf("7171: %d %v", pid, err)
+	}
+	for _, port := range []string{"52011", "8080"} { // nobody, two processes
+		if pid, err := listenerPID(out, port); err == nil {
+			t.Errorf("%s: %d", port, pid)
+		}
+	}
+}
+
 // Refresh keeps the installed ExecStart, writes and reloads only when the
 // template changed, and does nothing without a unit.
 func TestRefresh(t *testing.T) {

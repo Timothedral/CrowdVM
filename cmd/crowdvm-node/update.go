@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/crowdvm/crowdvm/internal/node"
+	"github.com/crowdvm/crowdvm/internal/node/service"
 	"github.com/crowdvm/crowdvm/internal/version"
 )
 
@@ -73,14 +76,18 @@ installed.
 				}
 			}
 			if !res.Updated {
-				return nil
+				var st node.Status
+				if ran, err := daemon(ctx, cfg, "GET", "/api/status", &st); !ran || err != nil || st.Version == node.Version {
+					return nil
+				}
+				fmt.Printf("The running node is still %s.\n", st.Version)
 			}
 			ran, err := daemon(ctx, cfg, "POST", "/api/restart", nil)
 			switch {
 			case ran && err == nil:
 				fmt.Println("Restarting the node; its sandboxes keep running.")
-			case ran && daemonStatus(err) == 409:
-				fmt.Println("Restart the node to use it (its sandboxes keep running).")
+			case ran && daemonStatus(err) == 409: // no service manager starts it again
+				return restartTask(ctx, cfg)
 			case ran:
 				return err
 			default:
@@ -93,6 +100,40 @@ installed.
 	c.Flags().BoolVar(&rollback, "rollback", false, "put back the files the last update replaced")
 	c.Flags().BoolVar(&force, "force", false, "install the server's build even when it is not newer, or was rolled back here")
 	return c
+}
+
+var restartLogonTask = service.RestartTask // tests replace it
+
+// restartTask restarts a node that runs as a logon task (Windows) and waits
+// until it is connected.
+func restartTask(ctx context.Context, cfg *node.Config) error {
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(uiURL(cfg), "http://"))
+	if err != nil {
+		return err
+	}
+	var st node.Status
+	wait := func(d time.Duration, connected bool) bool {
+		for end := time.Now().Add(d); time.Now().Before(end) && ctx.Err() == nil; time.Sleep(time.Second) {
+			if ran, err := daemon(ctx, cfg, "GET", "/api/status", &st); ran && err == nil && (st.Connection.Connected || !connected) {
+				return true
+			}
+		}
+		return false
+	}
+	err = restartLogonTask(port, []string{"run", "--data-dir", cfg.DataDir}, func() bool { return wait(30*time.Second, false) })
+	switch {
+	case errors.Is(err, service.ErrNoTask):
+		fmt.Println("Restart the node to use the new version (its sandboxes keep running).")
+		return nil
+	case err != nil:
+		return fmt.Errorf("the new version is installed, but the node did not restart: %w\n"+
+			"End crowdvm-node.exe (not qemu) in the Task Manager if it still runs, then run: schtasks /Run /TN %s", err, service.Name)
+	case !wait(time.Minute, true):
+		fmt.Printf("The node runs %s, but is not connected to the server yet; look at `crowdvm-node status`.\n", st.Version)
+	default:
+		fmt.Printf("The node runs %s and is connected.\n", st.Version)
+	}
+	return nil
 }
 
 func or(s, def string) string {

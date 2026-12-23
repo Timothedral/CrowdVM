@@ -225,6 +225,39 @@ func (s *store) ImportImage(id, path string) error {
 	return nil
 }
 
+// SweepImages implements vm.ImageSweeper.
+func (d *Driver) SweepImages(ids []string) (erased []string) {
+	used := map[string]bool{}
+	d.mu.Lock()
+	for _, m := range d.vms {
+		used[m.rec.ImageID] = true
+	}
+	d.mu.Unlock()
+	s := d.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.snaps { // deleted ones too: something may still build on them
+		used[m.Ref.ImageID] = true
+	}
+	for _, id := range ids {
+		m := s.images[id]
+		if m == nil || used[id] || used[""] { // "": one that does not say its image
+			continue
+		}
+		// The record first: without one the orphan sweep erases the file, also
+		// when that fails here.
+		if err := os.Remove(filepath.Join(s.dir, "images", id+".json")); err != nil {
+			s.logf("qemu: erase image %s: %v", id, err)
+			continue
+		}
+		delete(s.images, id)
+		removeFile(s.abs(m.File))
+		erased = append(erased, id)
+	}
+	s.listImagesLocked()
+	return erased
+}
+
 func (s *store) ImportSnapshot(ref proto.SnapshotRef, path string) error {
 	if err := checkID(ref.ID); err != nil {
 		return err

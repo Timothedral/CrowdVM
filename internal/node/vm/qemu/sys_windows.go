@@ -2,7 +2,11 @@ package qemu
 
 import (
 	"fmt"
+	"os"
 	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func defaultAccel() string { return "whpx" }
@@ -23,3 +27,20 @@ func sysProcAttr() *syscall.SysProcAttr {
 }
 
 func pidIsOurs(pid int, marker string) bool { return false }
+
+func init() {
+	punchHoles = func(f *os.File, holes []extent) error {
+		h, got := windows.Handle(f.Fd()), uint32(0)
+		// Without this mark the next call would write zeros.
+		if err := windows.DeviceIoControl(h, windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &got, nil); err != nil {
+			return err
+		}
+		for _, e := range holes {
+			in := [2]int64{e.off, e.off + e.len} // FILE_ZERO_DATA_INFORMATION
+			if err := windows.DeviceIoControl(h, windows.FSCTL_SET_ZERO_DATA, (*byte)(unsafe.Pointer(&in)), uint32(unsafe.Sizeof(in)), nil, 0, &got, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}

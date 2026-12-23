@@ -151,6 +151,7 @@ var (
 	_ vm.Reticketer    = (*Driver)(nil)
 	_ vm.PIDer         = (*Driver)(nil)
 	_ vm.DiskPauser    = (*Driver)(nil)
+	_ vm.ImageSweeper  = (*Driver)(nil)
 )
 
 // vmRecord is persisted as vms/<id>/vm.json (0600: holds the guest token).
@@ -188,6 +189,7 @@ type machine struct {
 	// started (-1 = unknown), for DiskChanged.
 	snapWr int64
 	resets []time.Time // guest reboots of a channel guest, for the loop breaker
+	fresh  bool        // this process made its empty disk, and no guest has answered on it yet
 	ticket string      // the current boot's ticket: in RAM only, served on the VM's network
 }
 
@@ -378,7 +380,8 @@ func (d *Driver) start(spec proto.VMSpec, create func(*machine) error) error {
 		d.mu.Unlock()
 		return fmt.Errorf("%s: %w", id, vm.ErrExists)
 	}
-	m := &machine{id: id, st: proto.VMStatus{SandboxID: id, State: proto.VMStarting}, snapWr: -1}
+	m := &machine{id: id, st: proto.VMStatus{SandboxID: id, State: proto.VMStarting}, snapWr: -1,
+		fresh: spec.Guest.Boot == proto.BootCreate && spec.ParentID == ""}
 	d.vms[id] = m
 	m.op.Lock()
 	d.mu.Unlock()
@@ -533,6 +536,11 @@ func (d *Driver) addLayer(sandboxID, snapID, rel, parent, imageID string, level 
 	info, err := d.store.info(p)
 	if err != nil {
 		return proto.SnapshotRef{}, err
+	}
+	if punchHoles != nil {
+		if err := giveBack(p); err != nil {
+			d.opt.Logf("qemu: %s: give free space back: %v", sandboxID, err)
+		}
 	}
 	os.Chmod(p, 0o444)
 	ref := proto.SnapshotRef{ID: snapID, ParentID: parent, ImageID: imageID, SizeBytes: fileSize(p), CreatedAt: time.Now().UTC(), Supersedes: supersedes, SandboxID: sandboxID}
@@ -1132,7 +1140,7 @@ func (d *Driver) saveRec(m *machine) {
 
 func (d *Driver) setState(m *machine, state, msg string) {
 	d.update(m, func() {
-		m.st.State, m.st.Error = state, msg
+		m.st.State, m.st.Error, m.st.NeverUp = state, msg, false
 		if state == proto.VMError || state == proto.VMStopped {
 			m.st.Paused = "" // it is gone, not waiting for room
 		}
@@ -1765,6 +1773,7 @@ func (d *Driver) waitBoot(m *machine, r *run) {
 		d.opt.Logf("qemu: %s still re-encrypting its disk; waiting longer for the guest", m.id)
 	}
 	d.mu.Lock()
+	m.fresh = m.fresh && err != nil
 	cur := m.run == r && m.st.State == proto.VMStarting && !m.gone
 	d.mu.Unlock()
 	if !cur || !r.alive() || d.closed.Load() {
@@ -1776,7 +1785,10 @@ func (d *Driver) waitBoot(m *machine, r *run) {
 		return
 	}
 	d.opt.Logf("qemu: %s boot timeout; serial console tail:\n%s", m.id, consoleTail(filepath.Join(d.vmDir(m.id), "console.log"), 4000))
-	d.setState(m, proto.VMError, fmt.Sprintf("boot timeout: guest agent not healthy after %s", d.opt.BootTimeout))
+	d.update(m, func() {
+		m.st.State, m.st.Error, m.st.Paused = proto.VMError, fmt.Sprintf("boot timeout: guest agent not healthy after %s", d.opt.BootTimeout), ""
+		m.st.NeverUp = m.fresh
+	})
 	d.kill(r)
 }
 

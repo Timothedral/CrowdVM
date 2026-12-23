@@ -162,8 +162,9 @@ where they were, once three quarters of it are free again.
 
 Sandboxes give back the space they free. Their agent runs `fstrim` within a minute after
 1 GiB was freed, sooner when little is left, and about once an hour for the rest. QEMU then
-releases those blocks in the sandbox's disk file. On Windows the file keeps its size, and
-the sandbox uses the space again.
+releases those blocks in the sandbox's disk file. On Windows QEMU cannot do that, so the
+node does it each time a disk file is finished: at a save and at a stop. The file keeps its
+size there, but takes less space on the drive ("Size on disk" in its properties).
 
 Your drive learns that the space is free only when the host filesystem under the data
 directory trims too. Without that, an SSD keeps treating the space as used, which slows
@@ -189,7 +190,9 @@ the disks of sandboxes it stopped. Layers that periodic snapshots merged away ar
 right after the merge, even while uploads to the server fail. A stopped sandbox's disk
 is erased one day after the stop once the server holds a copy (server flag
 `--node-cache`); resuming it later downloads it again, so from then on it needs as much
-room on a node as a new sandbox (13 GiB left below the limit).
+room on a node as a new sandbox (13 GiB left below the limit). The disk of a new sandbox
+that never came up is erased at once. An old base image goes a week after the last sandbox
+or save that builds on it, wherever that is; the newest one always stays.
 
 `crowdvm-node status` and the node page say when the node takes no new sandboxes
 because of its disk, and whether `disk` or the free space on your drive is the reason.
@@ -392,6 +395,13 @@ anything; the previous files stay next to them as `<name>.old`. Then it restarts
 running node, and the new build brings the systemd unit up to date. An older or skipped
 release is only installed with `--force`. When the page knows of a newer release it
 shows an Update node button that does the same.
+
+On Windows with `install-service --logon-task`, `update` ends the running
+`crowdvm-node.exe`, starts it again and says when the new version is connected. A node older
+than 0.1.7 does not do that yet: run `update` a second time, that restarts it. To do it by
+hand, end `crowdvm-node.exe` (not `qemu-system-x86_64.exe`) in the Task Manager and run
+`schtasks /Run /TN crowdvm-node`. Do not end the task itself, that can take the sandboxes
+along.
 
 When the server says the node misses a required update, a node that runs as a service
 updates itself (see [Updates and compatibility](updates.md) for what an outdated node

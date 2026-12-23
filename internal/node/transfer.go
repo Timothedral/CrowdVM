@@ -151,6 +151,30 @@ func (n *Node) PullImage(ctx context.Context, sandboxID, id string) error {
 	})
 }
 
+// sweepImages erases the base images the server says nothing needed for a week.
+// It never names one it does not know, e.g. an image built here and not pushed.
+func (n *Node) sweepImages(ctx context.Context) {
+	d, ok := n.drv.(vm.ImageSweeper)
+	if !ok {
+		return
+	}
+	resp, err := n.serverDo(ctx, "GET", "/node/v1/images", nil, nil)
+	if err != nil {
+		return // next time
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Unneeded []string `json:"unneeded"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&out) != nil {
+		return
+	}
+	if gone := d.SweepImages(out.Unneeded); len(gone) > 0 {
+		n.log.Info("erased base images nothing needed for a week", "images", gone)
+		n.markInfoDirty() // Images changed
+	}
+}
+
 // PullSnapshot downloads snapshot id and its missing ancestors.
 func (n *Node) PullSnapshot(ctx context.Context, id string) error {
 	return n.ensureChain(ctx, "", "", id)

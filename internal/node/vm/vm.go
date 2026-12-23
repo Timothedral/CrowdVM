@@ -72,6 +72,13 @@ type OrphanSweeper interface {
 	SweepOrphans()
 }
 
+// ImageSweeper is optionally implemented by drivers that can erase base images.
+// SweepImages erases those of ids that no VM and no snapshot on this node builds
+// on, and returns what it erased.
+type ImageSweeper interface {
+	SweepImages(ids []string) []string
+}
+
 // Compactor is optionally implemented by Stores whose snapshot files can be
 // sparse (a guest's discards punch holes in them). CompactSnapshot writes a
 // copy of snapshot id into dir that holds only its allocated data, with the
