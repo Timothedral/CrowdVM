@@ -21,7 +21,8 @@ var StopUploadDelay = time.Hour
 // resting (SQL; twice store.T of StopUploadDelay ago, once of a day ago): nobody needs layer s of
 // node l on the server yet. Its sandbox is being stopped, stopped a moment ago,
 // or went on from it on that node (the next layer takes it along, unless the
-// server got no copy for a day), or a later layer merged it away. Not on a drained node or, once stopped, one short of
+// server got no copy for a day), or it waits for room (it may land there again;
+// ensureChain asks if not), or a later layer merged it away. Not on a drained node or, once stopped, one short of
 // space, nor when a named save waits. A layer newer than the head never rests:
 // it becomes the head once stored.
 const resting = `s.id NOT IN (SELECT pending_snapshot_id FROM saved_snapshots WHERE pending_snapshot_id IS NOT NULL)
@@ -29,6 +30,7 @@ const resting = `s.id NOT IN (SELECT pending_snapshot_id FROM saved_snapshots WH
 		WHERE b.id=s.sandbox_id AND b.deleted_at IS NULL AND n.disabled=0 AND (b.state='archiving' AND s.created_at>? OR s.created_at<=h.created_at AND (
 			b.state='archived' AND b.stopped_at>? AND COALESCE(json_extract(n.info,'$.capacity.diskShortGiB'),0)=0
 			OR b.node_id=l.node_id AND COALESCE(b.snapshot_completed_at,b.created_at)>? AND (b.state NOT IN ('archived','error','cancelled') OR b.error='node_offline')
+			OR b.node_id IS NULL AND json_extract(b.extra,'$.pendingBoot') IS NOT NULL
 			OR s.id NOT IN (WITH RECURSIVE c(id) AS (VALUES(h.id) UNION SELECT p.parent_id FROM snapshots p JOIN c USING(id) WHERE p.parent_id IS NOT NULL) SELECT id FROM c))))`
 
 // snapshotsNeeded returns the unpurged snapshots that a live (not deleted)

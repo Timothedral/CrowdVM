@@ -117,6 +117,24 @@ func TestDiskResumedInTimeIsCopiedOnceADay(t *testing.T) {
 	}
 }
 
+// A resume that waits for room does not send the disk up: it may well land on
+// the node that has it.
+func TestStoppedDiskRestsWhileItsResumeWaits(t *testing.T) {
+	env := servertest.New(t)
+	a := env.StartNode(servertest.NodeOptions{Name: "a", UploadOnRequest: true, Capacity: proto.Capacity{VCPU: 4, MemoryMiB: 8 << 10, DiskGiB: 4000, MaxSandboxes: 200}})
+	id, first := lazyStop(t, env)
+	full := createSandbox(t, env, env.AdminKey, nil)
+	env.WaitState(env.AdminKey, full, "ready")
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	if sb, _ := env.S.SandboxByID(id); sb.NodeID != "" || sb.State != api.StateProvisioning {
+		t.Fatalf("the resume does not wait: %s on %q", sb.State, sb.NodeID)
+	}
+	env.S.UploadStranded()
+	if r := a.UploadRequests(); len(r) != 0 || isStored(env, first) {
+		t.Fatalf("asked for %v", r)
+	}
+}
+
 // What needs a stopped disk on the server gets it at once.
 func TestStoppedDiskGoesUpWhenNeeded(t *testing.T) {
 	env, a, b := twoNodes(t, servertest.NodeOptions{UploadOnRequest: true})

@@ -65,13 +65,21 @@ func (s *Server) audit(c *Ctx, action, target string, data map[string]any) {
 
 // auditNoRoom records a create, fork or resume that found no room: refused, or
 // it waits. How long it waited is added once it is placed or the server gives
-// up; without that the user gave up first.
+// up; without that the user gave up first. An agent that is refused again and
+// again gets one row a minute.
 func (s *Server) auditNoRoom(c *Ctx, op, id, size string, p Placement, waits bool, err error) {
+	var again bool
+	_ = s.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM audit_events WHERE actor_id=? AND at>? AND action='sandbox.no_room'
+		AND NOT json_extract(data,'$.waits') AND json_extract(data,'$.op')=? AND json_extract(data,'$.size')=?)`,
+		c.P.User.ID, store.Now()-60_000, op, size).Scan(&again)
+	if again && !waits {
+		return
+	}
 	s.audit(c, "sandbox.no_room", id, map[string]any{"op": op, "size": size, "node": p.Node, "waits": waits, "reason": err.Error()})
 }
 
 func (s *Server) auditWaited(id string, pb *pendingBoot) {
-	_, _ = s.DB.Exec(`UPDATE audit_events SET data=json_set(data,'$.waitedSeconds',(?-at)/1000) WHERE target=? AND action='sandbox.no_room'
+	_, _ = s.DB.Exec(`UPDATE audit_events SET data=json_set(data,'$.waitedSeconds',(?-at)/1000) WHERE id=(SELECT MAX(id) FROM audit_events WHERE target=? AND action='sandbox.no_room')
 		AND ?='capacity' AND json_extract(data,'$.waits') AND json_extract(data,'$.waitedSeconds') IS NULL`, store.Now(), id, pb.Reason)
 }
 

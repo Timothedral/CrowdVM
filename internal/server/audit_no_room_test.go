@@ -33,15 +33,22 @@ func TestAuditNoRoom(t *testing.T) {
 	last("refused fork", "fork", "", false)
 	env.Do(key, "POST", "/api/v1/sandboxes/"+stopped+"/resume", map[string]any{"failFast": true})
 	last("refused resume", "resume", "", false)
+	env.Do(key, "POST", "/api/v1/sandboxes/"+stopped+"/resume", map[string]any{"failFast": true}) // at once again: no new row
 
 	id := createSandbox(t, env, key, nil)
 	last("queued create", "create", "", true)
 	_, _ = env.S.DB.Exec(`UPDATE audit_events SET at=at-90000 WHERE target=? AND action='sandbox.no_room'`, id)
+	_, _ = env.S.DB.Exec(`INSERT INTO audit_events(at,action,target,data) VALUES(1,'sandbox.old',?,'{}')`, id)
+	_, _ = env.S.DB.Exec(`UPDATE audit_events SET action='sandbox.no_room', data='{"waits":true}', id=-1 WHERE action='sandbox.old'`) // a wait the user gave up
 	env.Do(key, "DELETE", "/api/v1/sandboxes/"+full, nil, "X-CrowdVM-Confirm-Delete: "+full)
 	env.Eventually("placed", func() bool { env.S.Reap(); sb, _ := env.S.SandboxByID(id); return sb.NodeID != "" })
 	var n, waited int
-	_ = env.S.DB.QueryRow(`SELECT COUNT(*), MAX(json_extract(data,'$.waitedSeconds')) FROM audit_events WHERE action='sandbox.no_room'`).Scan(&n, &waited)
+	_ = env.S.DB.QueryRow(`SELECT COUNT(*), MAX(json_extract(data,'$.waitedSeconds')) FROM audit_events WHERE action='sandbox.no_room' AND id>0`).Scan(&n, &waited)
 	if n != 4 || waited < 90 {
 		t.Fatalf("%d rows, waited %d s", n, waited)
+	}
+	_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE id=-1 AND json_extract(data,'$.waitedSeconds') IS NULL`).Scan(&n)
+	if n != 1 {
+		t.Fatal("an earlier wait that the user gave up was counted")
 	}
 }
