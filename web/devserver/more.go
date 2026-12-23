@@ -151,25 +151,6 @@ func moreRoutes(mux *http.ServeMux) {
 		}
 		ok(w, 200, "data_retention.info", retention)
 	}))
-	mux.HandleFunc("GET /api/v1/account/connections", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		ok(w, 200, "account.connections", M{"connections": []M{{"login": u.Login, "method": "password", "primary": true}}, "primary": "password", "notificationEmail": nil})
-	}))
-
-	mux.HandleFunc("GET /api/v1/admin/users", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		var list []M
-		for _, x := range users {
-			list = append(list, M{"id": x.ID, "login": x.Login, "username": x.Login, "displayName": x.Display, "isAdmin": x.Login == "demo",
-				"kind": "user", "accountStatus": "active", "credits": 42.5, "activeSandboxes": len(sandboxes), "createdAt": ts(x.Created),
-				"closed": false, "suspended": false, "connectionMethods": []string{"password"}})
-		}
-		ok(w, 200, "admin.users", M{"users": list})
-	}))
-	mux.HandleFunc("GET /api/v1/admin/invite-codes", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		ok(w, 200, "admin.invite_codes", M{"inviteCodes": []M{}})
-	}))
-	mux.HandleFunc("GET /api/v1/admin/retention", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		ok(w, 200, "retention.config", M{"retention": M{"mode": "enforce", "olderHours": 24, "stoppedDays": 14, "lastRunAt": nil, "lastReport": nil}})
-	}))
 }
 
 // A short OpenAPI document in the server's format (the real one is generated

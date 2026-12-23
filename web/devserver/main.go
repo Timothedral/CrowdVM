@@ -132,6 +132,8 @@ func str(m M, k string) string { s, _ := m[k].(string); return s }
 type user struct {
 	ID, Login, Display, Password string
 	Created                      time.Time
+	Email                        string
+	Closed, Suspended            bool
 }
 
 var (
@@ -153,8 +155,15 @@ func current(r *http.Request) *user {
 }
 
 func userJSON(u *user) M {
-	return M{"id": u.ID, "login": u.Login, "username": u.Login, "displayName": u.Display, "email": nil, "isAdmin": u.Login == "demo",
-		"connectionMethod": "email", "accountStatus": "active", "createdAt": ts(u.Created)}
+	m := M{"id": u.ID, "login": u.Login, "username": u.Login, "displayName": u.Display, "email": nil, "isAdmin": u.Login == "demo",
+		"connectionMethod": "password", "accountStatus": "active", "createdAt": ts(u.Created), "closed": u.Closed, "suspended": u.Suspended}
+	if u.Email != "" {
+		m["email"] = u.Email
+	}
+	if u.Closed {
+		m["purgeAt"] = ts(time.Now().Add(30 * 24 * time.Hour))
+	}
+	return m
 }
 
 // authed wraps a handler: 401 without a session, 403 for cookie mutations without the CSRF header.
@@ -493,7 +502,7 @@ func seed() {
 	members = []M{
 		{"id": "acct_demo", "login": "demo", "displayName": "Dana Demo", "role": "owner", "joinedAt": ts(ago(40 * 24 * time.Hour))},
 		{"id": "acct_sam", "login": "sam", "displayName": "Sam Okafor", "role": "admin", "joinedAt": ts(ago(30 * 24 * time.Hour))},
-		{"id": "acct_kai", "login": "kai", "displayName": "Kai Lindqvist", "role": "member", "joinedAt": ts(ago(12 * 24 * time.Hour))},
+		{"id": "acct_kai", "login": "kai", "displayName": "Kai Lindqvist", "role": "member", "concurrentCap": 3, "usageCapCredits": 250, "joinedAt": ts(ago(12 * 24 * time.Hour))},
 		{"id": "acct_lee", "login": "lee", "displayName": "Lee Park", "role": "member", "joinedAt": ts(ago(2 * 24 * time.Hour))},
 	}
 	pending = []M{{"id": "inv_1", "email": "priya@lab.lan", "role": "member", "status": "pending", "createdAt": ts(ago(26 * time.Hour))}}
@@ -594,7 +603,13 @@ func routes(mux *http.ServeMux) {
 		fail(w, 401, "unauthorized", "Not signed in.")
 	})
 	mux.HandleFunc("PATCH /auth/me", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		u.Display = str(body(r), "displayName")
+		b := body(r)
+		if v, has := b["displayName"].(string); has {
+			u.Display = v
+		}
+		if v, has := b["email"].(string); has {
+			u.Email = v
+		}
 		ok(w, 200, "user.info", M{"user": userJSON(u)})
 	}))
 	mux.HandleFunc("POST /auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -639,7 +654,7 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/password", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
 		b := body(r)
 		if str(b, "currentPassword") != u.Password {
-			fail(w, 403, "wrong_password", "The current password is wrong.")
+			fail(w, 401, "invalid_credentials", "The current password is wrong.")
 			return
 		}
 		u.Password = str(b, "newPassword")
@@ -655,6 +670,7 @@ func routes(mux *http.ServeMux) {
 		ok(w, 200, "device.approved", nil)
 	}))
 
+	accountRoutes(mux)
 	A := func(pattern string, h func(http.ResponseWriter, *http.Request, *user)) {
 		sp := strings.SplitN(pattern, " ", 2)
 		mux.HandleFunc(sp[0]+" /api/v1"+sp[1], authed(h))
@@ -729,10 +745,17 @@ func routes(mux *http.ServeMux) {
 		ok(w, 200, "org.invite_revoked", nil)
 	})
 	A("PATCH /orgs/{org}/members/{id}", func(w http.ResponseWriter, r *http.Request, u *user) {
-		role := str(body(r), "role")
+		b := body(r)
 		for _, m := range members {
 			if m["id"] == r.PathValue("id") {
-				m["role"] = role
+				for _, k := range []string{"role", "concurrentCap", "usageCapCredits"} {
+					if v, has := b[k]; has {
+						m[k] = v
+					}
+				}
+				if b["clearUsageCap"] == true {
+					m["usageCapCredits"] = nil
+				}
 			}
 		}
 		ok(w, 200, "org.member_updated", nil)
@@ -794,6 +817,12 @@ func routes(mux *http.ServeMux) {
 			{"createdAt": ts(ago(70 * time.Minute)), "kind": "usage", "delta": -0.5, "reason": "docs-site-preview · small · 1 h", "sandboxId": "bx_a1d4f6gq"},
 			{"createdAt": ts(ago(2 * time.Hour)), "kind": "earn", "delta": 1.0, "reason": "Hosting on mini-01", "nodeId": "node_d3n7y8hs"},
 			{"createdAt": ts(ago(3 * 24 * time.Hour)), "kind": "grant", "delta": 100, "reason": "Granted by admin: welcome credits"},
+		}
+		if emptyAcct {
+			daily, ledger, earned, spent = nil, nil, 0, 0
+		}
+		for i := 2; i < 18 && !emptyAcct; i++ {
+			ledger = append(ledger, M{"createdAt": ts(ago(time.Duration(70+i) * time.Hour)), "kind": "usage", "delta": -1.0, "reason": "nightly tests · default · 1 h", "sandboxId": "bx_w3x8n1tv"})
 		}
 		ok(w, 200, "credits.info", M{"wallet": M{"id": u.ID, "balanceCredits": 184.6, "enforced": false}, "earnedCredits": earned, "spentCredits": spent,
 			"rates": M{"creditsPerDefaultHour": 1, "nodeEarnRate": 1}, "daily": daily, "ledger": ledger})
@@ -861,9 +890,13 @@ func routes(mux *http.ServeMux) {
 	A("GET /sandboxes", func(w http.ResponseWriter, r *http.Request, u *user) {
 		out := []M{}
 		for i := len(sandboxes) - 1; i >= 0; i-- {
-			out = append(out, sandboxes[i].json(false))
+			sb := sandboxes[i].json(false)
+			if strings.Contains(r.URL.Query().Get("include"), "cost") {
+				sb["cost"] = M{"since": ts(ago(20 * 24 * time.Hour)), "credits": float64((i*37)%11) * 1.75}
+			}
+			out = append(out, sb)
 		}
-		ok(w, 200, "sandbox.list", M{"sandboxes": out, "pageInfo": M{"hasMore": false, "limit": 200, "nextCursor": nil}})
+		ok(w, 200, "sandbox.list", M{"sandboxes": out, "deletedCost": M{"since": ts(ago(20 * 24 * time.Hour)), "seconds": len(sandboxes) * 5400}, "pageInfo": M{"hasMore": false, "limit": 200, "nextCursor": nil}})
 	})
 	A("POST /sandboxes", func(w http.ResponseWriter, r *http.Request, u *user) {
 		b := body(r)
