@@ -281,6 +281,10 @@ per-command cgroups under the delegated transient unit
   is halted without prepare-stop. `VMSpec.NoSnapshots`
   (snapshots off): no periodic snapshots, and a stop without a snapshot id
   discards the disk.
+  A new sandbox whose guest never answered before the boot timeout
+  (`VMStatus.NeverUp`, said by the node that made its disk) holds no work: the
+  server has that disk erased, the sandbox stays with its error and a resume
+  starts it afresh.
   **Resume** = new overlay on the latest snapshot (any node; chain is pulled if
   missing). **Fork** = live snapshot of the source (QMP
   `blockdev-snapshot-sync`), new overlay for the fork on the same node, so

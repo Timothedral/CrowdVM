@@ -706,6 +706,26 @@ func removeOldVM(ctx context.Context, c *NodeConn, id string) {
 	_ = c.Do(ctx, "DELETE", "/v1/vms/"+id, nil, nil)
 }
 
+// eraseUnused removes the machine of a new sandbox whose guest never answered:
+// its disk holds no work, but would take space until the sandbox is deleted.
+// The sandbox stays with its error; a resume starts it afresh.
+func (s *Server) eraseUnused(id, nodeID string) {
+	s.Go(func(ctx context.Context) {
+		defer s.sbLocks.Lock(id)() // no resume meanwhile
+		sb, err := s.SandboxByID(id)
+		c := s.nodes.get(nodeID)
+		if err != nil || c == nil || sb.State != api.StateError || sb.NodeID != nodeID ||
+			sb.HeadSnapshotID != "" || sb.FirstBootDone || sb.Extra["neverUp"] != true {
+			return
+		}
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		if c.Do(cctx, "DELETE", "/v1/vms/"+id, nil, nil) == nil {
+			s.Log.Info("erased the disk of a sandbox that never came up", "sandbox", id, "node", nodeID)
+		}
+	})
+}
+
 func failureSeen(nodeID string, st proto.VMStatus) {
 	if st.State == proto.VMError && !st.StartedAt.IsZero() {
 		vmFailures.Store(nodeID+"/"+st.SandboxID, st.StartedAt)
@@ -863,6 +883,9 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 		}
 		if sb.State == api.StateError {
 			failureSeen(nodeID, st)
+			if st.NeverUp {
+				s.eraseUnused(sb.ID, nodeID)
+			}
 		}
 		// Its node came back but the machine failed after all, rather than
 		// staying node_offline for good (bugs-r8-opus 2).

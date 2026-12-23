@@ -462,7 +462,7 @@ func (n *Node) onDriverStatus(st proto.VMStatus) {
 			}
 			ready = false
 		}
-		s.State, s.GuestReady, s.Error, s.Paused = st.State, ready, st.Error, st.Paused
+		s.State, s.GuestReady, s.Error, s.Paused, s.NeverUp = st.State, ready, st.Error, st.Paused, st.NeverUp
 		if !st.StartedAt.IsZero() {
 			s.StartedAt = st.StartedAt
 		}
