@@ -393,9 +393,14 @@ func (s *Server) resumeDuringStop(c *Ctx, sb *Sandbox, ttl OptInt) error {
 				if sb.TTLSeconds != nil {
 					up["archive_after"] = store.Now() + int64(*sb.TTLSeconds)*1000
 				}
-				if _, ok := s.transition(sb.ID, []string{api.StateArchiving}, readyState(sb), up, Event{Type: EvSandboxReady, Reason: "stop_cancelled"}); ok {
+				driveMu.Lock()
+				_, ok := s.transition(sb.ID, []string{api.StateArchiving}, readyState(sb), up, Event{Type: EvSandboxReady, Reason: "stop_cancelled"})
+				if ok {
 					s.resumeBilling(sb.ID, "") // it answers, and its stop is no longer refused
 					s.ensureRun(sb.ID)
+				}
+				driveMu.Unlock()
+				if ok {
 					sb, _ = s.SandboxByID(sb.ID)
 					return c.OK(202, "sandbox.resuming", map[string]any{"id": sb.ID, "status": sb.State, "sandbox": s.SandboxJSON(sb, c.P), "stopCancelled": true})
 				}
