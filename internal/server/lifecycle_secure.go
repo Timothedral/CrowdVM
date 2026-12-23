@@ -273,9 +273,6 @@ func (s *Server) markReady(sb *Sandbox) {
 		sets["holds_creator_logins"] = 0
 		sets["no_env"] = 1
 	}
-	if billingPause(sb) == pauseNotAnswering { // answers again after a recover
-		_ = s.SetSandboxExtra(sb.ID, "billingPaused", nil)
-	}
 	// Every layer of the chain this machine booted on is on its node now.
 	if _, now := sets["hydrated"]; now && sb.NodeID != "" {
 		for _, id := range s.snapshotChain(sb.HeadSnapshotID) {
@@ -292,7 +289,10 @@ func (s *Server) markReady(sb *Sandbox) {
 	if _, now := sets["hydrated"]; now && restoredBoot(sb) {
 		evs = append(evs, Event{Type: EvSandboxHydrated, Data: map[string]any{"snapshotId": sb.HeadSnapshotID}})
 	}
+	driveMu.Lock()
+	defer driveMu.Unlock()
 	if _, ok := s.transitionIf(sb.ID, startingOn(sb.NodeID), readyState(sb), sets, evs...); ok {
+		s.resumeBilling(sb.ID, pauseNotAnswering) // answers again after a recover
 		s.ensureRun(sb.ID)
 	}
 }

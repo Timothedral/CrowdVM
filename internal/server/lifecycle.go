@@ -846,12 +846,16 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 				// sandbox.recovered: fully reachable again.
 				ok["first_boot_done"] = 1 // the node may have dropped during it
 				keepAfterReturn(sb, ok)
+				driveMu.Lock()
+				defer driveMu.Unlock()
 				if _, done := s.transition(sb.ID, []string{api.StateError}, readyState(sb), ok, Event{Type: EvSandboxReady, Reason: "node_returned"}, Event{Type: EvSandboxRecovered}); done {
 					sb.NodeID = nodeID
 					_ = s.SetSandboxExtra(sb.ID, "billingPaused", nil)
 					s.openRun(sb)
 				}
 			case sb.Usable() && sb.Health == "degraded":
+				driveMu.Lock() // the report that degraded it may not have paused the meter yet
+				defer driveMu.Unlock()
 				if _, done := s.transition(sb.ID, usableStates, sb.State, ok, Event{Type: EvSandboxRecovered}); done {
 					s.resumeBilling(sb.ID, pauseNotAnswering)
 				}
@@ -863,6 +867,8 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 					s.ensureRun(sb.ID)
 				}
 			case sb.Usable() && fromEvent && sb.Health != "degraded":
+				driveMu.Lock()
+				defer driveMu.Unlock()
 				if cur, done := s.transition(sb.ID, usableStates, sb.State, map[string]any{"health": "degraded", "health_reason": "guest_unreachable", "degraded_since": now},
 					Event{Type: EvSandboxDegraded, Reason: "guest_unreachable"}); done {
 					s.notAnswering(cur) // LIFE-040: billing pauses, owner notified

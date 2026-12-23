@@ -116,6 +116,69 @@ func TestPausedSandboxOnANodeThatReturns(t *testing.T) {
 	env.Eventually("metered again", func() bool { return runs() == 1 })
 }
 
+// A pause that ends the moment it is reported: the meter runs again, and is not
+// left paused by the slower of the two reports.
+func TestPauseThatEndsAtOnceIsMetered(t *testing.T) {
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{Name: "attic"})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	count := func(q string) (k int) {
+		_ = env.S.DB.QueryRow(q, id).Scan(&k)
+		return k
+	}
+	for i := range 40 {
+		go n.SetPaused(id, proto.PausedDiskFull)
+		for deadline := time.Now().Add(servertest.WaitTimeout); count(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND health='degraded'`) == 0; {
+			if time.Now().After(deadline) {
+				t.Fatal("never paused")
+			}
+		}
+		n.SetPaused(id, "")
+		env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.health", 5*time.Second, "ok")
+		for deadline := time.Now().Add(5 * time.Second); count(`SELECT COUNT(*) FROM sandbox_runs WHERE sandbox_id=? AND ended_at IS NULL`) != 1; {
+			if time.Now().After(deadline) {
+				t.Fatalf("round %d: not metered after the pause ended", i)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+// The same while the sandbox boots: the pause is reported just before the
+// report that makes it ready.
+func TestPauseThatEndsAtBootIsMetered(t *testing.T) {
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{Name: "attic"})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	count := func(q string) (k int) {
+		_ = env.S.DB.QueryRow(q, id).Scan(&k)
+		return k
+	}
+	for i := range 40 {
+		if _, err := env.S.DB.Exec(`UPDATE sandboxes SET state='provisioned' WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+		go n.SetPaused(id, proto.PausedDiskFull)
+		for deadline := time.Now().Add(servertest.WaitTimeout); count(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND health='degraded'`) == 0; {
+			if time.Now().After(deadline) {
+				t.Fatal("never paused")
+			}
+		}
+		n.SetPaused(id, "")
+		env.WaitState(key, id, "ready")
+		for deadline := time.Now().Add(5 * time.Second); count(`SELECT COUNT(*) FROM sandbox_runs WHERE sandbox_id=? AND ended_at IS NULL`) != 1; {
+			if time.Now().After(deadline) {
+				t.Fatalf("round %d: not metered after the pause ended", i)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
 // The database refuses one write of a stop (a full drive): the stop is tried
 // again and ends with the newest disk, never with an older save.
 func TestStopSurvivesFailedWrites(t *testing.T) {

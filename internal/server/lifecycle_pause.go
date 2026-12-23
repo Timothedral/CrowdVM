@@ -178,7 +178,9 @@ func (s *Server) pausedErr(sb *Sandbox) error {
 		map[string]any{"retryable": true, "retryAfterSeconds": 60, "reason": sb.pausedReason()})
 }
 
-var driveMu sync.Mutex // two reports at once (an event, a heartbeat) make one notice
+// driveMu: two reports at once (an event, a heartbeat) make one notice, and a
+// sandbox that recovers waits until the report before it paused the meter.
+var driveMu sync.Mutex
 
 // pausedByNode: sb's node paused its machine because of the drive. The sandbox
 // keeps its state, is not metered, and says why; it recovers like one that did

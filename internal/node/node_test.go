@@ -1090,11 +1090,16 @@ func TestUploadRequestedAfterRestart(t *testing.T) {
 	if resp, _ := call(t, h.sess, "POST", "/v1/snapshots/snap_nope/upload", nil); resp.StatusCode != 404 {
 		t.Fatalf("upload of an unknown snapshot: %d", resp.StatusCode)
 	}
+	hold := make(chan struct{}) // both requests arrive while the layers upload
+	h.srv.mu.Lock()
+	h.srv.holdPut = hold
+	h.srv.mu.Unlock()
 	for range 2 {
 		if resp, body := call(t, h.sess, "POST", "/v1/snapshots/snap_r2/upload", nil); resp.StatusCode != 202 {
 			t.Fatalf("upload request: %d %s", resp.StatusCode, body)
 		}
 	}
+	close(hold)
 	waitFor(t, "both stored", func() bool {
 		h.srv.mu.Lock()
 		defer h.srv.mu.Unlock()

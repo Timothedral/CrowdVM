@@ -366,6 +366,59 @@ func TestSavedSnapshotFailureKeepsLastGood(t *testing.T) {
 	}
 }
 
+// A save that ends late must not end the next save under the same name: that
+// one would be called stored with the old disk.
+func TestLateSaveLeavesTheNextSaveAlone(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		env := servertest.New(t)
+		node := env.StartNode(servertest.NodeOptions{})
+		key := env.AdminKey
+		id := createSandbox(t, env, key, nil)
+		env.WaitState(key, id, "ready")
+		save := func() {
+			t.Helper()
+			if r := env.Do(key, "POST", "/api/v1/saved-snapshots", map[string]any{"sandboxId": id, "name": "web"}); r.Status != 202 {
+				t.Fatalf("save: %s", r)
+			}
+		}
+		pending := func() (p string) {
+			_ = env.S.DB.QueryRow(`SELECT COALESCE(pending_snapshot_id,'') FROM saved_snapshots WHERE name='web' AND status='saving'`).Scan(&p)
+			return p
+		}
+		node.HoldUploads()
+		call, second, done := "POST /v1/vms/"+id+"/snapshot", "", make(chan struct{})
+		node.During(call, func() { // the first save's snapshot call has not returned yet
+			defer close(done)
+			_, _ = env.S.DB.Exec(`UPDATE saved_snapshots SET saving_since=1 WHERE name='web'`) // timed out
+			save()
+			env.Eventually("second snapshot", func() bool { second = pending(); return second != "" })
+			env.Eventually("second snapshot recorded", func() bool {
+				var n int
+				_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM snapshots WHERE id=?`, second).Scan(&n)
+				return n == 1
+			})
+			if fails {
+				go node.Disconnect() // no answer: the first save fails
+				time.Sleep(200 * time.Millisecond)
+			}
+		})
+		save()
+		<-done
+		time.Sleep(300 * time.Millisecond)
+		if p := pending(); p != second {
+			t.Fatalf("fails=%v: the second save waits for %q, want its own %q", fails, p, second)
+		}
+		if fails {
+			continue
+		}
+		node.ReleaseUploads()
+		r := env.WaitFor(key, "/api/v1/saved-snapshots/web", "snapshot.status", 5*time.Second, "ready")
+		if r.Str("snapshot.snapshotId") != second {
+			t.Fatalf("fails=%v: saved %s, want %s", fails, r, second)
+		}
+	}
+}
+
 // SNAP-022: team images belong to the organization.
 func TestOrgSavedSnapshots(t *testing.T) {
 	env := servertest.New(t)

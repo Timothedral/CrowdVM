@@ -1052,14 +1052,20 @@ func (s *Server) handleSaveSaved(c *Ctx) error {
 	now := store.Now()
 	meta := savedMeta{SourceSandboxID: sb.ID, Size: sb.Size, Env: sb.Env, NoEnv: sb.NoEnv, SavedBy: c.P.User.ID}
 	id := "ss_" + randToken(16)
+	// What this save waits for, known before the node starts: an early upload
+	// refusal may report snapshot.failed before the snapshot call returns.
+	pending := sb.HeadSnapshotID
+	if live {
+		pending = api.NewID(api.PrefixSnapshot, 20)
+	}
 	if oldErr == nil {
 		// Any member may update a team image; the old disk stays deployable
 		// until the new one is stored (SNAP-017).
 		id = old.ID
-		_, err = s.DB.Exec(`UPDATE saved_snapshots SET status='saving', error=NULL, pending_meta=?, saving_since=?, updated_at=? WHERE id=?`, mustJSON(meta), now, now, id)
+		_, err = s.DB.Exec(`UPDATE saved_snapshots SET status='saving', error=NULL, pending_snapshot_id=?, pending_meta=?, saving_since=?, updated_at=? WHERE id=?`, pending, mustJSON(meta), now, now, id)
 	} else {
-		_, err = s.DB.Exec(`INSERT INTO saved_snapshots(id,owner_id,org_id,name,status,source_sandbox_id,size_name,env,no_env,created_at,updated_at,saved_by,pending_meta,saving_since) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, wallet, nz(orgID(org)), req.Name, "saving", sb.ID, sb.Size, mustJSON(sb.Env), boolInt(sb.NoEnv), now, now, c.P.User.ID, mustJSON(meta), now)
+		_, err = s.DB.Exec(`INSERT INTO saved_snapshots(id,owner_id,org_id,name,status,source_sandbox_id,size_name,env,no_env,created_at,updated_at,saved_by,pending_snapshot_id,pending_meta,saving_since) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, wallet, nz(orgID(org)), req.Name, "saving", sb.ID, sb.Size, mustJSON(sb.Env), boolInt(sb.NoEnv), now, now, c.P.User.ID, pending, mustJSON(meta), now)
 		if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 			return Err(409, "name_taken", "You already have a saved snapshot named "+req.Name+" in another wallet; pick another name.")
 		}
@@ -1068,27 +1074,27 @@ func (s *Server) handleSaveSaved(c *Ctx) error {
 	if err != nil {
 		return err
 	}
+	// Once the row waits for something else, it belongs to a later save under
+	// the same name, which this one must not end.
 	finish := func(snapID string) {
-		_, _ = s.DB.Exec(`UPDATE saved_snapshots SET pending_snapshot_id=? WHERE id=? AND status='saving'`, snapID, id)
+		if snapID != pending {
+			_, _ = s.DB.Exec(`UPDATE saved_snapshots SET pending_snapshot_id=? WHERE id=? AND status='saving' AND pending_snapshot_id=?`, snapID, id, pending)
+		}
 		if sn, err := s.SnapshotByID(snapID); err == nil && sn.UploadedAt != nil {
 			s.completeSaves()
 		}
 	}
 	if live {
-		// Register before the node starts: an early upload refusal may
-		// report snapshot.failed before the snapshot call returns.
-		snapID := api.NewID(api.PrefixSnapshot, 20)
-		_, _ = s.DB.Exec(`UPDATE saved_snapshots SET pending_snapshot_id=? WHERE id=? AND status='saving'`, snapID, id)
 		s.Go(func(ctx context.Context) {
-			snap, err := s.takeLiveSnapshotID(ctx, sb, snapID)
+			snap, err := s.takeLiveSnapshotID(ctx, sb, pending)
 			if err != nil {
-				_, _ = s.DB.Exec(`UPDATE saved_snapshots SET status='failed', error=?, pending_snapshot_id=NULL, pending_meta=NULL, saving_since=NULL, updated_at=? WHERE id=? AND status='saving'`, "snapshot_failed: "+err.Error(), store.Now(), id)
+				_, _ = s.DB.Exec(`UPDATE saved_snapshots SET status='failed', error=?, pending_snapshot_id=NULL, pending_meta=NULL, saving_since=NULL, updated_at=? WHERE id=? AND status='saving' AND pending_snapshot_id=?`, "snapshot_failed: "+err.Error(), store.Now(), id, pending)
 				return
 			}
 			finish(snap)
 		})
 	} else {
-		finish(sb.HeadSnapshotID)
+		finish(pending)
 	}
 	v, _ := s.savedByName(wallet, req.Name)
 	return c.OK(202, "snapshot.saved.saving", map[string]any{"status": "saving", "snapshot": s.savedJSON(v)})
