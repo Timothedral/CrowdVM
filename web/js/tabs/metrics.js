@@ -3,9 +3,9 @@
 // memoryUsedBytes, memoryTotalBytes, diskUsedBytes, diskTotalBytes, ioPressure (0..1)}]}
 // (web/README.md). The guest samples every 30 s; the server keeps 7 days and averages
 // the samples into at most 360 points; steps without samples (stopped) are left out.
-import { h, bytes, num, every, dateTime } from '../dom.js';
+import { h, icon, bytes, num, every, dateTime } from '../dom.js';
 import { api, isMissing, errText } from '../api.js';
-import { card, empty, loading, segmented, table } from '../ui.js';
+import { section, errorBox, empty, loading, segmented, table } from '../ui.js';
 
 const RANGES = [['1h', '1 h', 3600], ['6h', '6 h', 6 * 3600], ['24h', '24 h', 86400], ['7d', '7 days', 7 * 86400]];
 const pct = (v) => (v == null ? '—' : `${num(v, v < 10 ? 1 : 0)}%`);
@@ -13,58 +13,57 @@ const pct = (v) => (v == null ? '—' : `${num(v, v < 10 ? 1 : 0)}%`);
 let range = '1h';
 
 export default async function (ctx, root) {
-  const grid = h('div.grid.cols-2');
-  const foot = h('div');
-  const status = h('span.small.faint', { 'aria-live': 'polite' });
+  const grid = h('div', loading()), foot = h('div', { style: { marginTop: '24px' } });
+  const status = h('span.small.faint', { role: 'status' });
   const seg = segmented(RANGES.map(([v, l]) => [v, l]), range, (v) => { range = v; load(); }, 'Time range');
-  root.append(h('div.stack',
-    h('div.row.wrap', seg, h('span.grow'), status),
-    h('div', grid), foot));
-  grid.replaceChildren(loading());
+  root.append(h('div.toolbar', seg, h('span.grow'), status), grid, foot);
 
   let shown = null;
   async function load() {
-    const secs = RANGES.find(([v]) => v === range)[2];
+    const asked = range, secs = RANGES.find(([v]) => v === range)[2];
     const until = Date.now(), since = until - secs * 1000;
     let r;
     try {
       r = await api.get(`/sandboxes/${ctx.id}/metrics`, { from: new Date(since).toISOString() }, { signal: ctx.signal });
     } catch (e) {
       if (e.name === 'AbortError') return;
-      if (isMissing(e)) return show('missing', h('div.card', empty({ ico: 'activity', title: 'This server does not record metrics yet', text: 'Update crowdvm-server to see CPU, memory and disk graphs here.' })));
-      if (e.code === 'monitoring_off') return show('off', h('div.card', empty({ ico: 'activity', title: 'Monitoring is off for this sandbox', text: 'No samples are kept while monitoring is off (Account → Data retention).' })));
+      if (isMissing(e)) return show('missing', empty({ title: 'This server does not record metrics yet', text: 'Update crowdvm-server to see CPU, memory and disk here.' }));
+      if (e.code === 'monitoring_off') return show('off', empty({ title: 'Monitoring is off', text: ['No samples are kept while it is off. You can turn it on under Data retention in your ', h('a', { href: '/account' }, 'account'), '.'] }));
+      if (!shown) return grid.replaceChildren(errorBox(e, load));
       status.textContent = `Could not refresh: ${errText(e)}`;
       return;
     }
+    if (asked !== range) return; // another range was picked meanwhile
     const s = norm(r);
     const step = (r.stepSeconds || r.intervalSeconds || 30) * 1000;
-    status.textContent = s.length ? `${s.length} points, ${step >= 60000 ? `${Math.round(step / 60000)} min` : `${step / 1000} s`} each · updated ${new Date().toLocaleTimeString(undefined, { timeStyle: 'short' })}` : '';
+    status.textContent = s.length ? `One point is ${step >= 60000 ? `${Math.round(step / 60000)} min` : `${step / 1000} s`} · updated ${new Date().toLocaleTimeString(undefined, { timeStyle: 'short' })}` : '';
     if (!s.length) {
-      return show('empty', h('div.card', empty({ ico: 'activity', title: 'No samples in this range',
-        text: 'The sandbox reports a sample every 30 seconds while it runs. Pick a longer range, or resume the sandbox.' })));
+      return show('empty', empty({ title: 'No samples in this range', text: 'The sandbox sends a sample every 30 seconds while it runs. Pick a longer range, or resume the sandbox.' }));
     }
     const last = s[s.length - 1];
     const memTotal = last.memTotal || Math.max(...s.map((x) => x.memTotal || 0)) || null;
     const diskTotal = last.diskTotal || Math.max(...s.map((x) => x.diskTotal || 0)) || null;
     const x = [since, until], gap = Math.max(90000, 3 * step);
+    // [title, what it is, points, options]. full: 90 % of the total is a warning.
     const charts = [
-      ['CPU', 'All vCPUs', s.map((p) => [p.t, p.cpu]), { x, gap, max: 100, fmt: pct }],
-      ['Memory', memTotal ? `of ${bytes(memTotal)}` : null, s.map((p) => [p.t, p.mem]), { x, gap, max: memTotal, fmt: (v) => bytes(v) }],
-      ['Disk', diskTotal ? `of ${bytes(diskTotal)} (root filesystem)` : 'Root filesystem', s.map((p) => [p.t, p.disk]), { x, gap, max: diskTotal, fmt: (v) => bytes(v) }],
-      ['I/O pressure', 'Share of time tasks waited on I/O (60 s average)', s.map((p) => [p.t, p.io]), { x, gap, max: 100, fmt: pct }],
+      ['CPU', null, s.map((p) => [p.t, p.cpu]), { x, gap, max: 100, fmt: pct }],
+      ['Memory', memTotal && `of ${bytes(memTotal)}`, s.map((p) => [p.t, p.mem]), { x, gap, max: memTotal, fmt: (v) => bytes(v), full: true }],
+      ['Disk', diskTotal && `of ${bytes(diskTotal)}`, s.map((p) => [p.t, p.disk]), { x, gap, max: diskTotal, fmt: (v) => bytes(v), full: true }],
+      ['I/O pressure', 'waiting for the disk', s.map((p) => [p.t, p.io]), { x, gap, max: 100, fmt: pct }],
     ];
-    show(`data:${range}`, charts.map(([title, sub, pts, o]) => {
-      const vals = pts.filter(([, v]) => v != null);
-      const now = vals.length ? vals[vals.length - 1][1] : null;
-      return card({ title, sub, actions: h('span.metric-now', o.fmt(now)), body: lineChart(title, pts, o) });
-    }), h('details', h('summary.small.muted', { style: { cursor: 'pointer' } }, 'Show as table'),
-      table({ rows: [...s].reverse().slice(0, 500), cols: [
+    show(`data:${range}`, h('div.grid.cols-2', { style: { gap: '32px 48px' } }, charts.map(([title, of, pts, o]) => {
+      const vals = pts.map(([, v]) => v).filter((v) => v != null), now = vals.at(-1);
+      const warn = o.full && o.max && now / o.max >= 0.9;
+      return h('div', section({ title, count: [of, vals.length && `peak ${o.fmt(Math.max(...vals))}`].filter(Boolean).join(' · '),
+        actions: h('span.metric-now', { title: 'Latest value', style: { color: warn ? 'var(--warn-text)' : null } }, o.fmt(now)), body: lineChart(title, pts, o) }));
+    })), h('details.more', { open: !!foot.querySelector('details[open]') }, h('summary', icon('chevron', 'sm'), 'Show as table'),
+      h('div.stack', table({ rows: [...s].reverse().slice(0, 500), cols: [
         { label: 'Time', render: (p) => dateTime(p.t) },
         { label: 'CPU', cls: 'num', render: (p) => pct(p.cpu) },
         { label: 'Memory', cls: 'num', render: (p) => bytes(p.mem) },
         { label: 'Disk', cls: 'num', render: (p) => bytes(p.disk) },
         { label: 'I/O pressure', cls: 'num', render: (p) => pct(p.io) },
-      ] })), s);
+      ] }))), s);
   }
 
   // Redraw only when the data changed, so hover and scroll survive polling.
@@ -72,8 +71,7 @@ export default async function (ctx, root) {
     const k = key + (data ? `:${data.length}:${data[data.length - 1].t}` : '');
     if (shown === k) return;
     shown = k;
-    grid.replaceChildren(...[gridKids].flat());
-    grid.className = key.startsWith('data') ? 'grid cols-2' : '';
+    grid.replaceChildren(gridKids);
     foot.replaceChildren(...(footKid ? [footKid] : []));
   }
 
@@ -101,7 +99,7 @@ function norm(r) {
 // arrow keys move it when the chart has focus.
 function lineChart(label, pts, { x: [x0, x1], gap, max, fmt }) {
   const data = pts.filter(([, v]) => v != null);
-  const wrap = h('div.chart.line', { style: { minHeight: '170px' } });
+  const wrap = h('div.chart.line', { style: { minHeight: '170px', marginTop: '12px' } });
   const tip = h('div.tip', { hidden: true });
   const yMax = niceMax(Math.max(max || 0, ...data.map(([, v]) => v)) || 1, max);
   let lastW = 0;
@@ -126,7 +124,7 @@ function lineChart(label, pts, { x: [x0, x1], gap, max, fmt }) {
       : span >= 86400000 ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
     const cross = s('line', { class: 'crosshair', x1: 0, x2: 0, y1: top, y2: H - bottom, visibility: 'hidden' });
     const dot = s('circle', { class: 'dot', r: 4, visibility: 'hidden' });
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0',
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0', style: 'touch-action: pan-y',
       'aria-label': `${label} over time. Latest ${data.length ? fmt(data.at(-1)[1]) : 'none'}. Use the arrow keys to read samples.` },
       ...ticks.map((v) => s('line', { class: v ? 'grid-line' : 'axis-line', x1: left, x2: W - right, y1: Y(v), y2: Y(v) })),
       ...ticks.map((v) => s('text', { class: 'axis-text', x: left - 6, y: Y(v) + 4, 'text-anchor': 'end' }, fmt(v))),

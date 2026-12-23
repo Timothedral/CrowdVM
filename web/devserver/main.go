@@ -1184,13 +1184,23 @@ func routes(mux *http.ServeMux) {
 		if b["public"] == true {
 			access, url = "public", fmt.Sprintf("http://%s-%d.192.168.1.20.nip.io/", s.ID, port)
 		}
-		p := M{"port": port, "url": url, "access": access, "isProtected": access == "private", "localhost": b["localhost"] == true, "title": str(b, "title")}
+		p := M{"port": port, "url": url, "access": access, "isProtected": access == "private", "localhost": b["localhost"] == true, "title": str(b, "title"), "firewall": b["firewall"],
+			"pathUrl": fmt.Sprintf("http://%s/p/%s/%d/", r.Host, s.ID, port)}
+		for _, old := range s.Ports {
+			if old["port"] == port && p["firewall"] == nil {
+				p["firewall"] = old["firewall"]
+			}
+		}
 		s.Ports = append(without(s.Ports, "port", port), p)
 		ok(w, 200, "host.created", p)
 	}))
 	A("DELETE /sandboxes/{id}/host/{port}", withSB(func(w http.ResponseWriter, r *http.Request, s *sandbox) {
 		n, _ := strconv.Atoi(r.PathValue("port"))
-		s.Ports = without(s.Ports, "port", n)
+		for _, p := range s.Ports {
+			if p["port"] == n {
+				p["hidden"] = true
+			}
+		}
 		ok(w, 200, "host.removed", nil)
 	}))
 
@@ -1201,17 +1211,35 @@ func routes(mux *http.ServeMux) {
 	A("GET /snapshots/{sid}/tree", func(w http.ResponseWriter, r *http.Request, u *user) {
 		entries := []M{}
 		for k, n := range fsys {
-			if strings.HasPrefix(k, "/home/user") {
+			if rel, in := strings.CutPrefix(k, "/home/user/"); in {
 				kind := "file"
 				if n.dir {
 					kind = "dir"
 				}
-				entries = append(entries, M{"path": k, "kind": kind, "size": len(n.content)})
+				entries = append(entries, M{"path": rel, "kind": kind, "size": len(n.content)})
 			}
 		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i]["path"].(string) < entries[j]["path"].(string) })
 		ok(w, 200, "snapshot.tree", M{"snapshotId": r.PathValue("sid"), "treeAvailable": true, "truncated": false, "fileCount": len(entries), "totalSizeBytes": 18_204_000, "entries": entries})
 	})
+	A("GET /snapshots/{sid}/download", func(w http.ResponseWriter, r *http.Request, u *user) {
+		ok(w, 200, "snapshot.download", M{"baseImage": M{"id": "img_base", "sizeBytes": 2_100_000_000, "signedUrl": "/dl?path=/home/user/notes.md"},
+			"chunks": []M{{"snapshotId": r.PathValue("sid"), "sizeBytes": 148_000_000, "signedUrl": "/dl?path=/home/user/notes.md"}}})
+	})
+	A("DELETE /snapshots/{sid}", func(w http.ResponseWriter, r *http.Request, u *user) {
+		for _, s := range sandboxes {
+			s.Snaps = without(s.Snaps, "id", r.PathValue("sid"))
+		}
+		ok(w, 202, "snapshot.deleting", nil)
+	})
+	A("DELETE /sandboxes/{id}/snapshots", withSB(func(w http.ResponseWriter, r *http.Request, s *sandbox) {
+		ops := []M{}
+		for _, sn := range s.Snaps {
+			ops = append(ops, M{"id": "bdop_" + sn["id"].(string)[:8]})
+		}
+		s.Snaps = nil
+		ok(w, 202, "snapshot.deleting", M{"operations": ops})
+	}))
 	A("GET /saved-snapshots", func(w http.ResponseWriter, r *http.Request, u *user) {
 		ok(w, 200, "snapshot.saved.list", M{"snapshots": saved, "allowance": M{"included": 10, "used": len(saved)}})
 	})
@@ -1660,21 +1688,24 @@ func runCommand(w http.ResponseWriter, r *http.Request, s *sandbox) {
 			fl.Flush()
 		}
 	}
+	rec["mode"] = "stream"
 	send(M{"type": "started", "commandId": rec["commandId"]})
 	lines := strings.SplitAfter(out, "\n")
 	for _, l := range lines {
-		if l == "" {
+		if l == "" && out != "" {
 			continue
 		}
 		select {
 		case <-r.Context().Done():
 			mu.Lock()
-			rec["status"] = "killed"
+			rec["status"], rec["exitCode"], rec["finishedAt"] = "killed", nil, ts(time.Now())
 			mu.Unlock()
 			return
 		case <-time.After(delay / time.Duration(len(lines)+1)):
 		}
-		send(M{"type": "stdout", "data": l})
+		if l != "" {
+			send(M{"type": "stdout", "data": l})
+		}
 	}
 	if errOut != "" {
 		send(M{"type": "stderr", "data": errOut})

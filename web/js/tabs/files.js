@@ -1,97 +1,127 @@
-// File browser + editor over the guest files API.
-import { h, icon, btn, bytes, ago } from '../dom.js';
-import { api, errText } from '../api.js';
-import { modal, toast, toastErr, confirmDialog, field, isLive, empty, loading } from '../ui.js';
-import { snapshotBrowser } from './snapshots.js';
+// File browser + editor over the guest files API. On a phone it shows the list or the open file, not both.
+import { h, btn, bytes, ago, icon, plural } from '../dom.js';
+import { api } from '../api.js';
+import { modal, toast, toastErr, confirmDialog, field, empty, loading, menuButton, errorBox } from '../ui.js';
+import { sbAccess } from '../sbx.js';
+import { snapshotBrowser, pathNav } from './snapshots.js';
+import { fill, blocked, whenUsable } from './tool.js';
 
 const HOME = '/home/user';
 const MAX_EDIT = 2 * 1024 * 1024;
 
-export default async function (ctx, root) {
+export default async function open(ctx, root) {
   const id = ctx.id;
-  if (!isLive(ctx.sb.state)) {
+  const why = blocked(ctx.sb, 'browse and edit its files');
+  if (why) {
     // Stopped: browse the latest snapshot read-only (no need to resume).
     const snap = await api.get(`/sandboxes/${id}/snapshots/latest`).then((r) => r.snapshot, () => null);
-    root.append(snap ? h('div.stack',
-      h('div.notice', icon('info'), h('div', 'The sandbox is not running. These are the files of its last snapshot (', ago(snap.createdAt), '), read-only. Resume it to edit.')),
-      h('div.card', h('div.card-body', snapshotBrowser(snap.id, { height: '60vh' }))))
-      : h('div.card', empty({ ico: 'folder', title: 'The sandbox is not running', text: 'Resume it to browse and edit its files.' })));
-    return;
+    if (snap) {
+      const el = snapshotBrowser(snap.id);
+      root.replaceChildren(h('div.notice', { style: { marginBottom: '12px' } }, h('div', `Read-only files of the last snapshot, ${ago(snap.createdAt)}. ${sbAccess(ctx.sb) === 'view' ? 'Only its creator can edit them.' : why.replace('browse and edit', 'edit')}`)), el);
+      fill(el, ctx);
+    } else root.replaceChildren(empty({ title: 'No files to show', text: why }));
+    return whenUsable(ctx, () => open(ctx, root));
   }
-  let cwd = ctx.query.get('path') || HOME, entries = [], sel = null, dirty = false;
-  const pathbar = h('nav.pathbar', { 'aria-label': 'Current folder' });
-  const list = h('div.list', { role: 'listbox', 'aria-label': 'Files' });
+
+  let cwd = ctx.query.get('path') || HOME, entries = [], sel = null, dirty = false, hidden = false;
+  const pathbar = h('nav.pathbar.grow', { 'aria-label': 'Current folder' });
+  const list = h('div.list', { role: 'group', 'aria-label': 'Files', style: { maxHeight: 'none', borderBottom: 0 } });
   const viewer = h('div.viewer');
   const fileInput = h('input', { type: 'file', hidden: true, multiple: true });
-  const hiddenToggle = h('input', { type: 'checkbox' });
+  const card = h('div.card', { style: { display: 'flex', flexDirection: 'column', overflow: 'hidden' } },
+    h('div.card-head', pathbar, h('div.row',
+      btn('New…', { size: 'sm', onClick: newItem }),
+      btn('Upload…', { size: 'sm', onClick: () => fileInput.click() }),
+      menuButton(() => [
+        { label: 'Refresh', onClick: refresh },
+        { label: 'Show hidden files', checked: hidden, onClick: () => { hidden = !hidden; drawList(); } },
+      ], { title: 'More', size: 'sm' }))),
+    h('div.files.grow', { style: { minHeight: 0, gridTemplateRows: 'minmax(0, 1fr)' } }, list, viewer));
+  root.replaceChildren(card, fileInput);
+  fill(card, ctx, { min: 380 });
 
-  const toolbar = h('div.card-head.files-bar',
-    h('div.row.grow', btn('', { ico: 'chevron', size: 'sm', kind: 'ghost', title: 'Up one folder', onClick: () => cd(parent(cwd)), attrs: { style: 'transform:rotate(180deg)' } }), pathbar),
-    h('div.row',
-      h('label.check.small.hide-sm', { style: { alignItems: 'center' } }, hiddenToggle, h('span', 'Hidden')),
-      btn('', { ico: 'refresh', size: 'sm', title: 'Refresh', onClick: () => cd(cwd) }),
-      btn('New', { ico: 'plus', size: 'sm', onClick: newItem }),
-      btn('Upload', { ico: 'upload', size: 'sm', onClick: () => fileInput.click() })));
-  hiddenToggle.addEventListener('change', drawList);
-  root.append(h('div.card', toolbar, h('div.files', list, viewer)), fileInput);
+  const narrow = matchMedia('(max-width: 860px)');
+  const panes = () => { list.hidden = narrow.matches && !!sel; viewer.hidden = narrow.matches && !sel; };
+  narrow.addEventListener('change', panes, { signal: ctx.signal });
 
-  function parent(p) { const i = p.replace(/\/+$/, '').lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
   const join = (dir, name) => (dir.endsWith('/') ? dir : dir + '/') + name;
+  const mayLeave = async () => !dirty || confirmDialog({ title: 'Discard changes?', desc: 'The open file has unsaved edits.', confirm: 'Discard', danger: true });
 
   function drawPath() {
     const parts = cwd.split('/').filter(Boolean);
-    pathbar.replaceChildren(h('button', { type: 'button', onclick: () => cd('/') }, '/'),
-      ...parts.flatMap((p, i) => [h('button', { type: 'button', onclick: () => cd('/' + parts.slice(0, i + 1).join('/')) }, p), i < parts.length - 1 ? h('span.faint', '/') : null]).filter(Boolean));
+    pathNav(pathbar, '/', parts, (n) => cd('/' + parts.slice(0, n).join('/')));
   }
 
   function drawList() {
-    const show = entries.filter((e) => hiddenToggle.checked || !e.name.startsWith('.'))
+    const show = entries.filter((e) => hidden || !e.name.startsWith('.'))
       .sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name));
-    if (!show.length) { list.replaceChildren(h('p.faint.small', { style: { padding: '12px' } }, 'Empty folder')); return; }
-    list.replaceChildren(...show.map((e) => {
-      const b = h('button.fitem', { type: 'button', role: 'option', class: e.isDir ? 'dir' : '', 'aria-selected': String(sel?.path === e.path), title: e.path },
-        icon(e.isDir ? 'folder' : 'file', 'sm'), h('span.truncate', e.name, e.isSymlink ? h('span.faint', ' →') : null), e.isDir ? null : h('span.sz', bytes(e.size, 0)));
-      b.addEventListener('click', () => (e.isDir ? cd(e.path) : open(e)));
-      return b;
-    }));
+    list.replaceChildren(
+      cwd === '/' ? '' : h('button.fitem', { type: 'button', title: 'Up one folder', onclick: () => cd(cwd.replace(/\/+[^/]*\/*$/, '') || '/') }, icon('folder', 'sm'), '..'),
+      ...show.map((e) => h('button.fitem', { type: 'button', 'aria-current': sel?.path === e.path ? 'true' : null, title: e.path,
+        style: { background: sel?.path === e.path ? 'var(--surface-3)' : null }, onclick: () => (e.isDir ? cd(e.path) : openFile(e)) },
+      icon(e.isDir ? 'folder' : 'file', 'sm'), h('span.truncate', e.name, e.isSymlink ? h('span.faint', ' →') : null), e.isDir ? null : h('span.sz.nowrap', bytes(e.size, 0)))),
+      show.length ? '' : h('p.faint', { style: { padding: '8px 12px' } }, entries.length ? `Only hidden files (${entries.length}).` : 'Empty folder.'));
+  }
+
+  function closeFile(note = '') {
+    sel = null; dirty = false;
+    viewer.replaceChildren(empty({ title: 'No file open', text: `${plural(entries.length, 'item')} in this folder${note}` }));
+    panes(); drawList();
   }
 
   async function cd(path) {
-    if (dirty && !(await confirmDialog({ title: 'Discard changes?', desc: 'The open file has unsaved edits.', confirm: 'Discard', danger: true }))) return;
+    if (!(await mayLeave())) return;
     list.replaceChildren(loading(''));
+    list.hidden = false;
     try {
       const r = await api.get(`/sandboxes/${id}/files/list`, { path });
-      cwd = r.path || path; entries = r.files || []; sel = null; dirty = false;
+      cwd = r.path || path; entries = r.files || [];
       history.replaceState(null, '', `/sandboxes/${id}/files?path=${encodeURIComponent(cwd)}`);
-      drawPath(); drawList(); viewer.replaceChildren(empty({ ico: 'file', title: 'No file open', text: `${entries.length} items in ${cwd}${r.truncated ? ' (truncated)' : ''}` }));
-    } catch (e) { list.replaceChildren(h('div.notice.err', { style: { margin: '12px' } }, icon('alert'), h('div', errText(e)))); }
+      drawPath(); closeFile(r.truncated ? ' (the list is cut)' : '');
+    } catch (e) { sel = null; dirty = false; viewer.replaceChildren(); panes(); list.replaceChildren(h('div', { style: { margin: '12px' } }, errorBox(e, () => cd(path)))); }
   }
 
-  async function open(e) {
-    if (dirty && !(await confirmDialog({ title: 'Discard changes?', desc: 'The open file has unsaved edits.', confirm: 'Discard', danger: true }))) return;
-    sel = e; dirty = false; drawList();
-    const head = h('div.card-head', { style: { borderTop: 0 } },
-      h('div', { style: { minWidth: 0 } }, h('h3.truncate', e.name), h('div.faint.small', `${bytes(e.size)} · ${e.mode || ''} · modified ${ago(e.modifiedAt)}`)),
-      h('div.row', btn('', { ico: 'download', size: 'sm', title: 'Download', onClick: () => download(e.path) }),
-        btn('', { ico: 'edit', size: 'sm', title: 'Rename or move', onClick: () => move(e) }),
-        btn('', { ico: 'trash', size: 'sm', kind: 'danger', title: 'Delete', onClick: () => remove(e) })));
-    viewer.replaceChildren(head, loading(''));
-    if (e.size > MAX_EDIT) { viewer.replaceChildren(head, empty({ ico: 'file', title: 'Too large to edit here', text: `${bytes(e.size)}. Download it instead.`, action: btn('Download', { ico: 'download', onClick: () => download(e.path) }) })); return; }
+  // Read the folder again and keep the open file.
+  async function refresh() {
+    try { entries = (await api.get(`/sandboxes/${id}/files/list`, { path: cwd })).files || []; drawList(); } catch (e) { toastErr(e); }
+  }
+
+  async function openFile(e) {
+    if (sel?.path === e.path || !(await mayLeave())) return;
+    sel = e; dirty = false; drawList(); panes();
+    const save = btn('Save', { kind: 'primary', size: 'sm', disabled: true, title: 'Ctrl+S' });
+    save.hidden = true;
+    const head = h('div.card-head', { style: { flexWrap: 'nowrap' } },
+      narrow.matches ? btn('', { ico: 'back', size: 'sm', kind: 'ghost', title: 'Back to the list', onClick: async () => { if (await mayLeave()) closeFile(); } }) : null,
+      h('div.grow', h('h3.truncate', { title: e.path }, e.name), h('div.sub', [bytes(e.size), e.mode, `changed ${ago(e.modifiedAt)}`].filter(Boolean).join(' · '))),
+      h('div.row', save, menuButton([
+        { label: 'Download', onClick: () => download(e.path) },
+        { label: 'Rename or move…', onClick: () => move(e) },
+        '-', { label: 'Delete…', danger: true, onClick: () => remove(e) },
+      ], { title: `Actions for ${e.name}`, size: 'sm' })));
+    const show = (...kids) => { if (sel === e) viewer.replaceChildren(head, ...kids); };
+    const noEdit = (title, size) => show(empty({ title, text: `${bytes(size)}. Download it to open it.`, action: btn('Download', { onClick: () => download(e.path) }) }));
+    show(loading(''));
+    if (e.size > MAX_EDIT) return noEdit('Too large to edit here', e.size);
     try {
       const r = await api.get(`/sandboxes/${id}/files`, { path: e.path });
-      if (r.encoding === 'base64') { viewer.replaceChildren(head, empty({ ico: 'file', title: 'Binary file', text: `${bytes(r.size)}. Download it to open it.`, action: btn('Download', { ico: 'download', onClick: () => download(e.path) }) })); return; }
-      const ta = h('textarea.textarea', { spellcheck: 'false', 'aria-label': `Contents of ${e.name}`, value: r.content });
-      const save = btn('Save', { kind: 'primary', size: 'sm', ico: 'check', disabled: true });
+      if (sel !== e) return;
+      if (r.encoding === 'base64') return noEdit('Binary file', r.size);
+      const ta = h('textarea.textarea', { spellcheck: 'false', autocapitalize: 'none', 'aria-label': `Contents of ${e.name}`, value: r.content, style: { minHeight: 0 } });
       const saveFn = async () => {
-        try { await api.put(`/sandboxes/${id}/files`, { path: e.path, content: ta.value }); dirty = false; save.disabled = true; toast(`Saved ${e.name}`); }
-        catch (err) { toastErr(err); }
+        const text = ta.value;
+        try {
+          await api.put(`/sandboxes/${id}/files`, { path: e.path, content: text });
+          if (sel === e) { dirty = ta.value !== text; save.disabled = !dirty; }
+          toast(`Saved ${e.name}`);
+        } catch (err) { toastErr(err); }
       };
+      save.hidden = false;
       save.addEventListener('click', saveFn);
       ta.addEventListener('input', () => { dirty = true; save.disabled = false; });
       ta.addEventListener('keydown', (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key === 's') { ev.preventDefault(); saveFn(); } });
-      head.lastChild.prepend(save);
-      viewer.replaceChildren(head, ta);
-    } catch (err) { viewer.replaceChildren(head, h('div.notice.err', { style: { margin: '12px' } }, icon('alert'), h('div', errText(err)))); }
+      show(ta);
+    } catch (err) { show(h('div', { style: { margin: '12px' } }, errorBox(err))); }
   }
 
   async function download(path) {
@@ -107,23 +137,27 @@ export default async function (ctx, root) {
   }
 
   function move(e) {
-    const dest = h('input.input.mono', { value: e.path });
-    modal({ title: 'Rename or move', submit: true, body: field('New path', dest),
+    const dest = h('input.input.mono', { value: e.path, spellcheck: 'false', autocapitalize: 'none' });
+    modal({ title: 'Rename or move', submit: true, body: field('New path', dest, dirty ? 'Unsaved edits are not moved. Save them first.' : null),
       actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Move', kind: 'primary', submit: true, onClick: async () => {
         await api.post(`/sandboxes/${id}/files/move`, { source: e.path, destination: dest.value.trim() }); dirty = false; cd(cwd);
       } }] });
   }
 
   function newItem() {
-    const name = h('input.input.mono', { placeholder: 'notes.md or src/' });
-    modal({ title: `New in ${cwd}`, submit: true, body: field('Name', name, 'End with / to make a folder.'),
+    const name = h('input.input.mono', { placeholder: 'notes.md or src/', spellcheck: 'false', autocapitalize: 'none' });
+    modal({ title: 'New file or folder', desc: h('code', cwd), submit: true, body: field('Name', name, 'End with / to make a folder.'),
       actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Create', kind: 'primary', submit: true, onClick: async () => {
         const n = name.value.trim(); if (!n) throw new Error('Enter a name.');
         const path = n.startsWith('/') ? n : join(cwd, n);
         if (n.endsWith('/')) await api.post(`/sandboxes/${id}/files/folder`, { path: path.replace(/\/+$/, '') });
-        else await api.put(`/sandboxes/${id}/files`, { path, content: '' });
-        await cd(cwd);
-        if (!n.endsWith('/')) { const e = entries.find((x) => x.path === path); if (e) open(e); }
+        else {
+          if (entries.some((x) => x.path === path)) throw new Error(`${n} exists already.`);
+          await api.put(`/sandboxes/${id}/files`, { path, content: '' });
+        }
+        await refresh();
+        const e = entries.find((x) => x.path === path);
+        if (e && !e.isDir) openFile(e);
       } }] });
   }
 
@@ -137,12 +171,10 @@ export default async function (ctx, root) {
       } catch (e) { toastErr(e); }
     }
     fileInput.value = '';
-    cd(cwd);
+    refresh();
   });
 
-  addEventListener('beforeunload', guard);
-  ctx.signal.addEventListener('abort', () => removeEventListener('beforeunload', guard));
-  function guard(e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } }
+  addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } }, { signal: ctx.signal });
 
   drawPath();
   await cd(cwd);
