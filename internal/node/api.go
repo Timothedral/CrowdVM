@@ -78,7 +78,7 @@ func (n *Node) Handler() http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		ref, err := n.SnapshotVM(r.Context(), r.PathValue("id"), req.SnapshotID)
+		ref, err := n.SnapshotVM(r.Context(), r.PathValue("id"), req.SnapshotID, req.UploadOnRequest)
 		reply(w, ref, err)
 	})
 	m.HandleFunc("POST /v1/vms/{id}/restart", func(w http.ResponseWriter, r *http.Request) {

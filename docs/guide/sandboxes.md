@@ -19,7 +19,7 @@ new ──▶ provisioning ──▶ ready ⇄ running ──stop──▶ archi
 | Command | What happens |
 |---|---|
 | `crowdvm new` | The scheduler picks a node with room and boots the base image (or `--from` a saved snapshot). Waits for capacity unless `--fail-fast`. |
-| `crowdvm stop ID` | The guest runs `~/.crowdvm/pre-stop` (or `~/.boat/pre-stop`) if it exists, stops Docker containers, syncs, and the VM is frozen and powered off. The OS does not shut down and other programs get no signal. The disk becomes a snapshot on the server and the node is free again. |
+| `crowdvm stop ID` | The guest runs `~/.crowdvm/pre-stop` (or `~/.boat/pre-stop`) if it exists, stops Docker containers, syncs, and the VM is frozen and powered off. The OS does not shut down and other programs get no signal. The disk becomes a snapshot and the node is free again. |
 | `crowdvm resume ID` | Boots the latest snapshot on any node with room. The chain is copied to that node if it does not have it. |
 | `crowdvm fork ID` | Copies a sandbox from its newest state. Forking a running sandbox takes a live snapshot (the filesystem freezes for about 80 ms) and starts the copy on the same node. |
 | `crowdvm recover ID` | Power-cycles a sandbox that does not answer. |
@@ -61,8 +61,14 @@ is erased at that time; copy out what you need after the first notice.
 ## Snapshots
 
 The node takes a snapshot of the disk at every stop, and one a day while a sandbox runs.
-Each snapshot stores only the blocks that changed, and the node uploads it to the server. Resume and fork always use the newest snapshot;
-there is no point-in-time restore.
+Each snapshot stores only the blocks that changed. Resume and fork always use the newest
+snapshot; there is no point-in-time restore.
+
+The disk of a stopped sandbox stays on its node for an hour before a copy goes to the
+server, because most are resumed or deleted by then. What needs the copy earlier gets it at
+once: a resume or fork on another node (it waits for the copy), a named save, a node that
+is drained or evacuated. If the node goes offline before the copy is made, the sandbox can
+start again once the node is back; `resume` then says which node that is.
 
 The work since the last snapshot, up to a day of it, is only on the node. Before
 something you can't lose, take one yourself: `crowdvm snapshot ID NAME`. If the node

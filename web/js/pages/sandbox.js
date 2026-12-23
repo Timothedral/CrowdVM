@@ -84,8 +84,9 @@ async function overview(ctx, body) {
       ['Environment', sb.environment ? [h('a', { href: '/environments' }, sb.environment), sb.environmentVersion ? h('span.faint', `version ${sb.environmentVersion}`) : null] : h('span.faint', 'none')],
       ['Auto-stop', [live && sb.archiveAfter ? [ago(sb.archiveAfter), h('span.faint', `${duration(sb.ttlSeconds)} after each start`)] : h('span.faint', sb.ttlSeconds == null ? 'off' : `after ${duration(sb.ttlSeconds)}`),
         live && sbAccess(sb) === 'owner' ? h('button.link', { type: 'button', onclick: () => extendDialog(sb).then((ok) => ok && ctx.reload()) }, 'Change') : null]],
-      ['Last snapshot', [sb.snapshotCompletedAt ? time(sb.snapshotCompletedAt) : h('span.faint', 'none yet'),
-        sb.lastSnapshotStatus && sb.lastSnapshotStatus !== 'completed' ? stateChip(sb.lastSnapshotStatus === 'in_progress' ? 'saving' : sb.lastSnapshotStatus) : null]],
+      ['Last snapshot', [sb.snapshotCompletedAt ? time(sb.snapshotCompletedAt) : sb.lastSnapshotStatus === 'queued' ? null : h('span.faint', 'none yet'),
+        sb.lastSnapshotStatus === 'queued' ? h('span.faint', 'newest one only on its node')
+          : sb.lastSnapshotStatus && sb.lastSnapshotStatus !== 'completed' ? stateChip(sb.lastSnapshotStatus === 'in_progress' ? 'saving' : sb.lastSnapshotStatus) : null]],
       ['Setup script', sb.setupStatus ? [stateChip(sb.setupStatus), sb.setupError ? h('code', sb.setupError) : null] : null],
       ['Created', [time(sb.createdAt), sb.createdBy ? h('span.faint', `by ${sb.createdBy}`) : null]],
       ['Visibility', sb.visibility ? [sb.visibility, sb.access && sb.access !== 'owner' ? h('span.faint', `you can ${sb.access}`) : null] : null],

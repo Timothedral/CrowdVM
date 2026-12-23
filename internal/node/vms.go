@@ -547,7 +547,8 @@ func (n *Node) followGuestEvents(ctx context.Context, r *vmRec) error {
 	return sc.Err()
 }
 
-// StopVM powers the VM off into snapshot snapID and uploads it in the background.
+// StopVM powers the VM off into snapshot snapID, which stays here until the
+// server asks for it (RequestUpload).
 func (n *Node) StopVM(ctx context.Context, id string, req proto.StopRequest) (proto.SnapshotRef, error) {
 	r := n.rec(id)
 	if r == nil {
@@ -603,9 +604,6 @@ func (n *Node) StopVM(ctx context.Context, id string, req proto.StopRequest) (pr
 	n.setState(r, func(s *proto.VMStatus) {
 		s.State, s.GuestReady, s.Error, s.Hydrating = proto.VMStopped, false, "", false
 	})
-	if ref.ID != "" {
-		n.uploadAsync(id, ref, false)
-	}
 	return ref, nil
 }
 
@@ -673,8 +671,9 @@ func (n *Node) prepareStop(ctx context.Context, r *vmRec, force bool) bool {
 	return done
 }
 
-// SnapshotVM takes a live snapshot and uploads it in the background.
-func (n *Node) SnapshotVM(ctx context.Context, id, snapID string) (proto.SnapshotRef, error) {
+// SnapshotVM takes a live snapshot and uploads it in the background, or only
+// once the server asks for it (onRequest).
+func (n *Node) SnapshotVM(ctx context.Context, id, snapID string, onRequest bool) (proto.SnapshotRef, error) {
 	r := n.rec(id)
 	if r == nil {
 		return proto.SnapshotRef{}, errNotFound
@@ -700,7 +699,9 @@ func (n *Node) SnapshotVM(ctx context.Context, id, snapID string) (proto.Snapsho
 	n.mu.Lock()
 	r.lastSnap = time.Now()
 	n.mu.Unlock()
-	n.uploadAsync(id, ref, periodic) // reports a periodic layer while r.op is held
+	if !onRequest {
+		n.uploadAsync(id, ref, periodic) // reports a periodic layer while r.op is held
+	}
 	return ref, nil
 }
 
@@ -856,7 +857,7 @@ func (n *Node) periodicSnapshot(ctx context.Context, r *vmRec) {
 	if skip {
 		sctx = vm.WithoutQuiesce(ctx)
 	}
-	if _, err := n.SnapshotVM(sctx, id, ""); err != nil {
+	if _, err := n.SnapshotVM(sctx, id, "", false); err != nil {
 		n.log.Warn("periodic snapshot failed", "sandbox", id, "err", err)
 		if r := n.rec(id); r != nil {
 			n.mu.Lock()

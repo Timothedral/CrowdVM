@@ -75,7 +75,7 @@ func (s *Server) preflightSave(ctx context.Context, node *NodeConn, sb *Sandbox)
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	var ref proto.SnapshotRef
-	if err := node.Do(cctx, "POST", "/v1/vms/"+sb.ID+"/snapshot", proto.SnapshotRequest{SnapshotID: id}, &ref); err != nil {
+	if err := node.Do(cctx, "POST", "/v1/vms/"+sb.ID+"/snapshot", proto.SnapshotRequest{SnapshotID: id, UploadOnRequest: true}, &ref); err != nil {
 		var ne *NodeError
 		if errors.As(err, &ne) && ne.Status == 404 {
 			return nil // no machine: the stop itself handles it

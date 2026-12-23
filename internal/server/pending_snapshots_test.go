@@ -94,6 +94,7 @@ func TestNoRequestWhileUploading(t *testing.T) {
 	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	env.WaitState(key, id, "archived")
 	layer := head(env, id)
+	hourAgo(env, id)
 	env.S.UploadStranded()
 	if r := node.UploadRequests(); len(r) != 0 {
 		t.Fatalf("asked for %v, which the node already uploads", r)

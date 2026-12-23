@@ -808,6 +808,13 @@ func (f *snapFiles) handleDownload(c *Ctx) error {
 		layer, err := f.s.SnapshotByID(id)
 		bi, berr := f.s.Blobs.Stat(store.BlobSnapshot, id)
 		if err != nil || berr != nil {
+			if f.s.holderOnline(id) {
+				for _, l := range chain[len(chunks):] {
+					f.s.requestUpload(c.R.Context(), l)
+				}
+				return ErrD(409, "snapshot_compacted", "This snapshot is still being copied to the server. Try again in a moment, or read its files with GET /snapshots/{id}/files.",
+					map[string]any{"retryable": true, "retryAfterSeconds": 10})
+			}
 			return Err(409, "snapshot_compacted", "A layer of this snapshot is not stored on the server (not uploaded yet, or cleaned up). Read its files with GET /snapshots/{id}/files instead.")
 		}
 		chunks = append(chunks, map[string]any{"snapshotId": id, "generation": layer.Generation, "chunkIndex": 0,

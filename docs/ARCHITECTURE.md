@@ -282,8 +282,8 @@ per-command cgroups under the delegated transient unit
   (pre-stop hook `~/.crowdvm/pre-stop`|`~/.boat/pre-stop`, `docker stop`,
   cleanup, sync, fsfreeze) → the node forwards the guest's last events (drains
   the event stream until idle) → QMP `stop` + `quit`: **no OS shutdown**, other
-  programs get no signal → overlay becomes immutable snapshot → uploaded to the
-  server (`hydrated`). `force` skips the hook and Docker (≤15 s). A guest that
+  programs get no signal → overlay becomes immutable snapshot, which stays on the
+  node until the server asks for it. `force` skips the hook and Docker (≤15 s). A guest that
   is degraded or still booting gets a forced prepare-stop when it answers a
   2 s health probe (clean, sync, freeze still run); one that does not answer
   is halted without prepare-stop. `VMSpec.NoSnapshots`
@@ -318,6 +318,18 @@ per-command cgroups under the delegated transient unit
   on leave 1 GiB. Nodes keep a stopped sandbox's layers for `--node-cache` (24 h)
   once the server stores and verified them. Hard cap 32 layers (then flattened
   onto the image).
+* **A stopped disk goes up only when it is needed** (`internal/server/stranded.go`).
+  The node does not upload the layers of a stop: its pre-flight save
+  (`SnapshotRequest.UploadOnRequest`) and its own. Most sandboxes are resumed there or
+  deleted soon after. The server asks for them (`POST /v1/snapshots/{id}/upload`, the
+  node sends the lower layers first) at once for a resume or fork on another node, a
+  named save, a download, an evacuation, and when someone wants to remove the node; within 30 s on
+  a drained node or one short of space; else an hour after the stop
+  (`StopUploadDelay`), or once the node is back. After a resume on the same node they
+  go up with the next layer (`resting`). A layer merged away meanwhile is not asked
+  for. Until a layer is stored, the node keeps it. Saves, forks and periodic layers go
+  up at once. Nodes before 0.1.7 also send the layers of a stop at once; a server
+  before 0.1.7 asks a newer node for them within 30 s.
 * **Lazy chain fetch (LIFE-013).** On nodes with `NodeInfo.LazyChain` (qemu
   with the `http` and `copy-on-read` block drivers; `crowdvm-node config set
   lazy-chain false` turns it off) the server does not pre-fetch a chain: the

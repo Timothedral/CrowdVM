@@ -1320,6 +1320,11 @@ func (s *Server) handleDeleteNode(c *Ctx) error {
 			map[string]any{"sandboxes": k})
 	}
 	if only := s.onlyCopiesOn(n.ID); len(only) > 0 && c.Query("force") != "true" {
+		s.Go(func(ctx context.Context) {
+			for _, id := range only {
+				s.requestUpload(ctx, id)
+			}
+		})
 		return ErrD(409, "node_holds_snapshots", fmt.Sprintf("%d snapshot(s) exist only on this node; wait for them to upload, or pass force=true (they are lost).", len(only)),
 			map[string]any{"snapshots": len(only)})
 	}

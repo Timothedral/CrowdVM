@@ -272,6 +272,18 @@ func TestVMLifecycle(t *testing.T) {
 	if resp2.StatusCode != 200 || again.ID != "snap_stop" {
 		t.Fatalf("repeated stop: %d %s", resp2.StatusCode, body2)
 	}
+	// The save goes up by itself, the disk of the stop when the server asks.
+	waitFor(t, "the save stored", func() bool { return len(h.srv.eventsOf(proto.EvSnapshotUploaded)) == 1 })
+	waitQuiet(t, h.node)
+	h.srv.mu.Lock()
+	_, up := h.srv.snaps["snap_stop"]
+	h.srv.mu.Unlock()
+	if up {
+		t.Fatal("the disk of a stop went up before the server asked")
+	}
+	if resp, body := call(t, h.sess, "POST", "/v1/snapshots/snap_stop/upload", nil); resp.StatusCode != 202 {
+		t.Fatalf("upload request: %d %s", resp.StatusCode, body)
+	}
 	waitFor(t, "uploads", func() bool {
 		up := map[string]bool{}
 		for _, e := range h.srv.eventsOf(proto.EvSnapshotUploaded) {
@@ -1077,6 +1089,30 @@ func TestPeriodicReportedBeforeUpload(t *testing.T) {
 	if i, j := slices.Index(order, first.ID), slices.Index(order, second.ID); i < 0 || j < 0 || i > j {
 		t.Fatalf("parent stored after its child: %v", order)
 	}
+}
+
+// The save that a stop takes first stays here too until the server asks, also
+// over a restart; asked for the layer on top of it, the node sends both.
+func TestStopLayersWaitForTheServer(t *testing.T) {
+	h := start(t, nil)
+	h.srv.putImage("img1", []byte("base"))
+	call(t, h.sess, "POST", "/v1/vms", spec("bx_w"))
+	h.waitState(t, "bx_w", proto.VMRunning)
+	call(t, h.sess, "POST", "/v1/vms/bx_w/snapshot", proto.SnapshotRequest{SnapshotID: "snap_pre", UploadOnRequest: true})
+	call(t, h.sess, "POST", "/v1/vms/bx_w/stop", proto.StopRequest{SnapshotID: "snap_end"})
+	if l := h.node.LocalSnapshots(true); len(l) != 0 {
+		t.Fatalf("uploading before the server asked: %+v", l)
+	}
+	h.restart(t)
+	if l := h.node.LocalSnapshots(false); len(l) != 2 {
+		t.Fatalf("after a restart: %+v", l)
+	}
+	call(t, h.sess, "POST", "/v1/snapshots/snap_end/upload", nil)
+	waitFor(t, "both stored, the lower one first", func() bool {
+		h.srv.mu.Lock()
+		defer h.srv.mu.Unlock()
+		return slices.Equal(h.srv.putOrder, []string{"snap_pre", "snap_end"})
+	})
 }
 
 // opus-19 N1: a restart cuts off an upload. The shutdown does not report

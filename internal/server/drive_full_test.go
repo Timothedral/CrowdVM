@@ -383,6 +383,7 @@ func TestStopBringsItsWaitingLayer(t *testing.T) {
 	}
 	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
 	env.WaitState(env.AdminKey, id, "archived")
+	hourAgo(env, id)
 	env.S.UploadStranded()
 	for _, l := range []string{first, second, head(env, id)} {
 		env.Eventually(l+" stored", stored(env, l))

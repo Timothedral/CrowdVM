@@ -292,7 +292,14 @@ func testSnapshots(t *testing.T, c *cluster) {
 	b, err = os.ReadFile(filepath.Join(out2, "home_user/snapdir/a.txt"))
 	expect(t, err == nil && string(b) == "snap-a\n" && gets(pr.last(), "snapshotId") == snap, "snapshot pull by sandbox id: %v %q (%s)", err, b, pr.out)
 
+	// The disk of a stop is copied to the server when somebody asks for it.
 	dl := c.api(t, "GET", "/snapshots/"+snap+"/download", nil)
+	waitFor(t, 5*time.Minute, time.Second, "the download", func() (bool, string) {
+		if dl.status == 409 {
+			dl = c.api(t, "GET", "/snapshots/"+snap+"/download", nil)
+		}
+		return dl.status != 409, fmt.Sprint(dl)
+	})
 	if dl.status != 200 {
 		t.Errorf("snapshot download: %v", dl)
 	} else if ch := list(dl.json(), "chunks"); len(ch) == 0 {

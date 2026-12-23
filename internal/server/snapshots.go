@@ -115,8 +115,12 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 		}
 	}
 	// The attempt completes when the blob is stored (afterSnapshotStored);
-	// until then it is in progress (uploading).
-	_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_at=?, last_snapshot_status='in_progress' WHERE id=?`, now, sb.ID)
+	// until then it is in progress (uploading), or waits on its node (a stop).
+	status := "in_progress"
+	if kind == "stop" {
+		status = "queued"
+	}
+	_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_at=?, last_snapshot_status=? WHERE id=?`, now, status, sb.ID)
 	if kind == "stop" {
 		if _, err := s.DB.Exec(`UPDATE sandboxes SET head_snapshot_id=?
 			WHERE id=? AND (head_snapshot_id IS NULL OR head_snapshot_id=? OR NOT EXISTS (SELECT 1 FROM snapshots h WHERE h.id=sandboxes.head_snapshot_id AND h.sandbox_id=sandboxes.id AND h.created_at>?))`,
@@ -134,7 +138,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 	}
 	// The upload event got here first (and stored it): this attempt is
 	// complete already.
-	_, _ = s.DB.Exec(`UPDATE sandboxes SET snapshot_completed_at=?, last_snapshot_status='completed' WHERE id=? AND head_snapshot_id=? AND last_snapshot_status='in_progress'
+	_, _ = s.DB.Exec(`UPDATE sandboxes SET snapshot_completed_at=?, last_snapshot_status='completed' WHERE id=? AND head_snapshot_id=? AND last_snapshot_status IN ('queued','in_progress')
 		AND EXISTS (SELECT 1 FROM snapshots WHERE id=? AND uploaded_at IS NOT NULL)`, now, sb.ID, ref.ID, ref.ID)
 	return nil
 }
@@ -1082,6 +1086,8 @@ func (s *Server) handleSaveSaved(c *Ctx) error {
 		}
 		if sn, err := s.SnapshotByID(snapID); err == nil && sn.UploadedAt != nil {
 			s.completeSaves()
+		} else if !live { // the disk of a stop: its node waits for this
+			s.Go(func(ctx context.Context) { s.requestUpload(ctx, snapID) })
 		}
 	}
 	if live {

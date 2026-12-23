@@ -268,8 +268,9 @@ func (s *Server) dropNodeSnapshot(nodeID, id string) {
 // reconcileNodeSnapshots (on node connect) erases the node's copies of
 // snapshots that are purged, or that have no row and belong to a deleted or
 // unknown sandbox, and records the node as a location of the others so GC
-// reaches them. Uploads in flight and snapshots of a live (or unknown)
-// sandbox without a row are left alone: they may still become its head.
+// reaches them. Snapshots of a live sandbox without a row get one: the node
+// uploads them only when asked, and they may still become its head. Uploads in
+// flight are left alone.
 func (s *Server) reconcileNodeSnapshots(ctx context.Context, c *NodeConn) {
 	list, ok := s.nodeSnapshots(ctx, c, false)
 	if !ok {
@@ -293,6 +294,8 @@ func (s *Server) reconcileNodeSnapshots(ctx context.Context, c *NodeConn) {
 			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			_ = c.Do(cctx, "DELETE", "/v1/snapshots/"+ns.ID, nil, nil)
 			cancel()
+		case errors.Is(err, sql.ErrNoRows) && ns.SandboxID != "":
+			_ = s.recordParents(ctx, c, ns.SandboxID, ns.ID) // its stop was forced before the node's answer came
 		}
 	}
 }

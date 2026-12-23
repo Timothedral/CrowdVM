@@ -832,7 +832,7 @@ func TestCreateCancelled(t *testing.T) {
 }
 
 // SNAP-002: completed/available follow the stored head snapshot, verified
-// its checksum; an upload in flight is in_progress.
+// its checksum; the disk of a stop that is only on its node is queued.
 func TestSnapshotStatusFields(t *testing.T) {
 	env := servertest.New(t)
 	env.StartNode(servertest.NodeOptions{Labels: map[string]string{"up": "1"}})
@@ -851,7 +851,7 @@ func TestSnapshotStatusFields(t *testing.T) {
 	env.WaitState(key, slow, "ready")
 	env.Do(key, "POST", "/api/v1/sandboxes/"+slow+"/stop", nil)
 	r := env.WaitState(key, slow, "archived")
-	if r.Get("sandbox.snapshotAvailable") != false || r.Get("sandbox.snapshotCompletedAt") != nil || r.Get("sandbox.snapshotVerifiedAt") != nil || r.Str("sandbox.lastSnapshotStatus") != "in_progress" {
+	if r.Get("sandbox.snapshotAvailable") != false || r.Get("sandbox.snapshotCompletedAt") != nil || r.Get("sandbox.snapshotVerifiedAt") != nil || r.Str("sandbox.lastSnapshotStatus") != "queued" {
 		t.Fatalf("not uploaded: %s", r)
 	}
 }

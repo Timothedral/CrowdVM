@@ -71,6 +71,7 @@ func TestNodeRestartMidUploadThenResumeElsewhere(t *testing.T) {
 		t.Fatalf("fork with the holder offline: %s", r)
 	}
 
+	hourAgo(env, id)
 	if err := a.Restart(); err != nil { // the uploads in flight are lost; new ones stay held
 		t.Fatal(err)
 	}

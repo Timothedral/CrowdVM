@@ -89,7 +89,7 @@ func TestLayerWithoutRoomWaitsAlone(t *testing.T) {
 
 	// The server asks again and a periodic layer on top is taken: both wait.
 	ask("snap_big")
-	periodic, err := h.node.SnapshotVM(t.Context(), "bx_big", "")
+	periodic, err := h.node.SnapshotVM(t.Context(), "bx_big", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

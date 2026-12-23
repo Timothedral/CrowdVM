@@ -539,7 +539,8 @@ type VMStatus struct {
 
 // StopRequest: POST /v1/vms/{id}/stop. Synchronous. The guest cleans unsaved
 // paths, the VM powers off, and the disk delta becomes immutable snapshot
-// SnapshotID. The node then uploads it (snapshot.uploaded event).
+// SnapshotID. It stays on the node until the server asks for it (POST
+// /v1/snapshots/{id}/upload); nodes before 0.1.7 upload it at once.
 type StopRequest struct {
 	SnapshotID string `json:"snapshotId"`
 	Force      bool   `json:"force,omitempty"` // skip graceful shutdown
@@ -549,6 +550,9 @@ type StopRequest struct {
 // of a running VM (guest fs synced first). Used for periodic saves and fork.
 type SnapshotRequest struct {
 	SnapshotID string `json:"snapshotId"`
+	// UploadOnRequest: it stays on the node until the server asks for it, like
+	// the layer of the stop that follows (nodes before 0.1.7 upload it at once).
+	UploadOnRequest bool `json:"uploadOnRequest,omitempty"`
 }
 
 type SnapshotRef struct {

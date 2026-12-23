@@ -52,6 +52,10 @@ type NodeOptions struct {
 	HeartbeatInterval time.Duration
 	// NoUpload: do not upload snapshots taken by stop/snapshot.
 	NoUpload bool
+	// UploadOnRequest: the layers of a stop stay here until the server asks
+	// for them, as on nodes since 0.1.7. Off, it uploads them at once, like
+	// an older node.
+	UploadOnRequest bool
 	// SnapshotUploadError reports a failed upload before the snapshot call returns.
 	SnapshotUploadError string
 	// NoSnapshotReport: PeriodicSnapshot does not report the layer before
@@ -485,7 +489,7 @@ func (n *FakeNode) SendGuestEvent(sandboxID, typ string, data any) {
 // it (in the background while uploads are held).
 func (n *FakeNode) PeriodicSnapshot(sandboxID string) (string, error) {
 	id := api.NewID(api.PrefixSnapshot, 20)
-	ref, err := n.snapshot(sandboxID, id, false)
+	ref, err := n.snapshot(sandboxID, id, false, false)
 	if err != nil {
 		return "", err
 	}
@@ -716,19 +720,23 @@ func (n *FakeNode) handler() http.Handler {
 		var req proto.StopRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		id := r.PathValue("id")
-		ref, err := n.snapshot(id, req.SnapshotID, true)
+		wait := n.opts.UploadOnRequest
+		ref, err := n.snapshot(id, req.SnapshotID, true, wait)
 		if err != nil {
 			writeJSON(w, 404, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, 200, ref)
-		n.uploadAsync(id, ref, false)
+		if !wait {
+			n.uploadAsync(id, ref, false)
+		}
 	})
 	m.HandleFunc("POST /v1/vms/{id}/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		var req proto.SnapshotRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		id := r.PathValue("id")
-		ref, err := n.snapshot(id, req.SnapshotID, false)
+		wait := n.opts.UploadOnRequest && req.UploadOnRequest
+		ref, err := n.snapshot(id, req.SnapshotID, false, wait)
 		if err != nil {
 			writeJSON(w, 404, map[string]string{"error": err.Error()})
 			return
@@ -739,7 +747,9 @@ func (n *FakeNode) handler() http.Handler {
 			return
 		}
 		writeJSON(w, 200, ref)
-		n.uploadAsync(id, ref, false)
+		if !wait {
+			n.uploadAsync(id, ref, false)
+		}
 	})
 	m.HandleFunc("POST /v1/vms/{id}/restart", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -997,8 +1007,9 @@ func (n *FakeNode) publish(v *fakeVM, ports []proto.DirectPort) {
 	v.status.Direct = d
 }
 
-// snapshot freezes the VM's overlay as snapshot id; stop also removes the VM.
-func (n *FakeNode) snapshot(sandboxID, id string, stop bool) (proto.SnapshotRef, error) {
+// snapshot freezes the VM's overlay as snapshot id; stop also removes the VM,
+// wait leaves its upload to the server's request.
+func (n *FakeNode) snapshot(sandboxID, id string, stop, wait bool) (proto.SnapshotRef, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	v, ok := n.vms[sandboxID]
@@ -1014,7 +1025,7 @@ func (n *FakeNode) snapshot(sandboxID, id string, stop bool) (proto.SnapshotRef,
 	}
 	ref := proto.SnapshotRef{ID: id, ParentID: parent, ImageID: v.spec.ImageID, SizeBytes: int64(len(snapContent(id, parent))), CreatedAt: time.Now().UTC(), SandboxID: sandboxID, Supersedes: merged}
 	n.snapshots[id] = ref
-	if !n.opts.NoUpload {
+	if !n.opts.NoUpload && !wait {
 		n.uploading[id] = sandboxID // in flight before the caller hears of it, like the real node
 	}
 	if stop {

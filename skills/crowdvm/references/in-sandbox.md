@@ -100,7 +100,9 @@ fork or deploy.
 Deleted files stay deleted.
 
 The disk is saved at a stop, a snapshot and a fork, and once a day while running; resume
-and fork use the newest state. There is no point-in-time restore. With `--no-snapshots`, a stop erases the
+and fork use the newest state. The copy on the server follows an hour after a stop, or as
+soon as something needs it; until then the disk is only on its node. For work you can't
+lose, `crowdvm snapshot ID NAME` copies it at once. There is no point-in-time restore. With `--no-snapshots`, a stop erases the
 sandbox.
 
 ## Stop sequence

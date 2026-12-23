@@ -4,12 +4,32 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
 // A layer the server recorded but does not store yet lives only on the node
-// that took it. If that node restarts mid-upload, nothing on the node
-// uploads it again, so the server asks for it: on connect, every
-// maintenance pass, and while a boot elsewhere waits for it.
+// that took it. A node does not upload the disk of a stop by itself, nor one
+// whose upload a restart cut off, so the server asks for it: on connect, every
+// maintenance pass (not while it rests, see resting), and at once when a boot
+// elsewhere, a save, an evacuation or the removal of its node waits for it.
+
+// StopUploadDelay: how long the disk of a stopped sandbox stays only on its
+// node. Most are resumed there or deleted before (tests shorten it).
+var StopUploadDelay = time.Hour
+
+// resting (SQL; twice store.T of StopUploadDelay ago): nobody needs layer s of
+// node l on the server yet. Its sandbox is being stopped, stopped a moment ago,
+// or went on from it on that node (the next layer takes it along), or a later
+// layer merged it away. Not on a drained node or, once stopped, one short of
+// space, nor when a named save waits. A layer newer than the head never rests:
+// it becomes the head once stored.
+const resting = `s.id NOT IN (SELECT pending_snapshot_id FROM saved_snapshots WHERE pending_snapshot_id IS NOT NULL)
+	AND EXISTS (SELECT 1 FROM sandboxes b JOIN nodes n ON n.id=l.node_id LEFT JOIN snapshots h ON h.id=b.head_snapshot_id
+		WHERE b.id=s.sandbox_id AND b.deleted_at IS NULL AND n.disabled=0 AND (b.state='archiving' AND s.created_at>? OR s.created_at<=h.created_at AND (
+			b.state='archived' AND b.stopped_at>? AND COALESCE(json_extract(n.info,'$.capacity.diskShortGiB'),0)=0
+			OR b.node_id=l.node_id AND (b.state NOT IN ('archived','error','cancelled') OR b.error='node_offline')
+			OR s.id NOT IN (WITH RECURSIVE c(id) AS (VALUES(h.id) UNION SELECT p.parent_id FROM snapshots p JOIN c USING(id) WHERE p.parent_id IS NOT NULL) SELECT id FROM c))))`
 
 // snapshotsNeeded returns the unpurged snapshots that a live (not deleted)
 // snapshot, a head, a saved snapshot or a waiting fork builds on, and the
@@ -184,13 +204,14 @@ func (s *Server) askUpload(ctx context.Context, c *NodeConn, id string) bool {
 
 // uploadStranded asks node c (every online node when nil) to upload the
 // layers it holds that the server recorded but does not store, oldest
-// first, when something still needs them and the node does not already upload
-// them (a layer waits there while others go up).
+// first, when something still needs them, they do not rest, and the node does
+// not already upload them (a layer waits there while others go up).
 func (s *Server) uploadStranded(ctx context.Context, c *NodeConn) {
 	needed, _ := s.snapshotsNeeded(false)
 	q := `SELECT s.id, l.node_id FROM snapshots s JOIN snapshot_locations l ON l.snapshot_id=s.id
-		WHERE s.uploaded_at IS NULL AND s.purged_at IS NULL`
-	args := []any{}
+		WHERE s.uploaded_at IS NULL AND s.purged_at IS NULL AND NOT (` + resting + `)`
+	since := store.T(time.Now().Add(-StopUploadDelay))
+	args := []any{since, since}
 	if c != nil {
 		q += ` AND l.node_id=?`
 		args = append(args, c.ID)
@@ -240,14 +261,16 @@ func (s *Server) chainReachable(chain []string) error {
 				return ErrD(409, "snapshot_lost", "Part of this sandbox's disk (snapshot "+id+") was only on a node that was removed, so it cannot be restored.",
 					map[string]any{"retryable": false, "snapshotId": id})
 			}
-			return snapshotUnavailableErr(id)
+			return s.snapshotUnavailableErr(id)
 		}
 	}
 	return nil
 }
 
-func snapshotUnavailableErr(id string) error {
-	return ErrD(409, "snapshot_unavailable", "Part of this sandbox's disk (snapshot "+id+") is not on the server yet, and the node that holds it is offline. Retry once that node is back online.",
+func (s *Server) snapshotUnavailableErr(id string) error {
+	var node string
+	_ = s.DB.QueryRow(`SELECT n.name FROM snapshot_locations l JOIN nodes n ON n.id=l.node_id WHERE l.snapshot_id=?`, id).Scan(&node)
+	return ErrD(409, "snapshot_unavailable", "The newest part of this sandbox's disk (snapshot "+id+") is only on the node "+node+", which is offline. It is safe there: retry once that node is back online. To give it up and go on from an older save, if there is one, stop the sandbox with --force, then resume it.",
 		map[string]any{"retryable": true, "retryAfterSeconds": 30, "snapshotId": id})
 }
 

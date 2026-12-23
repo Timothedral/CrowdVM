@@ -319,8 +319,8 @@ func (n *Node) uploadAsync(sandboxID string, ref proto.SnapshotRef, periodic boo
 }
 
 // RequestUpload (POST /v1/snapshots/{id}/upload): the server asks for a
-// layer it recorded but does not store, e.g. one whose upload a restart cut
-// off. It uploads in the background (parents first), and is a no-op while
+// layer it recorded but does not store: the disk of a stop, or one whose
+// upload a restart cut off. It uploads in the background (parents first), and is a no-op while
 // the layer uploads. false = not in the local store.
 func (n *Node) RequestUpload(id string) bool {
 	ref, ok := n.drv.Store().SnapshotRef(id)

@@ -38,3 +38,6 @@ func (s *Server) UploadStranded() { s.uploadStranded(context.Background(), nil) 
 
 // SweepImages erases base images nothing needed for a week.
 func (s *Server) SweepImages() { s.sweepImages() }
+
+// StoresAll: the server has every layer of head's chain.
+func (s *Server) StoresAll(head string) bool { return s.storesAll(head) }
