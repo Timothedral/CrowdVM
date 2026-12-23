@@ -199,6 +199,7 @@ func (s *Server) tryPlace(id string) bool {
 		}
 		if store.Now() > pb.Deadline {
 			_ = s.SetSandboxExtra(id, "pendingBoot", nil)
+			s.auditWaited(id, pb)
 			s.waitOver(sb, pb.Kind, pb.Parent, pb.Reason)
 		} else if pb.Refused != "" || pb.NoRoom != noRoom {
 			pb.Refused, pb.NoRoom = "", noRoom // refused, and nowhere else either: ask that node again
@@ -208,6 +209,7 @@ func (s *Server) tryPlace(id string) bool {
 	}
 	_ = s.SetSandboxExtra(id, "bootParent", pb.Parent) // keeps the layer from the GC until boot does
 	_ = s.SetSandboxExtra(id, "pendingBoot", nil)
+	s.auditWaited(id, pb)
 	sb, err = s.SandboxByID(id)
 	if err != nil {
 		return false

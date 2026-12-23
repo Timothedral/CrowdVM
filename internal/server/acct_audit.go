@@ -2,7 +2,8 @@ package server
 
 // Audit log (DATA-014): every successful state-changing control-plane API
 // call (not guest pass-through traffic) and the sandbox lifecycle events are
-// recorded with actor, key, org, route and target. Records outlive the
+// recorded with actor, key, org, route and target, and so is each create, fork
+// or resume that found no room (sandbox.no_room). Records outlive the
 // sandboxes and accounts they name. GET /audit-events lists the caller's own
 // records; GET /admin/audit-events lists all.
 
@@ -60,6 +61,18 @@ func (s *Server) audit(c *Ctx, action, target string, data map[string]any) {
 	}
 	_, _ = s.DB.Exec(`INSERT INTO audit_events(at,actor_id,key_id,org_id,action,target,status,ip,request_id,data) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		store.Now(), actor, key, nil, action, nz(target), nil, ip, rid, nullJSON(data))
+}
+
+// auditNoRoom records a create, fork or resume that found no room: refused, or
+// it waits. How long it waited is added once it is placed or the server gives
+// up; without that the user gave up first.
+func (s *Server) auditNoRoom(c *Ctx, op, id, size string, p Placement, waits bool, err error) {
+	s.audit(c, "sandbox.no_room", id, map[string]any{"op": op, "size": size, "node": p.Node, "waits": waits, "reason": err.Error()})
+}
+
+func (s *Server) auditWaited(id string, pb *pendingBoot) {
+	_, _ = s.DB.Exec(`UPDATE audit_events SET data=json_set(data,'$.waitedSeconds',(?-at)/1000) WHERE target=? AND action='sandbox.no_room'
+		AND ?='capacity' AND json_extract(data,'$.waits') AND json_extract(data,'$.waitedSeconds') IS NULL`, store.Now(), id, pb.Reason)
 }
 
 func nullJSON(m map[string]any) any {

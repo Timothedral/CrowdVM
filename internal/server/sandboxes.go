@@ -1084,7 +1084,9 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 		}
 		sreq := schedReq{Size: spec, Placement: sb.Placement, Chain: chain, ImageID: image, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
 		if _, err := s.placeSandbox(sb.ID, api.StateProvisioning, sreq); err != nil {
-			if req.FailFast || !s.couldEverPlace(sreq) {
+			refused := req.FailFast || !s.couldEverPlace(sreq)
+			s.auditNoRoom(c, "create", sb.ID, spec.Name, sb.Placement, !refused, err)
+			if refused {
 				_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, sb.ID)
 				s.rollbackCreated(created)
 				if req.FailFast {

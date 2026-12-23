@@ -2025,10 +2025,12 @@ func (s *Server) handleResume(c *Ctx) error {
 		if errors.Is(err, errInUse) {
 			return ErrD(409, "sandbox_resuming", "The sandbox just came back with its machine.", map[string]any{"retryable": true})
 		}
+		never := !s.couldEverPlace(sreq)
+		s.auditNoRoom(c, "resume", sb.ID, spec.Name, placement, !req.FailFast && !never, err)
 		if req.FailFast {
 			return ErrD(503, "no_ready_machine", "No machine is ready right now; the sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
 		}
-		if !s.couldEverPlace(sreq) {
+		if never {
 			return s.neverFitsErr(sreq, err)
 		}
 		waiting = true // SIZE-011: wait for capacity
@@ -2245,7 +2247,9 @@ func (s *Server) handleFork(c *Ctx) error {
 	}
 	forkWaiting := false
 	if placeErr != nil {
-		if req.FailFast || !s.couldEverPlace(sreq) {
+		refused := req.FailFast || !s.couldEverPlace(sreq)
+		s.auditNoRoom(c, "fork", fk.ID, spec.Name, placement, !refused, placeErr)
+		if refused {
 			_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, fk.ID)
 			if req.FailFast {
 				placeErr = ErrD(503, "no_ready_machine", "No machine is ready right now; no fork was created.", map[string]any{"retryAfterSeconds": 5})
