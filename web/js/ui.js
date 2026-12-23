@@ -53,7 +53,8 @@ export function modal({ title, desc, body, actions = [], wide = false, onClose, 
   dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); }); // backdrop
   document.body.append(dlg);
   dlg.showModal();
-  submit && setTimeout(() => form.querySelector('.dlg-body :is(input,textarea,select)')?.focus(), 0);
+  // Start in the first field of a form, else on the last button, never on the close button.
+  (submit && form.querySelector('.dlg-body :is(input,textarea,select)') || footBtns.at(-1))?.focus();
   return { dlg, form, close };
 }
 

@@ -20,7 +20,7 @@ Use tokens only: never a hex colour, a new font size or a shadow in a page. Each
 |---|---|
 | Surfaces | `--bg` page, `--bg-sidebar`, `--surface` inputs, menus, dialogs, `--surface-2` hover and code, `--surface-3` selected and tracks |
 | Lines | `--border` hairline, `--border-strong` control outline |
-| Text | `--text`, `--text-2` secondary (`.muted`), `--text-3` labels and hints (`.faint`). All pass AA on `--bg`. |
+| Text | `--text`, `--text-2` secondary (`.muted`), `--text-3` labels and hints (`.faint`). All pass AA on `--bg`; on `--surface-3` use `--text-2`. |
 | Meaning | `--accent` (+`-hover`, `-fg`, `-soft`, `-text`), `--warn` and `--err` (+`-soft`, `-text`). `--ok*` is the accent. There is no other colour. |
 | Type | 14/20 body, 12/18 `.small`, 18/28 `h1`, 14 semibold `h2`, 20 semibold stat value, 12.5 mono (`code`, `.mono`). Weights 400, 500, 600. |
 | Space | 4 px steps: 4, 8, 12, 16, 24, 32. Between sections 32. Radius 6 (`--radius-sm`) for controls, 8 for boxes. |

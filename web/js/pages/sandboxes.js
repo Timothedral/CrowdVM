@@ -11,11 +11,11 @@ export default async function (ctx) {
   const typeSel = h('select.select', { 'aria-label': 'Size', onchange: () => { type = typeSel.value; draw(); } },
     [['', 'All sizes'], ['small', 'Small'], ['default', 'Default'], ['large', 'Large'], ['xlarge', 'XLarge']].map(([v, l]) => h('option', { value: v }, l)));
   const ask = h('div'), blocked = h('div'), filters = h('div'), body = h('div', loading());
+  const toolbar = h('div.toolbar', searchBox('Filter by name, id, node, label…', (v) => { q = v; draw(); }), filters, typeSel);
   ctx.root.append(
     pageHead({ title: 'Sandboxes', actions: h('button.btn.primary', { type: 'button', 'data-create': '', onclick: create }, 'New sandbox', h('span.kbd.hide-sm', 'C')) }),
     ask, blocked,
-    h('div.toolbar', searchBox('Filter by name, id, node, label…', (v) => { q = v; draw(); }), filters, typeSel),
-    body);
+    toolbar, body);
 
   const rank = (sb) => (problem(sb) ? 0 : isBusy(sb.state) ? 1 : isStopped(sb.state) ? 3 : 2);
   const match = (sb) => {
@@ -30,9 +30,10 @@ export default async function (ctx) {
     if (err && !data) return body.replaceChildren(errorBox(err, load));
     if (!data) return;
     const stopped = data.filter((sb) => isStopped(sb.state)).length;
-    patch(filters, [data.length, stopped, filter], () => (data.length ? segmented(
+    toolbar.hidden = !data.length;
+    patch(filters, [data.length, stopped, filter], () => segmented(
       [['all', 'All', data.length], ['live', 'Running', data.length - stopped], ['stopped', 'Stopped', stopped]], filter,
-      (v) => { filter = v; history.replaceState(null, '', v === 'all' ? '/sandboxes' : `/sandboxes?filter=${v}`); draw(); }, 'Show') : null));
+      (v) => { filter = v; history.replaceState(null, '', v === 'all' ? '/sandboxes' : `/sandboxes?filter=${v}`); draw(); }, 'Show'));
     const rows = data.filter(match).sort((a, b) => rank(a) - rank(b) || String(b.createdAt).localeCompare(String(a.createdAt)));
     patch(body, { rows, n: data.length, names: Object.keys(names).length }, () => {
       if (!data.length) {
@@ -49,11 +50,11 @@ export default async function (ctx) {
               h('span.sub', h('code', sb.id), [who, shareText(sb)].filter(Boolean).map((t) => ` · ${t}`)),
               p ? h('span.sub', { class: p[0] }, p[1]) : null];
           } },
-          { label: 'State', name: '', render: (sb) => (sb.health === 'degraded' ? status('warn', 'degraded', sb.state) : stateChip(sb.state)) },
+          { label: 'State', name: '', render: (sb) => [sb.health === 'degraded' ? status('warn', 'degraded', sb.state) : stateChip(sb.state),
+            isStopped(sb.state) && sb.stoppedAt ? h('span.faint', ` ${ago(sb.stoppedAt)}`) : null] },
           { label: 'Node', render: (sb) => { const n = !isStopped(sb.state) && nodeOf(sb, names); return n ? h('a', { href: `/nodes/${encodeURIComponent(n.id)}` }, n.name) : null; } },
           { label: 'Size', cls: 'hide-sm nowrap', render: (sb) => [sb.type || '', h('span.faint', ` · ${sizeText(sb)}`)] },
-          { label: 'Stops', cls: 'nowrap', render: (sb) => (isLive(sb.state) ? (sb.archiveAfter ? h('span', { title: new Date(sb.archiveAfter).toLocaleString() }, ago(sb.archiveAfter)) : h('span.faint', 'never'))
-            : isStopped(sb.state) && sb.stoppedAt ? h('span.faint', ago(sb.stoppedAt)) : null) },
+          { label: 'Stops', cls: 'nowrap', render: (sb) => (!isLive(sb.state) ? null : sb.archiveAfter ? h('span', { title: new Date(sb.archiveAfter).toLocaleString() }, ago(sb.archiveAfter)) : h('span.faint', 'never')) },
           { label: 'Labels', cls: 'hide-md wrap', render: (sb) => (Object.keys(sb.labels || {}).length ? h('span.tags', Object.entries(sb.labels).slice(0, 3).map(([k, v]) => h('span.tag', `${k}=${v}`))) : null) },
           { label: h('span', { title: 'Credits spent this month' }, 'Credits'), name: 'Credits', cls: 'num hide-lg', render: (sb) => (sb.cost ? h('span', { title: `Since ${new Date(sb.cost.since).toLocaleDateString()}` }, num(sb.cost.credits, 2)) : null) },
           { label: h('span.sr-only', 'Actions'), cls: 'act', render: (sb) => menuButton(() => sandboxMenu(ctx, sb, load), { title: `Actions for ${sb.name}` }) },

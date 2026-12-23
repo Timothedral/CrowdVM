@@ -18,6 +18,18 @@ func moreRoutes(mux *http.ServeMux) {
 	if emptyAcct {
 		notices = nil
 	}
+	// AI usage of one sandbox, and the switch that blocks its AI access.
+	aiBlocked := map[string]bool{}
+	mux.HandleFunc("GET /api/v1/sandboxes/{id}/ai-usage", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
+		ok(w, 200, "sandbox.ai_usage", M{"since": ago(30 * 24 * time.Hour).Format("2006-01-02"), "proxied": true, "blocked": aiBlocked[r.PathValue("id")], "dollars": 4.18,
+			"totals": M{"requests": 1284, "errors": 3, "inputTokens": 9_420_000, "outputTokens": 312_000},
+			"usage": []M{{"provider": "anthropic", "model": "claude-opus-5-5", "requests": 1102, "inputTokens": 8_900_000, "outputTokens": 290_000},
+				{"provider": "openai", "model": "gpt-6.1-sol", "requests": 182, "inputTokens": 520_000, "outputTokens": 22_000}}})
+	}))
+	mux.HandleFunc("PUT /api/v1/sandboxes/{id}/ai-access", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
+		aiBlocked[r.PathValue("id")] = body(r)["blocked"] == true
+		ok(w, 200, "sandbox.ai_access", M{"blocked": aiBlocked[r.PathValue("id")]})
+	}))
 	mux.HandleFunc("GET /api/v1/notices", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
 		ok(w, 200, "notice.list", M{"notices": notices})
 	}))

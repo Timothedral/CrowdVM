@@ -42,11 +42,10 @@ async function list(ctx) {
   const summary = h('div'), filters = h('div'), rows = h('div', loading());
   const sortSel = h('select.select', { 'aria-label': 'Sort nodes', onchange: () => { sort = sortSel.value; draw(); } },
     [['attention', 'Problems first'], ['name', 'By name'], ['free', 'By free vCPU'], ['score', 'By benchmark score']].map(([v, l]) => h('option', { value: v }, l)));
+  const toolbar = h('div.toolbar', searchBox('Filter by name, owner, label…', (v) => { q = v; draw(); }), filters, sortSel);
   ctx.root.append(
     pageHead({ title: 'Nodes', actions: btn('Add a machine', { kind: 'primary', onClick: addMachine, attrs: { 'data-create': '' } }) }),
-    summary,
-    h('div.toolbar', searchBox('Filter by name, owner, label…', (v) => { q = v; draw(); }), filters, sortSel),
-    rows);
+    summary, toolbar, rows);
 
   function draw() {
     if (!nodes) return;
@@ -62,8 +61,9 @@ async function list(ctx) {
       { label: 'Disk', value: num(use('diskUsedGiB')), of: `${num(use('diskLimitGiB'))} GiB`, pct: pct(use('diskUsedGiB'), use('diskLimitGiB')) },
       { label: 'Sandboxes', value: use('vms'), of: cap('maxSandboxes') || '∞' },
     ]) : null));
-    patch(filters, [nodes.length, on.length, filter], () => (nodes.length ? segmented(
-      [['all', 'All', nodes.length], ['online', 'Online', on.length], ['offline', 'Offline', nodes.length - on.length]], filter, (v) => { filter = v; draw(); }, 'Show') : null));
+    toolbar.hidden = !nodes.length;
+    patch(filters, [nodes.length, on.length, filter], () => segmented(
+      [['all', 'All', nodes.length], ['online', 'Online', on.length], ['offline', 'Offline', nodes.length - on.length]], filter, (v) => { filter = v; draw(); }, 'Show'));
 
     let shown = nodes.filter((n) => filter === 'all' || (filter === 'online') === !!n.online);
     if (q) shown = shown.filter((n) => [n.name, n.id, ownerOf(n), n.info.os, n.info.benchmark.tier, n.info.benchmark.cpu?.model,
