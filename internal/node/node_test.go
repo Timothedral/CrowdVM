@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -622,6 +623,28 @@ func (h *harness) vmState(id string) (st proto.VMStatus) {
 		}
 	}
 	return st
+}
+
+// The newest queued vm.state is the machine's current state, also when several
+// changes come at once: the server would keep an older one until a heartbeat.
+func TestStateReportsKeepTheirOrder(t *testing.T) {
+	n := &Node{log: slog.New(slog.DiscardHandler), eventsCh: make(chan struct{}, 1)}
+	r := &vmRec{id: "bx_o"}
+	for i := range 3000 {
+		var wg sync.WaitGroup
+		for _, ready := range []bool{true, false, true, false} {
+			wg.Go(func() { n.setState(r, func(s *proto.VMStatus) { s.GuestReady = ready }) })
+		}
+		wg.Wait()
+		if len(n.events) == 0 {
+			continue
+		}
+		var last proto.VMStatus
+		json.Unmarshal(n.events[len(n.events)-1].Data, &last)
+		if last.GuestReady != r.status.GuestReady {
+			t.Fatalf("round %d: ready %v, last reported %v", i, r.status.GuestReady, last.GuestReady)
+		}
+	}
 }
 
 // TestGuestHealth: a guest that stops answering turns guestReady off while

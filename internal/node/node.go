@@ -744,22 +744,31 @@ func jsonBody(v any) io.Reader {
 // Events
 // ---------------------------------------------------------------------------
 
-func (n *Node) emit(sandboxID, typ string, data any) {
+func newEvent(sandboxID, typ string, data any) proto.Event {
 	raw, ok := data.(json.RawMessage)
 	if !ok && data != nil {
 		raw, _ = json.Marshal(data)
 	}
-	n.emitEvent(proto.Event{Time: time.Now().UTC(), SandboxID: sandboxID, Type: typ, Data: raw})
+	return proto.Event{Time: time.Now().UTC(), SandboxID: sandboxID, Type: typ, Data: raw}
+}
+
+func (n *Node) emit(sandboxID, typ string, data any) {
+	n.emitEvent(newEvent(sandboxID, typ, data))
 }
 
 func (n *Node) emitEvent(ev proto.Event) {
 	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.queueEvent(ev)
+}
+
+// queueEvent (n.mu held) queues ev for the server.
+func (n *Node) queueEvent(ev proto.Event) {
 	if ev.Type == proto.EvGuest {
 		// A guest event past its sandbox's share (or past the room guests
 		// share) is dropped; it never pushes another event out. The
 		// guest's state is re-read later where it matters (bugs-r11-opus 5).
 		if n.guestQ[ev.SandboxID] >= maxGuestEventsPerSandbox || n.guestN >= maxQueuedGuestEvents || len(n.events) >= maxQueuedEvents {
-			n.mu.Unlock()
 			return
 		}
 		if n.guestQ == nil {
@@ -771,7 +780,6 @@ func (n *Node) emitEvent(ev proto.Event) {
 		n.dropFront(len(n.events) - maxQueuedEvents + 1)
 	}
 	n.events = append(n.events, ev)
-	n.mu.Unlock()
 	n.kickEvents()
 }
 

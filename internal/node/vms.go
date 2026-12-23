@@ -119,16 +119,16 @@ func (n *Node) rec(id string) *vmRec {
 // setState updates a VM's status and emits vm.state when it changed.
 func (n *Node) setState(r *vmRec, mut func(s *proto.VMStatus)) {
 	n.mu.Lock()
+	defer n.mu.Unlock()
 	old := r.status
 	mut(&r.status)
 	r.status.Direct = r.directMap()
 	r.status.GPU = gpuOf(r.spec)
 	st := r.status
-	n.mu.Unlock()
 	if old.State != st.State || old.Paused != st.Paused || old.GuestReady != st.GuestReady || old.Error != st.Error ||
 		old.GuestVersion != st.GuestVersion || old.Hydrating != st.Hydrating || !maps.Equal(old.Direct, st.Direct) {
 		n.log.Info("vm state", "sandbox", r.id, "state", st.State, "ready", st.GuestReady, "paused", st.Paused, "err", st.Error)
-		n.emit(r.id, proto.EvVMState, st)
+		n.queueEvent(newEvent(r.id, proto.EvVMState, st)) // under the same lock: reports keep the order of the changes
 	}
 }
 
