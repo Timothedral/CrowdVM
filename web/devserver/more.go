@@ -63,12 +63,6 @@ func moreRoutes(mux *http.ServeMux) {
 				"models": []M{model("gpt-6.1-sol", "GPT-6.1 Sol")}},
 		}})
 	}))
-	mux.HandleFunc("GET /api/v1/repos/sources", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		ok(w, 200, "git_source.list", M{"sources": []M{}})
-	}))
-	mux.HandleFunc("GET /api/v1/telemetry", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		ok(w, 200, "telemetry.info", M{"telemetry": nil})
-	}))
 	mux.HandleFunc("GET /api/v1/sandboxes/{id}/snapshots/latest", authed(withSB(func(w http.ResponseWriter, r *http.Request, s *sandbox) {
 		if s.Snap.IsZero() {
 			fail(w, 404, "snapshot_not_found", "This sandbox has no snapshot yet.")
@@ -126,20 +120,7 @@ func moreRoutes(mux *http.ServeMux) {
 		w.Write([]byte("# The devserver serves JSON only: /api/v1/openapi.json\n"))
 	})
 
-	mux.HandleFunc("GET /api/v1/ci", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
-		var perDay []M
-		for i := 6; i >= 0; i-- {
-			perDay = append(perDay, M{"day": time.Now().AddDate(0, 0, -i).Format("2006-01-02"), "success": 3 + i%3, "failure": i % 2, "other": 0})
-		}
-		ok(w, 200, "ci.overview", M{"counts": M{"active": 0, "all": 0, "failed": 0}, "filter": M{"account": nil, "repo": nil, "state": "all"},
-			"installations": []M{}, "jobs": []M{},
-			"setup": M{"complete": false, "next": "install", "problems": []M{}, "steps": []M{
-				{"id": "install", "title": "Connect GitHub with a token", "detail": "Run `crowdvm ci connect --token <GitHub token>`.", "done": false},
-				{"id": "repositories", "title": "Repositories visible to the token", "detail": "0 repositories.", "done": false},
-				{"id": "workflow", "title": "Use runs-on: crowdvm in a workflow", "detail": "runs-on: crowdvm (or crowdvm-small, -large, -xlarge).", "done": false},
-				{"id": "first-pass", "title": "A job passed", "detail": "The first green job on CrowdVM.", "done": false}}},
-			"stats": M{"costDollars": 0, "jobs": 0, "medianRunSeconds": nil, "medianWaitSeconds": nil, "perDay": perDay}})
-	}))
+	settingsRoutes(mux)
 
 	retention := M{"enabled": false, "enabledAt": nil, "monitoringOff": false, "monitoringOffAt": nil, "snapshotsOff": false, "snapshotsOffAt": nil}
 	mux.HandleFunc("GET /api/v1/account/data-retention", authed(func(w http.ResponseWriter, r *http.Request, u *user) {

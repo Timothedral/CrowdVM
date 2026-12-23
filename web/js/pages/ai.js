@@ -1,10 +1,10 @@
-// AI credentials: provider keys per credential profile, custom APIs, the proxy, usage.
+// AI credentials: which provider accounts the coding agents use (per profile), and the agent defaults, proxy and usage of all profiles.
 import { h, icon, btn, num, ago } from '../dom.js';
 import { api, isMissing } from '../api.js';
-import { pageHead, card, table, loading, errorBox, modal, field, toast, toastErr, confirmDialog, stateChip, empty, menuButton } from '../ui.js';
-import { accessCard } from './environment.js';
+import { pageHead, section, stats, table, loading, errorBox, modal, field, toast, toastErr, confirmDialog, empty, menuButton } from '../ui.js';
+import { accessSection } from './environment.js';
 
-// Labels for the server's credential catalog (GET /credential-profiles → credentials).
+// Labels for the server's credential catalog (GET /credential-profiles → credentials): name, what uses it or how to get it, placeholder.
 const NAMES = {
   'anthropic-api-key': ['Anthropic', 'Claude Code, OpenCode', 'sk-ant-…'], 'openai-api-key': ['OpenAI', 'Codex, OpenCode', 'sk-…'],
   'openrouter-api-key': ['OpenRouter', 'OpenCode and others', 'sk-or-…'], 'llmgateway-api-key': ['LLM Gateway', '', ''],
@@ -18,164 +18,184 @@ const NAMES = {
   'claude-bedrock': ['Claude on Amazon Bedrock', 'Region, then a Bedrock API key (ABSK…) or IAM access keys.', 'ABSK… or secret access key'],
   'codex-bedrock': ['Codex on Amazon Bedrock', 'Region, then a Bedrock API key (ABSK…) or IAM access keys.', 'ABSK… or secret access key'],
 };
+const KINDS = { 'api-key': ['API keys', 'API key'], 'sign-in': ['Subscriptions', 'Subscription'], bedrock: ['Amazon Bedrock', 'Bedrock'] };
 const FALLBACK = Object.keys(NAMES).map((id) => ({ id, kind: id.endsWith('-api-key') ? 'api-key' : id.endsWith('-bedrock') ? 'bedrock' : 'sign-in' }));
 const nameOf = (id) => NAMES[id]?.[0] || id;
+const compact = (n) => (n == null ? '—' : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n));
 
 export default async function (ctx) {
   ctx.title('AI credentials');
-  const root = h('div', loading());
-  ctx.root.append(pageHead({
-    title: 'AI credentials',
-    lede: 'Keys the coding agents in your sandboxes use. With the proxy on, sandboxes only get placeholders and the server adds the real key to each request.',
-  }), root);
-  let profiles = [], pid = null, catalog = FALLBACK, blocking = [], defaults = null;
-  const members = {}; // org id → members, for the "Who can use this profile" panel
+  const head = h('div'), root = h('div', loading());
+  ctx.root.append(head, root);
+  let profiles = null, prof = null, pid = null, catalog = FALLBACK, last = null;
+  const members = {}; // org id → members, for "Who can use this profile"
+  drawHead();
 
   async function load() {
     try {
       const [p, proxy, usage, envs, st, cat] = await Promise.allSettled([api.get('/credential-profiles'), api.get('/ai-proxy'), api.get('/ai-usage', { days: 30 }), api.get('/environments'),
         api.get('/account-settings'), api.get('/provider-models')]);
-      defaults = st.value && cat.value ? { settings: st.value.agentDefaults || {}, providers: cat.value.providers || [] } : null;
       if (p.status === 'rejected') throw p.reason;
       profiles = p.value.profiles || [];
       if (p.value.credentials?.length) catalog = p.value.credentials;
-      blocking = (envs.value?.environments || []).filter((e) => !(e.effective?.passAgentsCredentials ?? e.passAgentsCredentials));
-      if (!profiles.find((x) => x.id === pid)) pid = (profiles.find((x) => x.isDefault) || profiles[0])?.id;
-      const org = profiles.find((x) => x.id === pid)?.owner;
+      prof = profiles.find((x) => x.id === pid) || profiles.find((x) => x.isDefault) || profiles[0] || null;
+      pid = prof?.id;
+      const org = prof?.owner;
       if (org?.kind === 'org' && !members[org.id]) members[org.id] = await api.get(`/orgs/${encodeURIComponent(org.id)}/members`).then((x) => x.members || [], () => []);
-      draw(proxy.value, proxy.reason, usage.value);
-    } catch (e) { root.replaceChildren(errorBox(e, load)); }
+      last = {
+        proxy: proxy.value, proxyErr: proxy.reason, usage: usage.value,
+        blocking: (envs.value?.environments || []).filter((e) => !(e.effective?.passAgentsCredentials ?? e.passAgentsCredentials)),
+        defaults: st.value && cat.value ? { settings: st.value.agentDefaults || {}, providers: cat.value.providers || [] } : null,
+      };
+      draw();
+    } catch (e) { if (!last) root.replaceChildren(errorBox(e, load)); else { toastErr(e); draw(); } }
+  }
+  // Run a change, say so, and draw what the server has now: a control that did not save goes back.
+  const act = (p, msg) => p.then(() => { if (msg) toast(msg); return load(); }, (e) => { toastErr(e); return load(); });
+  const canManage = () => prof?.canManage !== false;
+  const label = (p) => `${p.name}${p.isDefault && p.name !== 'default' ? ' (default)' : ''}${p.owner?.kind === 'org' ? ` · ${p.owner.name}` : ''}`;
+
+  function drawHead() {
+    const pbase = prof ? `/credential-profiles/${encodeURIComponent(prof.id)}` : '';
+    head.replaceChildren(pageHead({ title: 'AI credentials', actions: [
+      prof && canManage() ? btn('Add credential', { kind: 'primary', onClick: () => setKey(pbase), attrs: { 'data-create': '' } }) : null,
+      menuButton([
+        { label: 'New profile…', onClick: newProfile },
+        prof && !prof.isDefault && canManage() ? { label: `Make ${prof.name} the default`, onClick: () => act(api.put(pbase, { isDefault: true }), `${prof.name} is the default now`) } : null,
+        '-', prof && !prof.isDefault && canManage() ? { label: `Delete ${prof.name}…`, danger: true, onClick: async () => {
+          if (await confirmDialog({ title: `Delete profile ${prof.name}?`, desc: 'Its keys are deleted. Environments that use it get none of them.', confirm: 'Delete', danger: true })) act(api.del(pbase), 'Profile deleted');
+        } } : null,
+      ], { kind: '', title: 'Profile actions' })] }));
   }
 
-  function draw(proxy, proxyErr, usage) {
-    const prof = profiles.find((x) => x.id === pid);
-    const connected = new Set(prof?.connected || []);
+  function draw() {
+    const { proxy, proxyErr, usage, blocking, defaults } = last;
     const pbase = prof ? `/credential-profiles/${encodeURIComponent(prof.id)}` : '';
-    const canManage = prof?.canManage !== false;
+    const custom = prof?.customApis || [], own = catalog.filter((c) => connected(c.id));
+    const focus = root.contains(document.activeElement) ? document.activeElement.name : '';
+    drawHead();
+    root.replaceChildren(...[
+      blocking.length ? h('div.notice', icon('info'), h('div', 'Agents get none of these keys in sandboxes of ',
+        blocking.map((e, i) => [i ? ', ' : '', h('a', { href: `/environments/${encodeURIComponent(e.id)}` }, e.name)]), `. ${blocking.length === 1 ? 'This environment does' : 'These environments do'} not pass AI credentials.`)) : null,
+      profiles.length > 1 ? h('div.toolbar', h('label', { for: 'profile' }, 'Profile'), h('select.select#profile', { name: 'profile', onchange: (e) => { pid = e.target.value; load(); } },
+        profiles.map((p) => h('option', { value: p.id, selected: p.id === pid }, label(p))))) : null,
+      !prof ? empty({ title: 'No credential profile yet', text: 'A profile holds the provider keys that agents in your sandboxes use.', action: btn('New profile…', { kind: 'primary', onClick: newProfile }) }) : h('div',
+        section({ title: 'Providers', count: own.length || null, body: !own.length ? empty({ title: 'No provider connected yet', text: 'Add an API key or a subscription, for example Claude or ChatGPT. Agents in your sandboxes then use it.',
+          action: canManage() ? btn('Add credential', { kind: 'primary', onClick: () => setKey(pbase) }) : null }) : table({ rows: own, cols: [
+          { label: 'Name', render: (c) => [h('span.primary-cell', nameOf(c.id)), c.kind === 'api-key' && NAMES[c.id]?.[1] ? h('span.sub', `For ${NAMES[c.id][1]}`) : null] },
+          { label: 'Type', render: (c) => h('span.muted', KINDS[c.kind]?.[1] || c.kind) },
+          { label: 'Account', cls: 'wrap', render: (c) => { const l = accounts(c.id), a = l.find((x) => x.active); return a ? [h('code', { style: { overflowWrap: 'anywhere' } }, a.label), l.length > 1 ? h('span.sub', `${l.length - 1} more saved`) : null] : null; } },
+          { label: '', cls: 'act', render: (c) => (canManage() ? menuButton(() => credMenu(pbase, c), { title: `Actions for ${nameOf(c.id)}` }) : null) },
+        ] }) }),
+        section({ title: 'Custom APIs', actions: canManage() ? btn('Add custom API…', { size: 'sm', onClick: () => customApi(pbase) }) : null,
+          hint: ['Any other API key. Sandboxes get it as ', h('code', 'NAME'), ' and ', h('code', 'NAME_BASE_URL'), '.'],
+          body: custom.length ? table({ rows: custom, cols: [
+            { label: 'Variable', render: (n) => h('code.primary-cell', n) },
+            { label: '', cls: 'act', render: (n) => (canManage() ? menuButton([{ label: 'Remove…', danger: true, onClick: async () => {
+              if (await confirmDialog({ title: `Remove ${n}?`, desc: 'Sandboxes with this profile no longer get it.', confirm: 'Remove', danger: true })) act(api.del(`${pbase}/custom-apis/${encodeURIComponent(n)}`), 'Removed');
+            } }], { title: `Actions for ${n}` }) : null) },
+          ] }) : null }),
+        prof.owner?.kind === 'org' ? accessSection({ what: 'profile', orgName: prof.owner.name || 'the organization', access: prof.access, members: members[prof.owner.id], canEdit: canManage(),
+          save: async (access) => { await api.put(pbase, { access }); toast('Access saved'); load(); } }) : null),
+      h('div', { style: { marginTop: '32px' } },
+        defaults ? defaultsSection(defaults) : null,
+        section({ title: 'Credentials proxy', count: proxy?.enabled && proxy.enabledAt ? `on since ${ago(proxy.enabledAt)}` : null, body: proxy ? h('div.form',
+          check('proxy', 'Keep real keys out of sandboxes', 'Sandboxes get placeholders. The server adds the real key to each request, so you can block one sandbox without new keys.', !!proxy.enabled, false,
+            (on) => act(api.put('/ai-proxy', { enabled: on }), `Proxy ${on ? 'on' : 'off'}`)),
+          proxy.proxyUrl ? h('div.field', h('span.label', 'Proxy URL'), h('code', { style: { overflowWrap: 'anywhere' } }, proxy.proxyUrl)) : null)
+          : h('p.faint', proxyErr && !isMissing(proxyErr) ? 'The server did not answer. Load the page again.' : 'Not available on this server.') }),
+        usageSection(usage)),
+    ].filter(Boolean));
+    if (focus) root.querySelector(`[name="${focus}"]`)?.focus();
+  }
 
-    const profileBar = h('div.row.wrap', { style: { marginBottom: '16px' } },
-      profiles.length > 1 ? h('select.select', { 'aria-label': 'Credential profile', style: { width: 'auto' }, onchange: (e) => { pid = e.target.value; load(); } },
-        profiles.map((p) => h('option', { value: p.id, selected: p.id === pid }, `${p.name}${p.isDefault ? ' (default)' : ''}${p.owner?.kind === 'org' ? ` · ${p.owner.name}` : ''}`))) : prof ? h('span.muted', 'Profile: ', h('b', prof.name)) : null,
-      btn('New profile', { size: 'sm', ico: 'plus', onClick: newProfile }),
-      prof && !prof.isDefault && canManage ? btn('Make default', { size: 'sm', onClick: () => api.put(pbase, { isDefault: true }).then(load, toastErr) }) : null,
-      prof && !prof.isDefault && canManage ? btn('Delete profile', { size: 'sm', kind: 'danger', onClick: async () => {
-        if (await confirmDialog({ title: `Delete profile ${prof.name}?`, confirm: 'Delete', danger: true })) api.del(pbase).then(load, toastErr);
-      } }) : null);
+  const connected = (id) => (prof?.connected || []).includes(id);
+  const accounts = (id) => prof?.accounts?.[id] || [];
+  const check = (name, title, desc, on, disabled, onChange) => h('label.check', h('input', { type: 'checkbox', name, checked: on, disabled, onchange: (e) => onChange(e.target.checked) }), h('div', h('div.t', title), h('div.d', desc)));
 
-    const credTable = (rows) => table({
-      rows,
-      cols: [
-        { label: 'Provider', render: (c) => h('div.stack.tight', { style: { gap: 0 } }, h('b', nameOf(c.id)), NAMES[c.id]?.[1] && c.kind === 'api-key' ? h('span.faint.small', NAMES[c.id][1]) : null,
-          c.getUrl && !connected.has(c.id) ? h('a.small', { href: c.getUrl, target: '_blank', rel: 'noopener' }, c.kind === 'api-key' ? 'Get a key ↗' : 'Get access ↗') : null) },
-        { label: 'Status', render: (c) => connected.has(c.id) ? stateChip('active', 'connected') : h('span.chip.plain', 'not set') },
-        { label: 'Account', cls: 'hide-xs', render: (c) => accountCell(prof, pbase, c.id, canManage) },
-        { label: h('span.sr-only', 'Actions'), cls: 'act', render: (c) => canManage ? h('div.row.end',
-          btn(connected.has(c.id) ? 'Replace' : c.kind === 'api-key' ? 'Set key' : 'Connect', { size: 'sm', onClick: () => setKey(pbase, c) }),
-          connected.has(c.id) ? btn('', { size: 'sm', kind: 'ghost', ico: 'trash', title: `Remove ${nameOf(c.id)}`, onClick: async () => {
-            if (await confirmDialog({ title: `Remove ${nameOf(c.id)}?`, desc: 'Removes every saved account of it. Agents in sandboxes using this profile lose access at their next request.', confirm: 'Remove', danger: true }))
-              api.del(`${pbase}/keys/${c.id}`).then(() => { toast('Removed'); load(); }, toastErr);
-          } }) : null) : null },
-      ],
-    });
-    const noProfile = empty({ ico: 'sparkles', title: 'No credential profile', text: 'Create one to store provider keys.' });
-    const keys = prof ? credTable(catalog.filter((c) => c.kind === 'api-key')) : noProfile;
-    const signIns = prof ? credTable(catalog.filter((c) => c.kind !== 'api-key')) : null;
-    const custom = prof?.customApis || [];
-
-    const proxyCard = card({
-      title: 'Credentials proxy',
-      body: proxyErr && isMissing(proxyErr) ? h('p.faint', 'Not available on this server.') : proxy ? h('div.stack',
-        h('label.check', h('input', { type: 'checkbox', checked: !!proxy.enabled, onchange: (e) => api.put('/ai-proxy', { enabled: e.target.checked }).then(() => { toast(`Proxy ${e.target.checked ? 'on' : 'off'}`); load(); }, toastErr) }),
-          h('div', h('div.t', 'Keep real keys out of sandboxes'), h('div.d', 'Sandboxes get per-sandbox placeholder tokens; the server swaps in the key on the way out. Revoke a sandbox without rotating keys.'))),
-        proxy.proxyUrl ? h('div.field', h('span.label', 'Proxy URL'), h('code.small', proxy.proxyUrl)) : null,
-        proxy.enabledAt ? h('p.small.faint', `On since ${ago(proxy.enabledAt)}`) : null) : h('p.faint', 'Unavailable.'),
-    });
-
-    const t = usage?.totals;
-    const usageCard = card({
-      title: 'Usage', sub: 'Last 30 days, through the proxy',
-      body: t ? h('div.stack',
-        h('div.grid.cols-2', { style: { gap: '8px' } },
-          h('div.stat', { style: { padding: 0 } }, h('span.k', 'Requests'), h('span.v', num(t.requests)), t.errors ? h('span.d', `${num(t.errors)} errors`) : null),
-          h('div.stat', { style: { padding: 0 } }, h('span.k', 'Tokens'), h('span.v', compact((t.inputTokens || 0) + (t.outputTokens || 0))), h('span.d', `${compact(t.inputTokens)} in · ${compact(t.outputTokens)} out`))),
-        (usage.sandboxes || []).length ? h('div.stack.tight', h('span.small.muted', 'Top sandboxes'),
-          [...usage.sandboxes].sort((a, b) => (b.totals?.requests || 0) - (a.totals?.requests || 0)).slice(0, 5).map((s) =>
-            h('div.row.between.small', h('a.truncate', { href: `/sandboxes/${s.sandboxId}` }, s.name || s.sandboxId), h('span.faint', `${num(s.totals?.requests)} req`)))) : null)
-        : h('p.faint', 'No proxied requests yet.'),
-    });
-
-    const warn = blocking.length ? h('div.notice.warn', { style: { marginBottom: '16px' } }, icon('alert'), h('div',
-      blocking.length === 1 ? 'The environment ' : 'The environments ', blocking.map((e, i) => [i ? ', ' : '', h('a', { href: `/environments/${encodeURIComponent(e.id)}` }, e.name)]),
-      ` ${blocking.length === 1 ? 'does' : 'do'} not pass AI credentials, so agents in ${blocking.length === 1 ? 'its' : 'their'} sandboxes get none of these keys.`)) : null;
-    root.replaceChildren(...[profileBar, warn].filter(Boolean), h('div.grid.side',
-      h('div.stack.loose',
-        card({ title: 'Provider keys', sub: prof ? `Profile ${prof.name}${prof.owner?.kind === 'org' ? ` (${prof.owner.name})` : ''}` : null, flush: true, body: keys }),
-        signIns ? card({ title: 'Subscriptions and sign-ins', sub: 'Use a Claude, ChatGPT, Kimi, Vibe or Grok plan instead of pay-as-you-go keys.', flush: true, body: signIns }) : null,
-        prof ? card({ title: 'Custom APIs', sub: 'Any other API key, exported as NAME and NAME_BASE_URL in sandboxes.', flush: true,
-          actions: canManage ? btn('Add', { size: 'sm', ico: 'plus', onClick: () => customApi(pbase) }) : null,
-          body: table({ rows: custom, emptyEl: h('div.card-body.faint', 'None.'), cols: [
-            { label: 'Variable', render: (n) => h('code', n) },
-            { label: h('span.sr-only', 'Actions'), cls: 'act', render: (n) => canManage ? btn('', { size: 'sm', kind: 'ghost', ico: 'trash', title: `Remove ${n}`, onClick: () => api.del(`${pbase}/custom-apis/${encodeURIComponent(n)}`).then(load, toastErr) }) : null },
-          ] }) }) : null),
-      h('div.stack.loose',
-        prof?.owner?.kind === 'org' ? accessCard({ what: 'profile', orgName: prof.owner.name || 'the organization', access: prof.access, members: members[prof.owner.id], canEdit: canManage,
-          save: async (access) => { await api.put(pbase, { access }); toast('Access saved'); load(); } }) : null,
-        defaults ? defaultsCard(defaults) : null, proxyCard, usageCard)));
+  // Replace, switch between saved accounts, forget one, or remove the credential.
+  function credMenu(pbase, c) {
+    const list = accounts(c.id), named = (x) => x.label || x.id;
+    return [
+      { label: 'Replace…', onClick: () => setKey(pbase, c) },
+      ...(list.length < 2 ? [] : ['-', { header: 'Account to use' },
+        ...list.map((x) => ({ label: named(x), checked: !!x.active, onClick: () => !x.active && act(api.put(`${pbase}/accounts/${c.id}/${encodeURIComponent(x.id)}/active`, {}), `Using ${named(x)}`) }))]),
+      '-',
+      ...(list.length < 2 ? [] : list.filter((x) => !x.active).map((x) => ({ label: `Forget ${named(x)}…`, danger: true, onClick: async () => {
+        if (await confirmDialog({ title: `Forget ${named(x)}?`, desc: `The saved ${nameOf(c.id)} account is deleted.`, confirm: 'Forget', danger: true })) act(api.del(`${pbase}/accounts/${c.id}/${encodeURIComponent(x.id)}`));
+      } }))),
+      { label: 'Remove…', danger: true, onClick: async () => {
+        if (await confirmDialog({ title: `Remove ${nameOf(c.id)}?`, desc: 'Removes every saved account of it. Agents in sandboxes using this profile lose access at their next request.', confirm: 'Remove', danger: true })) act(api.del(`${pbase}/keys/${c.id}`), 'Removed');
+      } },
+    ];
   }
 
   // Default harness, model and fast mode for prompts that name none (PATCH /account-settings).
-  function defaultsCard({ settings, providers }) {
-    const save = (agentDefaults, msg) => api.patch('/account-settings', { agentDefaults }).then(() => { toast(msg); load(); }, toastErr);
+  function defaultsSection({ settings, providers }) {
+    const save = (agentDefaults, msg) => act(api.patch('/account-settings', { agentDefaults }), msg);
     const prov = providers.find((x) => x.provider === settings.provider);
-    const shownProv = prov || providers.find((x) => x.provider === 'claude') || providers[0];
-    const model = shownProv?.models?.find((m) => m.id === (settings.model || shownProv.defaultModel));
-    const provSel = h('select.select', { onchange: (e) => save({ provider: e.target.value || null }, 'Default harness saved') },
-      h('option', { value: '' }, `Automatic${shownProv && !prov ? ` (${shownProv.name || shownProv.provider})` : ''}`),
-      providers.map((x) => h('option', { value: x.provider, selected: x.provider === settings.provider }, `${x.name || x.provider}${x.configured ? '' : ' · no key'}`)));
-    const modelSel = h('select.select', { onchange: (e) => save({ model: e.target.value || null }, 'Default model saved') },
-      h('option', { value: '' }, `Harness default${shownProv?.defaultModel ? ` (${shownProv.defaultModel})` : ''}`),
-      (shownProv?.models || []).map((m) => h('option', { value: m.id, selected: m.id === settings.model }, m.name || m.id)));
-    const fast = h('label.check', h('input', { type: 'checkbox', checked: !!settings.fast, disabled: model && !model.fastMode, onchange: (e) => save({ fast: e.target.checked }, `Fast mode ${e.target.checked ? 'on' : 'off'}`) }),
-      h('div', h('div.t', 'Fast mode'), h('div.d', model && !model.fastMode ? `${model.name || model.id} has no fast mode.` : 'Faster output where the model supports it.')));
-    return card({ title: 'Agent defaults', sub: 'Used when a prompt names no harness or model.', body: h('div.stack', field('Harness', provSel), field('Model', modelSel), fast) });
+    const shown = prov || providers.find((x) => x.provider === 'claude') || providers[0];
+    const model = shown?.models?.find((m) => m.id === (settings.model || shown.defaultModel));
+    return section({ title: 'Agent defaults', hint: 'For prompts that name no agent or model.', body: h('div.form', h('div.fields',
+      field('Agent', h('select.select', { name: 'agent', onchange: (e) => save({ provider: e.target.value || null }, 'Default agent saved') },
+        h('option', { value: '' }, `Automatic${shown && !prov ? ` (${shown.name || shown.provider})` : ''}`),
+        providers.map((x) => h('option', { value: x.provider, selected: x.provider === settings.provider }, `${x.name || x.provider}${x.configured ? '' : ' · no key'}`)))),
+      field('Model', h('select.select', { name: 'model', onchange: (e) => save({ model: e.target.value || null }, 'Default model saved') },
+        h('option', { value: '' }, `Agent’s default${shown?.defaultModel ? ` (${shown.defaultModel})` : ''}`),
+        (shown?.models || []).map((m) => h('option', { value: m.id, selected: m.id === settings.model }, m.name || m.id))))),
+    check('fast', 'Fast mode', model && !model.fastMode ? `${model.name || model.id} has no fast mode.` : 'Faster output where the model supports it.', !!settings.fast, !!model && !model.fastMode,
+      (on) => save({ fast: on }, `Fast mode ${on ? 'on' : 'off'}`))) });
   }
 
+  function usageSection(usage) {
+    const t = usage?.totals, top = [...(usage?.sandboxes || [])].sort((a, b) => (b.totals?.requests || 0) - (a.totals?.requests || 0)).slice(0, 5);
+    return section({ title: 'Usage', count: 'last 30 days, through the proxy', body: t ? [
+      stats([
+        { label: 'Requests', value: num(t.requests), hint: t.errors ? `${num(t.errors)} failed` : null },
+        { label: 'Input tokens', value: compact(t.inputTokens) }, { label: 'Output tokens', value: compact(t.outputTokens) },
+      ]),
+      top.length ? h('div', { style: { marginTop: '16px' } }, table({ rows: top, cols: [
+        { label: 'Busiest sandboxes', render: (s) => h('a.primary-cell', { href: `/sandboxes/${s.sandboxId}` }, s.name || s.sandboxId) },
+        { label: 'Requests', cls: 'num', render: (s) => num(s.totals?.requests) },
+      ] })) : null] : h('p.faint', 'No requests through the proxy yet.') });
+  }
+
+  // Set or replace a credential. Without c the dialog asks for the provider first.
   function setKey(pbase, c) {
-    const [name, hint, ph] = NAMES[c.id] || [c.id, '', ''];
-    const isKey = c.kind === 'api-key', isJSON = c.id === 'chatgpt-subscription';
-    const v = isJSON ? h('textarea.textarea.mono', { rows: 5, placeholder: ph, spellcheck: 'false' }) : h('input.input.mono', { type: 'password', placeholder: ph, autocomplete: 'off', spellcheck: 'false' });
-    const region = c.kind === 'bedrock' ? h('input.input.mono', { placeholder: 'us-east-1' }) : null;
-    const akid = c.kind === 'bedrock' ? h('input.input.mono', { placeholder: 'AKIA…', autocomplete: 'off', spellcheck: 'false' }) : null;
-    const stok = c.kind === 'bedrock' ? h('input.input.mono', { type: 'password', autocomplete: 'off', spellcheck: 'false' }) : null;
-    const label = h('input.input', { placeholder: 'e.g. work account', maxlength: 64 });
-    const keep = h('input', { type: 'checkbox' });
-    modal({ title: name, submit: true, desc: 'Stored encrypted on the server. It is never shown again.',
-      body: h('div.stack', !isKey && hint ? h('p.small.muted', hint) : null, field(isKey ? 'Key' : 'Token', v), region ? field('Region', region) : null,
-        akid ? field('Access key id', akid, 'IAM access keys only. Leave empty for a Bedrock API key; the token above is then the secret access key.') : null,
+    const pick = c ? null : h('select.select', Object.entries(KINDS).map(([kind, [group]]) => { const l = catalog.filter((x) => x.kind === kind); return l.length ? h('optgroup', { label: group }, l.map((x) => h('option', { value: x.id }, nameOf(x.id)))) : null; }));
+    const label = h('input.input', { placeholder: 'work account', maxlength: 64 });
+    const form = h('div.stack', { style: { gap: '16px' } });
+    let v, region, akid, stok, keep;
+    function draw() {
+      const [name, hint, ph] = NAMES[c.id] || [c.id, '', ''], isKey = c.kind === 'api-key', bedrock = c.kind === 'bedrock';
+      const text = (opts) => h('input.input.mono', { autocomplete: 'off', spellcheck: 'false', ...opts });
+      v = c.id === 'chatgpt-subscription' ? h('textarea.textarea.mono', { rows: 5, placeholder: ph, spellcheck: 'false' }) : text({ type: 'password', placeholder: ph });
+      region = bedrock ? text({ placeholder: 'us-east-1' }) : null;
+      akid = bedrock ? text({ placeholder: 'AKIA…' }) : null;
+      stok = bedrock ? text({ type: 'password' }) : null;
+      keep = h('input', { type: 'checkbox' });
+      form.replaceChildren(...[
+        pick ? field('Provider', pick) : null,
+        region ? field('Region', region) : null,
+        field(isKey ? 'Key' : 'Token', v, [isKey ? null : [hint.split('`').map((t, i) => (i % 2 ? h('code', t) : t)), ' '], c.getUrl ? h('a', { href: c.getUrl, target: '_blank', rel: 'noopener' }, isKey ? 'Get a key ↗' : `About ${name} ↗`) : null]),
+        akid ? field('Access key id', akid, 'Only for IAM access keys: the token above is then the secret access key. Leave empty for a Bedrock API key.') : null,
         stok ? field('Session token', stok, 'Optional, for temporary IAM credentials.') : null,
         field('Label', label, 'Optional. Tells saved accounts apart.'),
         connected(c.id) ? h('label.check', keep, h('div', h('div.t', 'Keep the current one as a backup account'), h('div.d', 'Switch back to it later without pasting it again.'))) : null,
-        c.getUrl ? h('p.small', h('a', { href: c.getUrl, target: '_blank', rel: 'noopener' }, isKey ? `Get a ${name} key ↗` : `About ${name} ↗`)) : null),
+      ].filter(Boolean));
+    }
+    const cred = () => catalog.find((x) => x.id === pick.value);
+    if (pick) { pick.value = (catalog.find((x) => !connected(x.id)) || catalog[0]).id; c = cred(); pick.addEventListener('change', () => { c = cred(); draw(); pick.focus(); }); }
+    draw();
+    modal({ title: pick ? 'Add credential' : `Replace ${nameOf(c.id)}`, submit: true, desc: 'Stored encrypted on the server. It is never shown again.', body: form,
       actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Save', kind: 'primary', submit: true, onClick: async () => {
-        if (!v.value.trim()) throw new Error(isKey ? 'Paste the key.' : 'Paste the token.');
+        const isKey = c.kind === 'api-key';
         if (region && !region.value.trim()) throw new Error('Enter the Bedrock region.');
+        if (!v.value.trim()) throw new Error(isKey ? 'Paste the key.' : 'Paste the token.');
         await api.put(`${pbase}/${isKey ? 'keys' : 'sign-ins'}/${c.id}`, { value: v.value.trim(), keepCurrent: keep.checked || undefined, label: label.value.trim() || undefined, region: region?.value.trim() || undefined,
           accessKeyId: akid?.value.trim() || undefined, sessionToken: stok?.value.trim() || undefined });
-        toast(`${name} saved`); load();
+        toast(`${nameOf(c.id)} saved`); load();
       } }] });
-  }
-  const connected = (id) => (profiles.find((x) => x.id === pid)?.connected || []).includes(id);
-  // Several saved accounts for one credential: pick the active one or drop one.
-  function accountCell(prof, pbase, id, canManage) {
-    const list = prof.accounts?.[id] || [];
-    const a = list.find((x) => x.active);
-    if (list.length < 2 || !canManage) return a ? h('code.small', a.label) : h('span.faint', '—');
-    return h('div.row', { style: { gap: '4px' } }, h('code.small.truncate', a?.label || '—'), menuButton(() => [
-      { header: 'Switch account' },
-      ...list.map((x) => ({ label: `${x.label || x.id}${x.active ? '  ✓' : ''}`, onClick: () => !x.active && api.put(`${pbase}/accounts/${id}/${encodeURIComponent(x.id)}/active`, {}).then(() => { toast(`Using ${x.label || x.id}`); load(); }, toastErr) })),
-      '-',
-      ...list.filter((x) => !x.active).map((x) => ({ label: `Forget ${x.label || x.id}`, ico: 'trash', danger: true, onClick: () => api.del(`${pbase}/accounts/${id}/${encodeURIComponent(x.id)}`).then(load, toastErr) })),
-    ], { title: `Accounts for ${nameOf(id)}` }));
   }
   function customApi(pbase) {
     const n = h('input.input.mono', { placeholder: 'ACME_API_KEY' });
@@ -189,10 +209,10 @@ export default async function (ctx) {
   }
   function newProfile() {
     const n = h('input.input', { placeholder: 'team-claude' });
-    const copyFrom = h('select.select', h('option', { value: '' }, 'Start empty'), profiles.map((p) => h('option', { value: p.id }, `Copy ${p.name}`)));
-    const org = ctx.session.orgs.filter((o) => o.type === 'org');
-    const owner = org.length ? h('select.select', h('option', { value: '' }, 'Personal'), org.map((o) => h('option', { value: o.id, selected: o.id === ctx.session.view?.id }, o.name))) : null;
-    modal({ title: 'New credential profile', submit: true, desc: 'Profiles let environments use different keys, e.g. a team key for org sandboxes.',
+    const copyFrom = h('select.select', h('option', { value: '' }, 'Start empty'), (profiles || []).map((p) => h('option', { value: p.id }, `Copy ${p.name}`)));
+    const orgs = ctx.session.orgs.filter((o) => o.type === 'org');
+    const owner = orgs.length ? h('select.select', h('option', { value: '' }, 'Personal'), orgs.map((o) => h('option', { value: o.id, selected: o.id === ctx.session.view?.id }, o.name))) : null;
+    modal({ title: 'New credential profile', submit: true, desc: 'Environments can use different profiles, for example a team key for the sandboxes of an organization.',
       body: h('div.stack', field('Name', n), field('Start from', copyFrom), owner ? field('Owner', owner) : null),
       actions: [{ label: 'Cancel', onClick: () => true }, { label: 'Create', kind: 'primary', submit: true, onClick: async () => {
         const r = await api.post('/credential-profiles', { name: n.value.trim(), copyFrom: copyFrom.value || undefined, org: owner?.value || undefined });
@@ -202,5 +222,3 @@ export default async function (ctx) {
 
   await load();
 }
-
-function compact(n) { return n == null ? '—' : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n); }
