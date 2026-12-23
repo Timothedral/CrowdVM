@@ -219,7 +219,9 @@ func assess(c proto.Capacity, used proto.Usage, sz api.SizeSpec, ll *liveLoad) (
 // could place right now: each usable node is filled with that size by the
 // same checks pickNode runs (reservations, then a host short of memory) for
 // a request without placement rules. An estimate for agents deciding how
-// much work to send out: other users start sandboxes too.
+// much work to send out: other users start sandboxes too. So a hot node
+// counts for nothing, though a sandbox that fits nowhere else still starts
+// there: extra work would be slow on it, and slow its owner down.
 func (s *Server) fitsNow() map[string]int {
 	out := map[string]int{}
 	for _, sz := range api.Sizes {
@@ -242,7 +244,7 @@ func (s *Server) fitsNow() map[string]int {
 		for _, sz := range api.Sizes {
 			used := reserved[n.ID]
 			for {
-				if _, _, why := assess(n.capacity(true), used, sz, ll); why != "" {
+				if _, hot, why := assess(n.capacity(true), used, sz, ll); why != "" || hot {
 					break
 				}
 				out[sz.Name]++

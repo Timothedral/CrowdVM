@@ -170,8 +170,8 @@ crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow}'
 ```
 
 - `fitsNow` is how many sandboxes of that size you can start right now: free room on
-  the pool's nodes, capped by your account limits. It is an estimate; others start
-  sandboxes too. The text form is `crowdvm limits` (`large (3 fit now)`).
+  the pool's nodes that are not overloaded, capped by your account limits. It is an
+  estimate; others start sandboxes too. The text form is `crowdvm limits` (`large (3 fit now)`).
 - Send out at most `fitsNow` pieces. If the size you want fits 0, a smaller one may
   fit. If every size fits 0, run everything locally.
 - Start each with `--fail-fast` (`new`, `fork`, `run`, `resume`). On

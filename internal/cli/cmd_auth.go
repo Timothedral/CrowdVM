@@ -568,9 +568,10 @@ func (a *App) limitsCmd() *cobra.Command {
 		Short: "Show start limits, active sandboxes and credits",
 		Long: `Show start limits, active sandboxes, credits and the sizes you can start.
 "N fit now" per size is how many sandboxes of that size you could start right
-now: free room in the pool, capped by your account limits. It is an estimate
-(others start sandboxes too); --json has it as machineTypes[].fitsNow. Start
-with --fail-fast to learn at once when there is no room after all.`,
+now: free room in the pool, without overloaded nodes, capped by your account
+limits. It is an estimate (others start sandboxes too); --json has it as
+machineTypes[].fitsNow. Start with --fail-fast to learn at once when there is
+no room after all.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()

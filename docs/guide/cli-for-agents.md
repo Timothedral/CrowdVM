@@ -169,7 +169,8 @@ crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow}'
 `fitsNow` is how many sandboxes of that size the caller can start right now: free room
 on online, unpaused nodes (by the same checks the scheduler runs, including a host
 short of memory), capped by the account's active-sandbox limit, and 0 when starts are
-blocked (credits, rate limit) or the size is not allowed. It is an estimate: others
+blocked (credits, rate limit) or the size is not allowed. An overloaded node counts as
+full, though a sandbox that fits nowhere else still starts there. It is an estimate: others
 start sandboxes too. So send out at most `fitsNow` pieces, start each with
 `--fail-fast`, and run a piece locally when it fails with `no_ready_machine`,
 `limit_reached` or `rate_limited`. Check again before the next batch.

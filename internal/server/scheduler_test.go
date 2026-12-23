@@ -317,6 +317,14 @@ func TestLimitsFitsNow(t *testing.T) {
 	if f := fits(); f["small"] != "4" || f["large"] != "1" || f["xlarge"] != "0" {
 		t.Fatalf("after a large: %v", f)
 	}
+	// A busy host is no place to send extra work to, but still the last resort.
+	n.SetLoad(&proto.HostLoad{CPUBusy: 0.99, MemTotalMiB: 65536, MemAvailMiB: 60000})
+	if f := fits(); f["small"] != "0" {
+		t.Fatalf("hot host: %v", f)
+	}
+	if r := env.Do(key, "POST", "/api/v1/sandboxes", map[string]any{"type": "small", "failFast": true}); r.Status != 202 {
+		t.Fatalf("create on the only node, a hot one: %s", r)
+	}
 	// A host short of memory takes nothing new.
 	n.SetLoad(&proto.HostLoad{CPUBusy: 0.1, MemTotalMiB: 65536, MemAvailMiB: 600})
 	if f := fits(); f["small"] != "0" {
