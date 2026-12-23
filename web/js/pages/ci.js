@@ -1,5 +1,5 @@
 // CI runners: GitHub Actions jobs with runs-on: crowdvm, each in a fresh sandbox. What fails or waits first, then the jobs and repositories.
-import { h, btn, icon, time, duration, num, plural, every, patch } from '../dom.js';
+import { h, btn, icon, time, duration, num, plural, every, patch, webUrl } from '../dom.js';
 import { api } from '../api.js';
 import { pageHead, section, card, facts, stats, status, table, modal, segmented, empty, loading, errorBox, copyable, toast, toastErr, field, checkbox, menuButton, confirmDialog, nameButton } from '../ui.js';
 
@@ -12,7 +12,7 @@ const jobState = (s, title) => { const [kind, text] = JOB[s] || ['', s || 'unkno
 const isActive = (j) => j.state === 'queued' || j.state === 'running';
 const sec = (s) => (s == null || s < 0 ? '—' : duration(s));
 const rich = (s = '') => String(s).split('`').map((p, i) => (i % 2 ? h('code', p) : p)); // `code` in server messages
-const openTab = (url) => window.open(url, '_blank', 'noopener');
+const openTab = (url) => webUrl(url) && window.open(url, '_blank', 'noopener');
 const jobName = (j) => j.jobName || `Job ${j.id}`;
 const SNIPPET = 'runs-on: crowdvm';
 const BREAK = { minWidth: 0, overflowWrap: 'anywhere' };

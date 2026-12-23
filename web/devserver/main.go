@@ -607,9 +607,22 @@ func routes(mux *http.ServeMux) {
 		if v, has := b["displayName"].(string); has {
 			u.Display = v
 		}
-		if v, has := b["email"].(string); has {
+		out := M{}
+		if v, has := b["email"].(string); has && v == "" {
 			u.Email = v
+		} else if has && v != u.Email { // stored once its owner enters the code
+			out["emailPending"] = M{"email": v, "expiresInSeconds": 600}
 		}
+		out["user"] = userJSON(u)
+		ok(w, 200, "user.info", out)
+	}))
+	mux.HandleFunc("POST /auth/me/email/verify", authed(func(w http.ResponseWriter, r *http.Request, u *user) {
+		b := body(r)
+		if str(b, "code") != "123456" {
+			fail(w, 401, "invalid_code", "The code is wrong or expired. Request a new one.")
+			return
+		}
+		u.Email = str(b, "email")
 		ok(w, 200, "user.info", M{"user": userJSON(u)})
 	}))
 	mux.HandleFunc("POST /auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -1054,6 +1067,7 @@ func routes(mux *http.ServeMux) {
 		ok(w, 200, "command.stopped", M{"running": false, "signaled": true})
 	}))
 	mux.HandleFunc("POST /api/v1/sandboxes/{id}/commands", authedStream(runCommand))
+	mux.HandleFunc("GET /api/v1/sandboxes/{id}/commands/{pid}/stream", authedStream(followCommand))
 
 	// files
 	A("GET /sandboxes/{id}/files/list", withSB(func(w http.ResponseWriter, r *http.Request, s *sandbox) {
@@ -1707,12 +1721,20 @@ func runCommand(w http.ResponseWriter, r *http.Request, s *sandbox) {
 	finish := func() {
 		mu.Lock()
 		rec["status"], rec["exitCode"], rec["finishedAt"], rec["out"], rec["err"] = "exited", code, ts(time.Now()), out, errOut
-		rec["stdoutBytes"], rec["stderrBytes"], rec["processId"] = len(out), len(errOut), nil
+		rec["stdoutBytes"], rec["stderrBytes"] = len(out), len(errOut)
 		mu.Unlock()
 	}
 	if b["detached"] == true {
 		rec["mode"], rec["processId"] = "detached", 5000+rand.Intn(4000)
-		go func() { time.Sleep(delay + 2*time.Second); finish() }()
+		go func() {
+			time.Sleep(delay)
+			mu.Lock()
+			killed := rec["status"] == "killed"
+			mu.Unlock()
+			if !killed {
+				finish()
+			}
+		}()
 		ok(w, 200, "command.started", M{"success": true, "processId": rec["processId"], "pid": rec["processId"], "commandId": rec["commandId"], "command": cmd, "startedAt": rec["startedAt"]})
 		return
 	}
@@ -1755,6 +1777,35 @@ func runCommand(w http.ResponseWriter, r *http.Request, s *sandbox) {
 	}
 	finish()
 	send(M{"type": "exit", "exitCode": code, "success": code == 0, "timedOut": false})
+}
+
+// followCommand sends what a detached command wrote, once it ends.
+func followCommand(w http.ResponseWriter, r *http.Request, s *sandbox) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	enc := json.NewEncoder(w)
+	for r.Context().Err() == nil {
+		mu.Lock()
+		for _, c := range s.Commands {
+			if fmt.Sprint(c["processId"]) != r.PathValue("pid") || c["status"] == "running" {
+				continue
+			}
+			exit := M{"type": "exit", "status": "exited", "exitCode": c["exitCode"]}
+			if c["status"] == "killed" {
+				exit["signal"] = "SIGTERM"
+			} else {
+				for _, name := range []string{"stdout", "stderr"} {
+					if text, _ := c[map[string]string{"stdout": "out", "stderr": "err"}[name]].(string); text != "" {
+						enc.Encode(M{"type": name, "data": text, "nextOffset": len(text)})
+					}
+				}
+			}
+			mu.Unlock()
+			enc.Encode(exit)
+			return
+		}
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func fakeShell(cmd, cwd string, s *sandbox) (string, string, int, time.Duration) {

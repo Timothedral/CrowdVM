@@ -81,8 +81,9 @@ export default async function (ctx) {
     const saveEmail = async () => {
       const v = email.value.trim(), n = notify.value.trim();
       if (!v && conns.length === 1 && conns[0].method === 'email') throw new Error('You sign in with email codes only, so you need an address.');
-      if (v !== (me.email || '')) await request('PATCH', '/auth/me', { email: v });
+      const pending = v !== (me.email || '') ? (await request('PATCH', '/auth/me', { email: v })).emailPending : null;
       if (!r.legacy && n !== current) await api.patch('/account-settings', { notifyEmail: n });
+      if (pending) return confirmEmail(pending.email, reload);
       toast('Email saved'); await reload();
     };
     box.replaceChildren(h('div', section({
@@ -103,6 +104,17 @@ export default async function (ctx) {
         field('Email', email, 'You can sign in with a code sent to it. Notices go here too.'),
         r.legacy ? null : field('Another address for notices', notify, 'Optional. For alerts about credits, failed stops and full disks.'),
         h('div.row', btn('Save', { kind: 'primary', type: 'submit', disabled: closed }))) })));
+  }
+  // A new address counts only after its owner enters the code sent to it.
+  function confirmEmail(address, done) {
+    const code = h('input.input.mono', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 12 });
+    modal({ title: 'Confirm your email', desc: `We sent a code to ${address}. It is valid for 10 minutes.`, submit: true, keep: true,
+      body: field('Code', code, 'Until you enter it, your old address stays.'),
+      actions: [{ label: 'Cancel' }, { label: 'Confirm', kind: 'primary', submit: true, onClick: async () => {
+        if (!code.value.trim()) throw new Error('Enter the code from the email.');
+        await request('POST', '/auth/me/email/verify', { email: address, code: code.value.trim() }, { allow401: true });
+        toast('Email saved'); done();
+      } }] });
   }
   function password(change, done) {
     const cur = h('input.input', { type: 'password', autocomplete: 'current-password' });

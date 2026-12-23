@@ -73,12 +73,12 @@ export const auth = {
   approveDevice: (userCode) => request('POST', '/auth/device/approve', { userCode }),
 };
 
-// POST and read an NDJSON stream; onFrame(obj) per line. Resolves when the stream ends.
+// Read an NDJSON stream (GET without a body, else POST); onFrame(obj) per line. Resolves when the stream ends.
 export async function stream(path, body, onFrame, signal) {
   const res = await fetch(v1(path), {
-    method: 'POST', credentials: 'same-origin', signal,
-    headers: { ...headers('POST', body), Accept: 'application/x-ndjson' },
-    body: JSON.stringify(body),
+    method: body ? 'POST' : 'GET', credentials: 'same-origin', signal,
+    headers: { ...headers(body ? 'POST' : 'GET', body), Accept: 'application/x-ndjson' },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401) onUnauthorized();
   if (!res.ok) throw await toError(res);

@@ -65,6 +65,7 @@ function explorer(ctx, root, ops) {
   }
 
   function select(o) {
+    inFlight?.abort();
     selected = o;
     history.replaceState(history.state, '', `${location.pathname}?op=${encodeURIComponent(o.key)}`);
     drawList();
@@ -78,6 +79,8 @@ function explorer(ctx, root, ops) {
   const cur = list.querySelector('[aria-current]'); // scroll the list only, never the page
   if (cur) list.scrollTop = cur.offsetTop - list.clientHeight / 2;
 }
+
+let inFlight = null; // the request that runs: it ends with its operation or page
 
 // One operation: what it is, the form to send it, and the answer.
 function operation(o, ctx) {
@@ -115,6 +118,8 @@ function operation(o, ctx) {
     try { req = build(); } catch (e) { out.replaceChildren(failed(e)); return; }
     if (o.method === 'DELETE' && !(await confirmDialog({ title: 'Send this DELETE?', desc: `DELETE ${req.url.pathname}${req.url.search} runs for real and may delete data.`, confirm: 'Send', danger: true }))) return;
     const mine = ctl = new AbortController();
+    ctx.signal.addEventListener('abort', () => mine.abort(), { signal: mine.signal });
+    inFlight = mine;
     send.textContent = 'Cancel';
     out.replaceChildren(h('div.row.faint', h('span.spinner'), 'Waiting for the server…'));
     const t0 = performance.now();

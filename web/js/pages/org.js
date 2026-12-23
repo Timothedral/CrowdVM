@@ -25,7 +25,7 @@ export default async function (ctx) {
   }
 
   // ---------------- all organizations ----------------
-  const createButtons = () => [btn('Join with a code…', { onClick: joinCode }), btn('New organization…', { kind: 'primary', onClick: create, attrs: { 'data-create': '' } })];
+  const createButtons = () => [btn('Join with a code…', { onClick: joinCode }), btn('New organization…', { kind: 'primary', onClick: create })];
   const orgTable = (orgs, shown) => table({ rows: orgs, onRow: (o) => ctx.setView(o.id), rowLabel: (o) => o.name, cols: [
     { label: 'Name', render: (o) => {
       const here = shown ? o.id === shown.id : o.type === 'personal';
@@ -75,7 +75,7 @@ export default async function (ctx) {
         crumbs: [{ label: 'Organization' }], title: org.name,
         meta: [org.role === 'owner' ? 'You own it' : `You are ${org.role === 'admin' ? 'an admin' : 'a member'}`, org.active && 'the CLI and API keys bill it'],
         actions: [
-          manage && !isMissing(err) ? btn('Invite…', { kind: 'primary', onClick: () => invite(base), attrs: { 'data-create': '' } }) : null,
+          manage && !isMissing(err) ? btn('Invite…', { kind: 'primary', onClick: () => invite(base) }) : null,
           menuButton(isOwner ? [{ label: 'Rename…', onClick: () => rename(base, org) }, { label: 'Transfer ownership…', onClick: () => transfer(base, org, members) },
             '-', { label: 'Delete…', danger: true, onClick: () => remove(base, org, members) }]
             : [{ label: 'Leave…', danger: true, onClick: () => leave(base, org) }], { kind: '', title: `More actions for ${org.name}` }),

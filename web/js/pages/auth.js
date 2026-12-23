@@ -24,7 +24,9 @@ export function gateForm(label, submit, ...fields) {
 
 export default async function (ctx) {
   const signup = ctx.path === '/signup';
-  const next = ctx.query.get('next') || '/sandboxes', q = ctx.query.toString();
+  const next = ctx.query.get('next') || '/sandboxes', keep = new URLSearchParams(ctx.query);
+  if (signup) keep.delete('invite'); // a code for signing up has no use on the other page
+  const q = keep.toString();
   const text = (attrs) => h('input.input', { required: true, autocapitalize: 'none', spellcheck: 'false', ...attrs });
   const user = text({ name: 'username', autocomplete: 'username' });
   const pass = text({ name: 'password', type: 'password', autocomplete: signup ? 'new-password' : 'current-password' });

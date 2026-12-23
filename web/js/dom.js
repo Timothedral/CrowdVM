@@ -10,7 +10,7 @@ export function h(sel, attrs, ...kids) {
   const el = document.createElement((m && m[1]) || 'div');
   if (m && m[2]) for (const p of m[2].match(/[.#][\w-]+/g)) p[0] === '.' ? el.classList.add(p.slice(1)) : (el.id = p.slice(1));
   for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
+    if (v == null || v === false || (k === 'href' && !webUrl(v))) continue;
     if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'class') el.className += (el.className ? ' ' : '') + v;
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
@@ -21,6 +21,11 @@ export function h(sel, attrs, ...kids) {
   }
   append(el, kids);
   return el;
+}
+
+// The address when a click on it only opens a page: no javascript: or data: from a server's or provider's data.
+export function webUrl(u) {
+  try { return /^(https?|mailto|blob):$/.test(new URL(u, location.href).protocol) ? u : null; } catch { return null; }
 }
 
 function append(el, kids) {
@@ -107,6 +112,7 @@ export async function copy(text) {
 
 // Run fn now and every ms while the page is visible, until signal aborts.
 export function every(ms, fn, signal) {
+  if (signal?.aborted) return; // the page was left while it loaded
   let t, stopped = false;
   const tick = async () => {
     if (stopped) return;

@@ -214,7 +214,10 @@ async function logout() {
 }
 
 // A number at the right of a sidebar entry, set by its page (running sandboxes, nodes online).
-export function setNavCount(href, n) { if (shell) { shell.counts[href] = n ? String(n) : ''; drawSidebar(); } }
+export function setNavCount(href, n) {
+  const text = n ? String(n) : '';
+  if (shell && (shell.counts[href] || '') !== text) { shell.counts[href] = text; drawSidebar(); }
+}
 
 // ---------------- router ----------------
 async function render() {
@@ -231,6 +234,7 @@ async function render() {
   for (const [re, m, o = {}] of ROUTES) { const x = re.exec(path); if (x) { match = x; mod = m; opts = o; break; } }
 
   current?.abort();
+  document.querySelector('.menu')?._close?.();
   const ctl = new AbortController();
   current = ctl;
 

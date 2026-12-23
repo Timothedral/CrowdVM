@@ -5,7 +5,7 @@ import { pageHead, section, table, status, loading, errorBox, modal, field, toas
 
 const CANCEL = { label: 'Cancel' };
 const off = (u) => u.suspended || u.disabled;
-const userUrl = (u) => `/admin/users/${encodeURIComponent(u.id)}`;
+const uid = (u) => encodeURIComponent(u.id);
 
 export default async function (ctx) {
   ctx.title('Admin');
@@ -21,16 +21,16 @@ export default async function (ctx) {
     section({ title: 'Stopped sandboxes', body: ret }));
 
   // GET into a box: draw the answer, or an error with a retry.
-  const load = async (box, path, draw) => {
-    try { draw(await api.get(path, undefined, { signal: ctx.signal })); }
-    catch (e) { if (e.name !== 'AbortError') box.replaceChildren(errorBox(e, () => load(box, path, draw))); }
+  const load = async (box, get, draw) => {
+    try { draw(await get()); }
+    catch (e) { if (e.name !== 'AbortError') box.replaceChildren(errorBox(e, () => load(box, get, draw))); }
   };
-  const loadUsers = () => load(users, '/admin/users', (r) => { list = r.users || []; drawUsers(); });
-  const loadCodes = () => load(codes, '/admin/invite-codes', drawCodes);
-  const loadRetention = () => load(ret, '/admin/retention', drawRetention);
+  const loadUsers = () => load(users, () => api.get('/admin/users', undefined, { signal: ctx.signal }), (r) => { list = r.users || []; drawUsers(); });
+  const loadCodes = () => load(codes, () => api.get('/admin/invite-codes', undefined, { signal: ctx.signal }), drawCodes);
+  const loadRetention = () => load(ret, () => api.get('/admin/retention', undefined, { signal: ctx.signal }), drawRetention);
 
   // ---------------- users ----------------
-  const patchUser = (u, body, msg) => api.patch(userUrl(u), body).then(() => { toast(msg); loadUsers(); }, toastErr);
+  const patchUser = (u, body, msg) => api.patch(`/admin/users/${uid(u)}`, body).then(() => { toast(msg); loadUsers(); }, toastErr);
   function drawUsers() {
     if (!list) return;
     toolbar.hidden = list.length < 8;
@@ -78,7 +78,7 @@ export default async function (ctx) {
       actions: [CANCEL, { label: 'Grant', kind: 'primary', submit: true, onClick: async () => {
         const n = Number(amount.value);
         if (!n) throw new Error('Enter a number other than 0.');
-        await api.post(`${userUrl(u)}/credits`, { amount: n, reason: reason.value.trim() || undefined });
+        await api.post(`/admin/users/${uid(u)}/credits`, { amount: n, reason: reason.value.trim() || undefined });
         toast(`${n > 0 ? 'Granted' : 'Removed'} ${num(Math.abs(n), 2)} credits`); loadUsers(); ctx.refreshShell();
       } }] });
   }
@@ -87,7 +87,7 @@ export default async function (ctx) {
     modal({ title: `Set a password for ${u.login}`, submit: true, body: field('New password', pw, 'At least 8 characters. Tell them over a safe channel.'),
       actions: [CANCEL, { label: 'Set password', kind: 'primary', submit: true, onClick: async () => {
         if (pw.value.length < 8) throw new Error('Use at least 8 characters.');
-        await api.patch(userUrl(u), { password: pw.value }); toast('Password set');
+        await api.patch(`/admin/users/${uid(u)}`, { password: pw.value }); toast('Password set');
       } }] });
   }
 
@@ -104,7 +104,7 @@ export default async function (ctx) {
     ['maxTtlSeconds', 'Longest auto-stop, in hours', 'No sandbox runs longer without a restart.', 'hours'],
   ];
   async function limits(u) {
-    const path = `/admin/policies/${encodeURIComponent(u.id)}`, box = h('div', loading()), inputs = {}, sizes = ['small', 'default', 'large', 'xlarge'];
+    const box = h('div', loading()), inputs = {}, sizes = ['small', 'default', 'large', 'xlarge'];
     modal({ title: `Limits for ${u.login}`, wide: true, desc: 'An empty field uses the server default.', body: box,
       actions: [CANCEL, { label: 'Save', kind: 'primary', submit: true, onClick: async () => {
         if (!inputs.maxActive) throw new Error('The limits are not loaded yet.');
@@ -116,9 +116,9 @@ export default async function (ctx) {
         const chosen = sizes.filter((z) => box.querySelector(`input[value=${z}]`).checked);
         if (!chosen.length) throw new Error('Allow at least one size.');
         body.allowedSizes = chosen.length === sizes.length ? null : chosen;
-        await api.put(path, body); toast('Limits saved');
+        await api.put(`/admin/policies/${uid(u)}`, body); toast('Limits saved');
       } }] });
-    const { policy: p } = await api.get(path, undefined, { signal: ctx.signal }).catch((e) => { box.replaceChildren(errorBox(e)); return {}; });
+    const { policy: p } = await api.get(`/admin/policies/${uid(u)}`, undefined, { signal: ctx.signal }).catch((e) => { box.replaceChildren(errorBox(e)); return {}; });
     if (!p) return;
     box.replaceChildren(h('div.stack',
       h('div.fields', LIMITS.map(([k, label, hint, t]) => {

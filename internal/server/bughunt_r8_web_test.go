@@ -237,6 +237,9 @@ func webCalls(t *testing.T) []webCall {
 				method, expr = ms[0], args[1]
 			default:
 				method, prefix = "POST", "/api/v1"
+				if len(args) > 1 && args[1] == "null" { // stream() without a body
+					method = "GET"
+				}
 				if len(args) > 0 {
 					expr = args[0]
 				}

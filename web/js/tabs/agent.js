@@ -47,7 +47,7 @@ export default async function (ctx, root) {
   }
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || !e.shiftKey) && !e.isComposing) { e.preventDefault(); submit(); } });
 
-  const setUrl = () => history.replaceState(null, '', `/sandboxes/${id}/agent${convId ? `?c=${encodeURIComponent(convId)}` : ''}`);
+  const setUrl = () => ctx.signal.aborted || history.replaceState(null, '', `/sandboxes/${id}/agent${convId ? `?c=${encodeURIComponent(convId)}` : ''}`);
   function show(cid) { fresh = !cid; convId = cid; toEnd = true; setUrl(); draw(); loadFeed(); }
 
   const tool = h('div.card', { style: { display: 'flex', flexDirection: 'column', overflow: 'hidden' } },

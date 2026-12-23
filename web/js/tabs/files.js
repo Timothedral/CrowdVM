@@ -41,7 +41,8 @@ export default async function open(ctx, root) {
   fill(card, ctx, { min: 380 });
 
   const narrow = matchMedia('(max-width: 860px)');
-  const panes = () => { list.hidden = narrow.matches && !!sel; viewer.hidden = narrow.matches && !sel; };
+  const back = btn('', { ico: 'back', size: 'sm', kind: 'ghost', title: 'Back to the list', onClick: async () => { if (await mayLeave()) closeFile(); } });
+  const panes = () => { list.hidden = narrow.matches && !!sel; viewer.hidden = narrow.matches && !sel; back.hidden = !narrow.matches; };
   narrow.addEventListener('change', panes, { signal: ctx.signal });
 
   const join = (dir, name) => (dir.endsWith('/') ? dir : dir + '/') + name;
@@ -74,11 +75,11 @@ export default async function open(ctx, root) {
     list.replaceChildren(loading(''));
     list.hidden = false;
     try {
-      const r = await api.get(`/sandboxes/${id}/files/list`, { path });
+      const r = await api.get(`/sandboxes/${id}/files/list`, { path }, { signal: ctx.signal });
       cwd = r.path || path; entries = r.files || [];
       history.replaceState(null, '', `/sandboxes/${id}/files?path=${encodeURIComponent(cwd)}`);
       drawPath(); closeFile(r.truncated ? ' (the list is cut)' : '');
-    } catch (e) { sel = null; dirty = false; viewer.replaceChildren(); panes(); list.replaceChildren(h('div', { style: { margin: '12px' } }, errorBox(e, () => cd(path)))); }
+    } catch (e) { if (e.name === 'AbortError') return; sel = null; dirty = false; viewer.replaceChildren(); panes(); list.replaceChildren(h('div', { style: { margin: '12px' } }, errorBox(e, () => cd(path)))); }
   }
 
   // Read the folder again and keep the open file.
@@ -92,7 +93,7 @@ export default async function open(ctx, root) {
     const save = btn('Save', { kind: 'primary', size: 'sm', disabled: true, title: 'Ctrl+S' });
     save.hidden = true;
     const head = h('div.card-head', { style: { flexWrap: 'nowrap' } },
-      narrow.matches ? btn('', { ico: 'back', size: 'sm', kind: 'ghost', title: 'Back to the list', onClick: async () => { if (await mayLeave()) closeFile(); } }) : null,
+      back,
       h('div.grow', h('h3.truncate', { title: e.path }, e.name), h('div.sub', [bytes(e.size), e.mode, `changed ${ago(e.modifiedAt)}`].filter(Boolean).join(' · '))),
       h('div.row', save, menuButton([
         { label: 'Download', onClick: () => download(e.path) },

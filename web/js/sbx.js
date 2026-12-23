@@ -97,6 +97,7 @@ export async function createSandboxDialog(ctx, preset = {}) {
   const active = ctx.session.view; // the viewed organization; the create bills it (X-CrowdVM-Org)
   const [envs, snaps, nodes, orgEnvs] = await Promise.allSettled([api.get('/environments'), api.get('/saved-snapshots'), api.get('/nodes'),
     active?.type === 'org' ? api.get('/environments', { org: active.id }) : Promise.resolve(null)]);
+  if (ctx.signal.aborted) return null; // left meanwhile, perhaps for another organization, which would be billed
   // Names resolve to your own environment first, then the viewed organization's.
   const own = envs.value?.environments || [];
   const envList = [...own, ...(orgEnvs.value?.environments || []).filter((e) => !own.some((x) => x.name === e.name)).map((e) => ({ ...e, isDefault: false, orgName: active.name }))];

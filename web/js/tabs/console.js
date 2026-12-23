@@ -1,4 +1,4 @@
-// Command console: streamed commands (NDJSON), and next to it the sandbox's command history.
+// Command console: followed commands (NDJSON), and next to it the sandbox's command history.
 // Not a PTY: each line runs as its own `bash -lc` command in the guest.
 import { h, btn, ago, every, patch, duration, bytes, copy } from '../dom.js';
 import { api, stream, errText } from '../api.js';
@@ -18,7 +18,7 @@ export default async function (ctx, root) {
   const bg = h('input', { type: 'checkbox' });
   const busy = h('span.row', { role: 'status' });
   const clear = btn('Clear', { size: 'sm', onClick: () => out.replaceChildren() });
-  const stop = btn('Stop', { size: 'sm', title: 'Ctrl+C', onClick: () => running?.abort() });
+  const stop = btn('Stop', { size: 'sm', title: 'Ctrl+C', onClick: () => running?.stop?.() });
   stop.hidden = true;
   const hist = [];
   let hi = 0, running = null;
@@ -42,23 +42,27 @@ export default async function (ctx, root) {
       loadHistory();
       return;
     }
-    const ctl = new AbortController();
-    running = ctl;
-    busy.replaceChildren(h('span.spinner'), 'running'); stop.hidden = false; clear.hidden = true;
-    const t0 = performance.now();
+    // Started detached and followed, so that Stop can end it. Leaving the page ends only the following.
+    const off = { stdout: 0, stderr: 0 }, t0 = performance.now();
+    running = {};
+    busy.replaceChildren(h('span.spinner'), 'running'); clear.hidden = true;
     try {
-      await stream(`/sandboxes/${id}/commands`, { ...body, stream: true }, (f) => {
-        if (f.type === 'stdout') line('', f.data);
-        else if (f.type === 'stderr') line('err', f.data);
-        else if (f.type === 'exit') line(f.exitCode === 0 ? 'exit-ok' : 'exit-bad', `${out.lastChild?.textContent?.endsWith('\n') ? '' : '\n'}[exit ${f.exitCode ?? '?'}${f.timedOut ? ', timed out' : ''} · ${duration((performance.now() - t0) / 1000)}]\n`);
-        else if (f.type === 'error') line('err', `${f.message || f.error}\n`);
-        else if (f.type === '_result') { // server answered without streaming
-          if (f.stdout) line('', f.stdout); if (f.stderr) line('err', f.stderr);
-          line(f.exitCode === 0 ? 'exit-ok' : 'exit-bad', `[exit ${f.exitCode}]\n`);
-        }
-      }, ctl.signal);
+      const { timeoutSeconds: killAfterSeconds, ...rest } = body;
+      const r = await api.post(`/sandboxes/${id}/commands`, { ...rest, detached: true, killAfterSeconds });
+      const pid = r.processId ?? r.pid;
+      running.stop = () => { running.stop = null; stop.disabled = true; line('dim', '^C\n'); api.del(`/sandboxes/${id}/commands/${pid}`).catch((e) => line('err', `${errText(e)}\n`)); };
+      stop.hidden = stop.disabled = false;
+      for (let more = true; more;) {
+        more = false;
+        await stream(`/sandboxes/${id}/commands/${pid}/stream?stdoutOffset=${off.stdout}&stderrOffset=${off.stderr}`, null, (f) => {
+          if (f.type === 'stdout' || f.type === 'stderr') { line(f.type === 'stderr' ? 'err' : '', f.data); off[f.type] = f.nextOffset ?? off[f.type]; }
+          else if (f.type === 'exit') line(f.exitCode === 0 ? 'exit-ok' : 'exit-bad', `${out.lastChild?.textContent?.endsWith('\n') ? '' : '\n'}[${f.exitCode != null ? `exit ${f.exitCode}` : f.signal || 'ended'}${f.timedOut ? ', time limit' : ''} · ${duration((performance.now() - t0) / 1000)}]\n`);
+          else if (f.type === 'reconnect') more = true;
+          else if (f.type === 'error') line('err', `${f.message || f.error}\n`);
+        }, ctx.signal);
+      }
     } catch (e) {
-      line('err', e.name === 'AbortError' ? '^C\n' : `${errText(e)}\n`);
+      if (e.name !== 'AbortError') line('err', `${errText(e)}\n`);
     } finally {
       running = null; busy.replaceChildren(); stop.hidden = true; clear.hidden = false; loadHistory();
     }
@@ -70,7 +74,7 @@ export default async function (ctx, root) {
       input.value = '';
       if (cmd === 'clear') { out.replaceChildren(); return; }
       run(cmd);
-    } else if (e.key === 'c' && e.ctrlKey && running) { e.preventDefault(); running.abort(); }
+    } else if (e.key === 'c' && e.ctrlKey && running) { e.preventDefault(); running.stop?.(); }
     else if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); out.replaceChildren(); }
     else if (e.key === 'ArrowUp' && hist.length) { e.preventDefault(); hi = Math.max(0, hi - 1); input.value = hist[hi]; }
     else if (e.key === 'ArrowDown' && hist.length) { e.preventDefault(); hi = Math.min(hist.length, hi + 1); input.value = hist[hi] || ''; }
@@ -106,7 +110,7 @@ export default async function (ctx, root) {
             h('button.link.primary-cell.truncate', { type: 'button', title: c.command, style: { display: 'block', maxWidth: '100%' }, onclick: () => showLogs(id, c) }, h('code', c.command)),
             h('span.sub', c.status === 'running' ? [stateChip('running', 'running'), ' · ']
               : c.status !== 'exited' ? `${c.status.replace('_', ' ')} · ` : c.exitCode ? [h('span', { style: { color: 'var(--err-text)' } }, `exit ${c.exitCode}`), ' · '] : null,
-            [ago(c.startedAt), took(c), { detached: 'background', process: 'process' }[c.mode]].filter(Boolean).join(' · '))) },
+            [ago(c.startedAt), took(c), c.mode === 'process' && 'process'].filter(Boolean).join(' · '))) },
           { label: h('span.sr-only', 'Actions'), cls: 'act', render: (c) => menuButton(() => [
             { label: c.status === 'running' ? 'Follow output' : 'Show output', onClick: () => showLogs(id, c) },
             { label: 'Copy command', onClick: () => copy(c.command).then(() => toast('Copied')) },

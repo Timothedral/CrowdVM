@@ -175,10 +175,10 @@ td:first-child { font-weight: 500; }
       <p class="sec-hint">What the pool may use of this PC. A lower limit only keeps new sandboxes out. Running ones are never stopped.</p>
       <form class="form" id="limits">
         <div class="fields">
-          <div class="field"><label for="f-cpus">CPUs</label><input class="input" id="f-cpus" type="number" min="1" step="1"><div class="hint" id="u-cpus"></div></div>
+          <div class="field"><label for="f-cpus">CPUs</label><input class="input" id="f-cpus" type="number" min="0" step="1"><div class="hint" id="u-cpus"></div></div>
           <div class="field"><label for="f-memory">Memory in GiB</label><input class="input" id="f-memory" type="number" min="1" step="1"><div class="hint" id="u-memory"></div></div>
           <div class="field"><label for="f-disk">Disk in GiB</label><input class="input" id="f-disk" type="number" min="1" step="1"><div class="hint">Empty: half of what is free on the drive.</div></div>
-          <div class="field"><label for="f-max">Sandboxes at once</label><input class="input" id="f-max" type="number" min="1" step="1"></div>
+          <div class="field"><label for="f-max">Sandboxes at once</label><input class="input" id="f-max" type="number" min="0" step="1"></div>
         </div>
         <div class="row"><button class="btn primary" type="submit">Save</button><span class="msg" id="limitsmsg" role="status"></span></div>
       </form>

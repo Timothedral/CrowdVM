@@ -66,7 +66,7 @@ async function list(ctx) {
       [['all', 'All', nodes.length], ['online', 'Online', on.length], ['offline', 'Offline', nodes.length - on.length]], filter, (v) => { filter = v; draw(); }, 'Show'));
 
     let shown = nodes.filter((n) => filter === 'all' || (filter === 'online') === !!n.online);
-    if (q) shown = shown.filter((n) => [n.name, n.id, ownerOf(n), n.info.os, n.info.benchmark.tier, n.info.benchmark.cpu?.model,
+    if (q) shown = shown.filter((n) => [n.name, n.id, ownerOf(n), n.owner?.login, n.info.os, n.info.benchmark.tier, n.info.benchmark.cpu?.model,
       ...(n.info.benchmark.gpus || []).map((g) => g.model), ...Object.entries(n.info.labels || {}).map(([k, v]) => `${k}=${v}`)]
       .some((s) => s && typeof s === 'string' && s.toLowerCase().includes(q)));
     const rank = (n) => (n.flags.some(([k]) => k === 'warn') ? 0 : n.online ? 1 : 2);
