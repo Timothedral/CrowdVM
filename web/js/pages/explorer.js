@@ -1,203 +1,181 @@
-// API explorer: the server's own OpenAPI document (/api/v1/openapi.json, generated
-// from its route table) with a "Try it" form that sends real requests as the
-// signed-in user (session cookie + CSRF header). No external viewer, no CDN.
-import { h, icon, btn, copy } from '../dom.js';
+// API explorer: the server's own OpenAPI document (/api/v1/openapi.json, generated from its route table) with a form
+// that sends real requests as the signed-in user (session cookie + CSRF header). ?op=GET /path picks one, ?sandbox= fills its id.
+import { h, icon, btn, bytes, copy } from '../dom.js';
 import { request, errText } from '../api.js';
-import { pageHead, card, loading, errorBox, empty, confirmDialog, toast } from '../ui.js';
+import { pageHead, facts, status, searchBox, loading, errorBox, empty, confirmDialog, copyBtn, toast, toastErr } from '../ui.js';
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
+const LIMIT = 512 * 1024; // of a streamed answer
 let specCache = null;
+
+const method = (m) => h('span.method', { class: m.toLowerCase() }, m === 'DELETE' ? 'DEL' : m);
+const more = (label, ...kids) => h('details.more', h('summary', icon('chevron', 'sm'), label), h('div.stack', kids));
+const failed = (e) => h('div.notice.err', { role: 'alert' }, icon('alert'), h('div', errText(e)));
+
+// Every operation of the document, sorted by its first path segment.
+function operations(spec) {
+  const base = new URL(spec.servers?.[0]?.url || '/api/v1', location.origin).pathname.replace(/\/$/, '');
+  return Object.entries(spec.paths || {}).flatMap(([path, item]) => METHODS.filter((m) => item[m]).map((m) => ({
+    key: `${m.toUpperCase()} ${path}`, method: m.toUpperCase(), path, op: item[m],
+    base: item.servers ? '' : base, // a path with its own server is not under /api/v1
+    params: [...(item.parameters || []), ...(item[m].parameters || [])],
+    group: path.split('/')[1] || '/', ext: !!item[m]['x-crowdvm-extension'] || (item[m].tags || []).includes('CrowdVM'),
+  }))).sort((a, b) => a.group.localeCompare(b.group) || a.path.localeCompare(b.path) || METHODS.indexOf(a.method.toLowerCase()) - METHODS.indexOf(b.method.toLowerCase()));
+}
 
 export default async function (ctx) {
   ctx.title('API explorer');
-  ctx.wide();
-  const root = h('div', loading('Loading the API description…'));
+  const root = h('div', loading());
   ctx.root.append(pageHead({
     title: 'API explorer',
-    lede: [`Every /api/v1 route this server serves. “Send” runs the request as you, against ${location.host}. Agents and scripts use an API key instead: `,
-      h('a', { href: '/keys' }, 'API keys'), '.'],
+    meta: [['Requests run for real, as you. Scripts and agents use an ', h('a', { href: '/keys' }, 'API key'), '.']],
     actions: [
-      h('a.btn', { href: '/openapi/crowdvm-v1.yaml', download: 'crowdvm-v1.yaml', 'data-native': '' }, icon('download'), 'OpenAPI YAML'),
-      h('a.btn', { href: '/api/v1/openapi.json', target: '_blank', rel: 'noopener' }, 'JSON'),
+      h('a.btn', { href: '/openapi/crowdvm-v1.yaml', download: 'crowdvm-v1.yaml', 'data-native': '' }, 'Download YAML'),
+      h('a.btn', { href: '/api/v1/openapi.json', target: '_blank', rel: 'noopener' }, 'Open JSON'),
     ],
   }), root);
 
-  let spec;
-  try {
-    spec = specCache ||= (await request('GET', '/api/v1/openapi.json', undefined, { signal: ctx.signal }));
-  } catch (e) {
-    if (e.name === 'AbortError') return;
-    root.replaceChildren(errorBox(e));
-    return;
+  async function load() {
+    try {
+      specCache ||= await request('GET', '/api/v1/openapi.json', undefined, { signal: ctx.signal });
+      explorer(ctx, root, operations(specCache));
+    } catch (e) { if (e.name !== 'AbortError') root.replaceChildren(errorBox(e, load)); }
   }
-  const ops = [];
-  for (const [path, item] of Object.entries(spec.paths || {})) {
-    for (const m of METHODS) {
-      const op = item[m];
-      if (!op) continue;
-      const params = [...(item.parameters || []), ...(op.parameters || [])];
-      ops.push({ key: `${m.toUpperCase()} ${path}`, method: m.toUpperCase(), path, op, params,
-        group: path.split('/')[1] || '/', ext: !!op['x-crowdvm-extension'] || (op.tags || []).includes('CrowdVM') });
-    }
-  }
-  ops.sort((a, b) => a.group.localeCompare(b.group) || a.path.localeCompare(b.path) || METHODS.indexOf(a.method.toLowerCase()) - METHODS.indexOf(b.method.toLowerCase()));
-  const base = new URL(spec.servers?.[0]?.url || '/api/v1', location.origin).pathname.replace(/\/$/, '');
+  await load();
+}
 
-  const search = h('input.input', { type: 'search', placeholder: 'Filter: path, summary or scope', 'aria-label': 'Filter operations', 'data-search': '' });
-  const list = h('nav.ops', { 'aria-label': 'Operations' });
-  const detail = h('div.op-detail');
-  root.replaceChildren(h('div.card.explorer', h('div.ops-pane', h('div.ops-search', search), list), detail));
-
-  let selected = ops.find((o) => o.key === ctx.query.get('op')) || ops.find((o) => o.key === 'GET /sandboxes') || ops[0];
+function explorer(ctx, root, ops) {
+  if (!ops.length) return root.replaceChildren(empty({ title: 'No operations', text: 'The server published an empty API description.' }));
+  let q = '', selected = ops.find((o) => o.key === ctx.query.get('op')) || ops.find((o) => o.key === 'GET /sandboxes') || ops[0];
+  const list = h('nav.ops', { 'aria-label': 'Operations' }), detail = h('div.op-detail');
+  root.replaceChildren(h('div.explorer', { style: { overflow: 'visible' } },
+    h('div.ops-pane', h('div.ops-search', searchBox('Filter by path, summary or scope', (v) => { q = v; drawList(); })), list), detail));
 
   function drawList() {
-    const q = search.value.trim().toLowerCase();
-    const shown = ops.filter((o) => !q || `${o.key} ${o.op.summary || ''} ${o.op['x-crowdvm-action'] || ''}`.toLowerCase().includes(q));
-    const groups = Map.groupBy ? Map.groupBy(shown, (o) => o.group) : shown.reduce((m, o) => m.set(o.group, [...(m.get(o.group) || []), o]), new Map());
-    list.replaceChildren(...(shown.length ? [...groups].map(([g, items]) => h('div.ops-group',
-      h('div.nav-label', g),
-      items.map((o) => h('a.op', { href: `?op=${encodeURIComponent(o.key)}`, 'aria-current': o === selected ? 'true' : null, title: o.op.summary || o.key,
-        onclick: (e) => { e.preventDefault(); select(o); } },
-      methodChip(o.method), h('span.truncate', o.path.replace(/^\/[^/]+/, '') || `/${o.group}`))))) : [h('p.small.faint', { style: { padding: '12px' } }, 'No operation matches.')]));
+    const groups = new Map();
+    for (const o of ops) {
+      if (q && !`${o.key} ${o.op.summary || ''} ${o.op['x-crowdvm-action'] || ''}`.toLowerCase().includes(q)) continue;
+      groups.set(o.group, [...(groups.get(o.group) || []), o]);
+    }
+    list.replaceChildren(...[...groups].map(([g, items]) => h('div.ops-group', h('div.nav-label', g), items.map((o) =>
+      h('a.op', { href: `?op=${encodeURIComponent(o.key)}`, 'aria-current': o === selected ? 'true' : null, title: `${o.path}\n${o.op.summary || ''}`,
+        onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); select(o); } },
+      method(o.method), h('span.truncate', o.path.replace(/^\/[^/]+/, '') || `/${o.group}`))))));
+    if (!groups.size) list.append(empty({ title: 'No matches', text: 'No operation matches this filter.' }));
   }
-  search.addEventListener('input', drawList);
 
   function select(o) {
     selected = o;
     history.replaceState(history.state, '', `${location.pathname}?op=${encodeURIComponent(o.key)}`);
     drawList();
-    drawDetail();
-    if (matchMedia('(max-width: 860px)').matches) detail.scrollIntoView({ block: 'start' });
-  }
-
-  function drawDetail() {
-    const o = selected;
-    if (!o) { detail.replaceChildren(empty({ ico: 'braces', title: 'No operations', text: 'The server published an empty API description.' })); return; }
-    const pathP = o.params.filter((p) => p.in === 'path');
-    const otherP = o.params.filter((p) => p.in === 'query' || p.in === 'header');
-    const inputs = new Map();
-    const input = (p) => {
-      const el = h('input.input.mono.sm', { placeholder: p.schema?.type || 'string', 'aria-label': `${p.in} parameter ${p.name}` });
-      if (p.in === 'path' && /sandbox/i.test(p.name) && ctx.query.get('sandbox')) el.value = ctx.query.get('sandbox');
-      inputs.set(p, el);
-      return el;
-    };
-    const hasBody = !!o.op.requestBody;
-    const body = hasBody ? h('textarea.textarea.mono', { rows: 6, spellcheck: false, 'aria-label': 'Request body (JSON)' }, '{\n  \n}') : null;
-    const out = h('div.op-out');
-    const sendBtn = btn('Send', { kind: 'primary', ico: 'play' });
-    let ctl = null;
-
-    const build = () => {
-      let p = o.path;
-      for (const pp of pathP) {
-        const v = inputs.get(pp).value.trim();
-        if (!v) throw new Error(`Fill in ${pp.name}.`);
-        p = p.replace(`{${pp.name}}`, encodeURIComponent(v));
-      }
-      const url = new URL(base + p, location.origin);
-      const headers = {};
-      for (const qp of otherP) {
-        const v = inputs.get(qp).value;
-        if (v === '') continue;
-        if (qp.in === 'query') url.searchParams.set(qp.name, v); else headers[qp.name] = v;
-      }
-      let b;
-      if (hasBody) {
-        try { b = body.value.trim() ? JSON.parse(body.value) : {}; } catch (e) { throw new Error(`The body is not valid JSON: ${e.message}`); }
-      }
-      return { url, headers, body: b };
-    };
-
-    sendBtn.addEventListener('click', async () => {
-      if (ctl) { ctl.abort(); return; }
-      let req;
-      try { req = build(); } catch (e) { out.replaceChildren(h('div.notice.err', icon('alert'), h('div', e.message))); return; }
-      if (o.method === 'DELETE' && !(await confirmDialog({ title: 'Send this DELETE?', desc: `${o.method} ${req.url.pathname}${req.url.search} runs for real and may delete data.`, confirm: 'Send', danger: true }))) return;
-      ctl = new AbortController();
-      sendBtn.replaceChildren(icon('stop'), 'Cancel');
-      out.replaceChildren(h('div.loading', h('span.spinner'), 'Waiting for the server…'));
-      const t0 = performance.now();
-      try {
-        const res = await fetch(req.url, {
-          method: o.method, credentials: 'same-origin', signal: ctl.signal,
-          headers: { Accept: 'application/json, application/x-ndjson;q=0.9, */*;q=0.5', ...(o.method !== 'GET' ? { 'X-CrowdVM-CSRF': '1' } : {}),
-            ...(req.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...req.headers },
-          body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
-        });
-        const pre = h('pre.code.op-body');
-        const head = h('div.row.wrap.small',
-          h('span.chip', { class: res.ok ? 'ok' : res.status >= 500 ? 'err' : 'warn' }, `${res.status} ${res.statusText}`),
-          h('span.faint', `${Math.round(performance.now() - t0)} ms`),
-          h('span.faint', res.headers.get('content-type') || ''),
-          res.headers.get('x-request-id') ? h('code.small.faint', res.headers.get('x-request-id')) : null,
-          h('span.grow'), btn('', { size: 'sm', kind: 'ghost', ico: 'copy', title: 'Copy response', onClick: () => copy(pre.textContent).then(() => toast('Copied')) }));
-        out.replaceChildren(head, pre);
-        const ct = res.headers.get('content-type') || '';
-        if (/json/.test(ct) && !/ndjson/.test(ct)) {
-          const txt = await res.text();
-          try { pre.textContent = JSON.stringify(JSON.parse(txt), null, 2); } catch { pre.textContent = txt; }
-        } else if (/^(image|audio|video|application\/(octet-stream|zip|gzip|x-tar))/.test(ct)) {
-          const blob = await res.blob();
-          pre.textContent = `${blob.size.toLocaleString()} bytes of ${ct}.`;
-        } else {
-          // Text and NDJSON streams: show frames as they arrive (Cancel stops the stream).
-          const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            pre.textContent += value;
-            if (pre.textContent.length > 512 * 1024) { pre.textContent += '\n… (truncated at 512 KB)'; ctl.abort(); break; }
-          }
-        }
-      } catch (e) {
-        if (e.name !== 'AbortError') out.replaceChildren(h('div.notice.err', icon('alert'), h('div', errText(e))));
-      } finally {
-        ctl = null;
-        sendBtn.replaceChildren(icon('play'), 'Send');
-      }
-    });
-
-    const curl = () => {
-      try {
-        const r = build();
-        const parts = [`curl -X ${o.method} '${r.url.href}'`, `-H "Authorization: Bearer $CROWDVM_API_KEY"`,
-          ...Object.entries(r.headers).map(([k, v]) => `-H '${k}: ${v}'`)];
-        if (r.body !== undefined) parts.push(`-H 'Content-Type: application/json'`, `-d '${JSON.stringify(r.body).replace(/'/g, "'\\''")}'`);
-        copy(parts.join(' \\\n  ')).then(() => toast('curl command copied'));
-      } catch (e) { toast(e.message, 'err'); }
-    };
-
-    const paramRows = (ps) => ps.map((p) => h('div.param',
-      h('span.param-name', h('code', p.name), p.required ? h('span.req', { title: 'required' }, '*') : null, h('span.faint.small', p.in)),
-      input(p)));
-    const action = o.op['x-crowdvm-action'];
-    detail.replaceChildren(...[
-      h('div.op-head', methodChip(o.method), h('code.op-path', base + o.path)),
-      h('h2.op-title', o.op.summary || o.op.operationId || o.key),
-      h('div.row.wrap.small',
-        action ? h('span.chip.plain', { title: 'API key scope this call needs' }, icon('key', 'sm'), action === 'session' ? 'dashboard session only' : action) : null,
-        o.ext ? h('span.chip.accent', { title: 'Not part of Boat’s API' }, 'CrowdVM extension') : h('span.chip.plain', 'Boat-compatible'),
-        o.op.deprecated ? h('span.chip.warn', 'deprecated') : null),
-      o.op.description ? h('p.muted', o.op.description) : null,
-      card({ title: 'Try it', sub: 'Runs as you, with your dashboard session.', actions: btn('Copy as curl', { size: 'sm', ico: 'copy', onClick: curl }),
-        body: h('div.stack',
-          pathP.length ? h('div.stack.tight', h('div.label.small.muted', 'Path'), paramRows(pathP)) : null,
-          otherP.length ? h('details', { open: otherP.some((p) => p.required) }, h('summary.small.muted', `Query and header parameters (${otherP.length})`),
-            h('div.stack.tight', { style: { marginTop: '8px' } }, paramRows(otherP))) : null,
-          body ? h('div.stack.tight', h('div.label.small.muted', 'JSON body'), body) : null,
-          h('div.row', sendBtn, h('span.small.faint', o.method === 'GET' ? 'Read-only.' : 'Changes data on this server.')),
-          out) }),
-      h('details.small', h('summary.muted', 'Raw OpenAPI operation'), h('pre.code', { style: { marginTop: '8px' } }, JSON.stringify(o.op, null, 2))),
-    ].filter(Boolean));
+    detail.replaceChildren(...operation(o, ctx));
+    list.querySelector('[aria-current]')?.focus({ preventScroll: true });
+    if (matchMedia('(max-width: 860px)').matches || detail.getBoundingClientRect().top < 0) detail.scrollIntoView({ block: 'start' });
   }
 
   drawList();
-  drawDetail();
+  detail.replaceChildren(...operation(selected, ctx));
   const cur = list.querySelector('[aria-current]'); // scroll the list only, never the page
   if (cur) list.scrollTop = cur.offsetTop - list.clientHeight / 2;
 }
 
-function methodChip(m) {
-  return h('span.method', { class: m.toLowerCase() }, m === 'DELETE' ? 'DEL' : m);
+// One operation: what it is, the form to send it, and the answer.
+function operation(o, ctx) {
+  const inputs = new Map(), out = h('div.op-out', { 'aria-live': 'polite' });
+  const rows = (ps) => ps.map((p) => {
+    const el = h('input.input.mono', { placeholder: p.schema?.type || 'string', 'aria-label': `${p.in} parameter ${p.name}`, spellcheck: 'false', autocomplete: 'off' });
+    if (p.in === 'path' && /sandbox/i.test(p.name) && ctx.query.get('sandbox')) el.value = ctx.query.get('sandbox');
+    inputs.set(p, el);
+    return h('div.param', h('span.param-name', h('code', p.name), h('span.faint.small', p.in === 'path' ? 'in the path' : p.in + (p.required ? ', required' : ''))), el);
+  });
+  const must = o.params.filter((p) => p.in === 'path' || p.required), optional = o.params.filter((p) => !must.includes(p));
+  const body = o.op.requestBody ? h('textarea.textarea.mono', { rows: 6, spellcheck: 'false', 'aria-label': 'Request body (JSON)' }, '{\n  \n}') : null;
+
+  function build() {
+    let path = o.path;
+    const query = [], headers = {};
+    for (const [p, el] of inputs) {
+      const v = p.in === 'path' ? el.value.trim() : el.value;
+      if (!v) { if (must.includes(p)) { el.focus(); throw new Error(`Fill in ${p.name}.`); } continue; }
+      if (p.in === 'path') path = path.replace(`{${p.name}}`, encodeURIComponent(v));
+      else if (p.in === 'query') query.push([p.name, v]);
+      else headers[p.name] = v;
+    }
+    const url = new URL(o.base + path, location.origin);
+    for (const [k, v] of query) url.searchParams.set(k, v);
+    if (!body) return { url, headers };
+    try { return { url, headers, body: body.value.trim() ? JSON.parse(body.value) : {} }; } catch (e) { throw new Error(`The body is not valid JSON: ${e.message}`); }
+  }
+
+  let ctl = null;
+  const send = btn('Send', { kind: 'primary', type: 'submit' });
+  async function run() {
+    if (ctl) return ctl.abort();
+    let req;
+    try { req = build(); } catch (e) { out.replaceChildren(failed(e)); return; }
+    if (o.method === 'DELETE' && !(await confirmDialog({ title: 'Send this DELETE?', desc: `DELETE ${req.url.pathname}${req.url.search} runs for real and may delete data.`, confirm: 'Send', danger: true }))) return;
+    const mine = ctl = new AbortController();
+    send.textContent = 'Cancel';
+    out.replaceChildren(h('div.row.faint', h('span.spinner'), 'Waiting for the server…'));
+    const t0 = performance.now();
+    try {
+      const res = await fetch(req.url, {
+        method: o.method, credentials: 'same-origin', signal: mine.signal,
+        headers: { Accept: 'application/json, application/x-ndjson;q=0.9, */*;q=0.5', ...(o.method !== 'GET' ? { 'X-CrowdVM-CSRF': '1' } : {}),
+          ...(req.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...req.headers },
+        body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
+      });
+      const pre = h('pre.code.op-body', { tabindex: '0' }), type = res.headers.get('content-type') || '', id = res.headers.get('x-request-id');
+      out.replaceChildren(h('div.row.wrap', status(res.ok ? 'ok' : res.status >= 500 ? 'err' : 'warn', `${res.status} ${res.statusText}`),
+        h('span.small.faint.grow', [`${Math.round(performance.now() - t0)} ms`, type.split(';')[0], id].filter(Boolean).join(' · ')),
+        btn('', { size: 'sm', kind: 'ghost', ico: 'copy', title: 'Copy response', onClick: () => copy(pre.textContent).then(() => toast('Copied')) })), pre);
+      if (/json/.test(type) && !/ndjson/.test(type)) {
+        const text = await res.text();
+        try { pre.textContent = JSON.stringify(JSON.parse(text), null, 2); } catch { pre.textContent = text; }
+      } else if (/^(image|audio|video|application\/(octet-stream|zip|gzip|x-tar))/.test(type)) {
+        pre.textContent = `${bytes((await res.blob()).size)} of ${type}`;
+      } else if (res.body) {
+        // Text and NDJSON streams: show frames as they arrive (Cancel stops the stream).
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        for (let r = await reader.read(); !r.done; r = await reader.read()) {
+          pre.append(r.value);
+          if (pre.textContent.length > LIMIT) { pre.append('\n… (cut at 512 KB)'); mine.abort(); break; }
+        }
+      }
+    } catch (e) {
+      if (e.name !== 'AbortError') out.replaceChildren(failed(e));
+      else if (!out.querySelector('pre')) out.replaceChildren(h('p.faint', 'Cancelled.'));
+    } finally {
+      ctl = null;
+      send.textContent = 'Send';
+    }
+  }
+  async function curl() {
+    let r;
+    try { r = build(); } catch (e) { return toastErr(e); }
+    const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+    const parts = [`curl -X ${o.method} ${q(r.url.href)}`, '-H "Authorization: Bearer $CROWDVM_API_KEY"', ...Object.entries(r.headers).map(([k, v]) => `-H ${q(`${k}: ${v}`)}`)];
+    if (r.body !== undefined) parts.push("-H 'Content-Type: application/json'", `-d ${q(JSON.stringify(r.body))}`);
+    await copy(parts.join(' \\\n  '));
+    toast('curl command copied');
+  }
+
+  const scope = o.op['x-crowdvm-action'], raw = JSON.stringify(o.op, null, 2);
+  return [
+    h('h2.op-title', o.op.summary || o.op.operationId || o.key),
+    h('div.op-head', method(o.method), h('code.op-path', o.base + o.path)),
+    o.op.description ? h('p.muted', o.op.description) : null,
+    facts([
+      ['Key scope', scope === 'session' ? 'none, works only when signed in to the dashboard' : scope ? h('code', scope) : null],
+      ['Origin', o.ext ? 'CrowdVM extension' : 'compatible with Boat’s API'],
+      ['Status', o.op.deprecated ? status('warn', 'deprecated') : null],
+    ]),
+    h('form.stack', { novalidate: true, style: { marginTop: '8px' }, onsubmit: (e) => { e.preventDefault(); run(); } },
+      rows(must),
+      optional.length ? more(`Optional parameters (${optional.length})`, rows(optional)) : null,
+      body ? h('div.field', h('span.label', 'JSON body'), body) : null,
+      h('div.row.wrap', send, btn('Copy as curl', { onClick: curl }), o.method === 'GET' ? null : h('span.small.faint', 'This can change data on the server.'))),
+    out,
+    more('OpenAPI definition', h('div.row.end', copyBtn(raw, 'Copy definition')), h('pre.code', raw)),
+  ].filter(Boolean);
 }
