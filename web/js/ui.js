@@ -155,15 +155,15 @@ export const isBusy = (s) => ['init', 'provisioning', 'provisioned', 'cloning', 
 export const isStopped = (s) => s === 'archived' || s === 'stopped';
 
 // "12 / 24 GiB" over a thin bar. The bar is grey and turns amber from 90 %.
-const bar = (pct) => h('div.bar', { class: pct >= 90 ? 'warn' : '' }, h('span', { style: { width: `${Math.min(100, pct || 0)}%` } }));
-export function usage(used, total, unit = '', label) {
+const bar = (pct, warn) => h('div.bar', { class: warn && pct >= 90 ? 'warn' : '' }, h('span', { style: { width: `${Math.min(100, pct || 0)}%` } }));
+export function usage(used, total, unit = '', label, warn = false) {
   return h('div.use', { role: 'meter', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': total || 0, 'aria-valuenow': used || 0 },
-    h('div', num(used || 0), h('span', ` / ${num(total || 0)}${unit && ` ${unit}`}`)), bar(total > 0 ? (used / total) * 100 : 0));
+    h('div', num(used || 0), h('span', ` / ${num(total || 0)}${unit && ` ${unit}`}`)), bar(total > 0 ? (used / total) * 100 : 0, warn));
 }
-// stats([{label, value, of, pct, hint}]): the few numbers that sum a page up. pct adds a bar.
+// stats([{label, value, of, pct, warn, hint}]): the few numbers that sum a page up. pct adds a bar.
 export const stats = (items) => h('div.stats', items.filter(Boolean).map((s) => h('div.stat',
   h('span.k', s.label), h('span.v', s.value, s.of != null ? h('small', ` / ${s.of}`) : null),
-  s.pct != null ? bar(s.pct) : null, s.hint ? h('span.d', s.hint) : null)));
+  s.pct != null ? bar(s.pct, s.warn) : null, s.hint ? h('span.d', s.hint) : null)));
 
 export function copyable(text, { secret = false, label = 'Copy' } = {}) {
   const b = btn('', { kind: 'ghost', size: 'sm', ico: 'copy', title: label });

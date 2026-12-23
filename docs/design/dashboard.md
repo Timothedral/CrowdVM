@@ -37,11 +37,11 @@ Helper classes: `.row` (+`.wrap`, `.between`, `.end`), `.stack` (+`.tight` 4, `.
 | `pageHead({title, crumbs, meta, actions})` | Top of every page. `crumbs: [{label, href}]` on a detail page. `meta`: one quiet line of facts. `actions`: at most one primary button, then plain ones, then `menuButton`. No `lede`. |
 | `section({title, count, actions, hint, body})` | A titled part of a page with a hairline under the title. `count` is quiet text after the title, `hint` one sentence. |
 | `facts([[label, value], …])` | Label and value pairs. A pair with a `null` value is left out. |
-| `stats([{label, value, of, pct, hint}])` | The 2 to 5 numbers that sum up a page or section. `pct` adds a bar. |
+| `stats([{label, value, of, pct, warn, hint}])` | The 2 to 5 numbers that sum up a page or section. `pct` adds a bar, `warn` as in `usage`. |
 | `table({cols, rows, onRow, rowLabel, emptyEl})` | Every list. `cols: [{label, name, cls, render(row)}]`. First column: the name as `a.primary-cell`, with `span.sub` lines under it. Too narrow for the columns, a row turns into its name plus "label value" pairs by itself. `cls`: `num` (right, digits aligned), `act` (row menu, last), `wrap`, `hide-*`. `name: ''` hides the label in the narrow form. |
 | `searchBox(label, onInput)`, `segmented(options, value, onChange, label)` | List filters. `options: [[value, label, count?]]`. Also for a choice of 2 to 5 in a form. |
 | `status(kind, text, title)` | A dot and a word. `kind`: `''` neutral, `ok` live, `busy`, `warn`, `err`, `off`. `stateChip(state)` does it for API state names. |
-| `usage(used, total, unit, label)` | "12 / 24 GiB" over a thin bar: grey, amber from 90 %. |
+| `usage(used, total, unit, label, warn)` | "12 / 24 GiB" over a thin bar. With `warn` it turns amber from 90 %: only for what must not run full (disk). Fully booked vCPU and memory are good use, not a problem. |
 | `btn(label, {kind, size, onClick, title, disabled})` | `kind`: `''`, `primary`, `ghost`, `danger`, `danger solid`. A button has a label **or** an icon (`btn('', {ico, title})`), never both. A label that opens a dialog ends in `…`. |
 | `menuButton(items, {label, title})`, `openMenu(anchor, items)` | `items: [{label, onClick, href, danger, disabled, title, checked} \| '-' \| {header}]`. Text only. Destructive item last, after `'-'`. |
 | `modal({title, desc, body, actions, wide, submit})` | `actions: [{label, kind, submit, onClick}]`. `onClick` may be async; throw an `Error` to show it in the dialog; return `false` to keep it open. |

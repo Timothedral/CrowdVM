@@ -58,7 +58,7 @@ async function list(ctx) {
       { label: 'Online', value: on.length, of: nodes.length, hint: gpus ? plural(gpus, 'GPU') : null },
       { label: 'vCPU', value: use('vcpu'), of: cap('vcpu'), pct: pct(use('vcpu'), cap('vcpu')) },
       { label: 'Memory', value: gib(use('memoryMiB')), of: `${gib(cap('memoryMiB'))} GiB`, pct: pct(use('memoryMiB'), cap('memoryMiB')) },
-      { label: 'Disk', value: num(use('diskUsedGiB')), of: `${num(use('diskLimitGiB'))} GiB`, pct: pct(use('diskUsedGiB'), use('diskLimitGiB')) },
+      { label: 'Disk', value: num(use('diskUsedGiB')), of: `${num(use('diskLimitGiB'))} GiB`, pct: pct(use('diskUsedGiB'), use('diskLimitGiB')), warn: true },
       { label: 'Sandboxes', value: use('vms'), of: cap('maxSandboxes') || '∞' },
     ]) : null));
     toolbar.hidden = !nodes.length;
@@ -86,7 +86,7 @@ async function list(ctx) {
           { label: 'Status', name: '', cls: 'wrap', render: (n) => (n.flags.length ? h('div.flags', n.flags.map(([k, t]) => status(k, t))) : null) },
           { label: 'vCPU', render: (n) => cell(n, usage(n.usage.vcpu, n.info.capacity?.vcpu, '', 'vCPU')) },
           { label: 'Memory', render: (n) => cell(n, usage(gib(n.usage.memoryMiB), gib(n.info.capacity?.memoryMiB), 'GiB', 'Memory')) },
-          { label: 'Disk', render: (n) => cell(n, n.usage.diskLimitGiB ? usage(n.usage.diskUsedGiB, n.usage.diskLimitGiB, 'GiB', 'Disk') : null) },
+          { label: 'Disk', render: (n) => cell(n, n.usage.diskLimitGiB ? usage(n.usage.diskUsedGiB, n.usage.diskLimitGiB, 'GiB', 'Disk', true) : null) },
           { label: 'Sandboxes', cls: 'num', render: (n) => cell(n, [num(n.usage.vms || 0), h('span.faint', ` / ${n.info.capacity?.maxSandboxes ?? '∞'}`)]) },
         ],
       });
@@ -182,7 +182,7 @@ async function detail(ctx) {
       section({ title: 'In use', body: n.online ? stats([
         { label: 'vCPU', value: use.vcpu || 0, of: cap.vcpu || 0, pct: pct(use.vcpu, cap.vcpu) },
         { label: 'Memory', value: gib(use.memoryMiB), of: `${gib(cap.memoryMiB)} GiB`, pct: pct(use.memoryMiB, cap.memoryMiB) },
-        use.diskLimitGiB ? { label: 'Disk', value: num(use.diskUsedGiB || 0), of: `${num(use.diskLimitGiB)} GiB`, pct: pct(use.diskUsedGiB, use.diskLimitGiB), hint: `${num(use.diskFreeGiB || 0)} GiB free on the drive` } : null,
+        use.diskLimitGiB ? { label: 'Disk', value: num(use.diskUsedGiB || 0), of: `${num(use.diskLimitGiB)} GiB`, pct: pct(use.diskUsedGiB, use.diskLimitGiB), warn: true, hint: `${num(use.diskFreeGiB || 0)} GiB free on the drive` } : null,
         { label: 'Sandboxes', value: use.vms || 0, of: cap.maxSandboxes ?? '∞' },
       ]) : h('p.faint', 'Not known while the node is offline.') }),
       section({ title: 'Your sandboxes here', count: mine.length || null, body: mine.length ? table({
