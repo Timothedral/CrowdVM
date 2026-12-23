@@ -248,12 +248,36 @@ func (s *Server) handleCredits(c *Ctx) error {
 	var earned, spent float64
 	_ = s.DB.QueryRow(`SELECT COALESCE(SUM(delta),0) FROM credit_ledger WHERE wallet_id=? AND kind='earn'`, w).Scan(&earned)
 	_ = s.DB.QueryRow(`SELECT COALESCE(-SUM(delta),0) FROM credit_ledger WHERE wallet_id=? AND kind='usage'`, w).Scan(&spent)
-	out := map[string]any{"wallet": s.walletJSON(w), "ledger": ledger, "earnedCredits": round6(earned), "spentCredits": round6(spent),
+	out := map[string]any{"wallet": s.walletJSON(w), "ledger": ledger, "earnedCredits": round6(earned), "spentCredits": round6(spent), "daily": s.dailyCredits(w, 30),
 		"rates": map[string]any{"creditsPerDefaultHour": 1, "nodeEarnRate": s.Cfg.NodeEarnRate, "multipliers": sizeMultipliers(), "perVCPU": api.PerVCPU, "perGiB": api.PerGiB}}
 	if org != nil {
 		out["teamId"] = org.ID
 	}
 	return c.OK(200, "credits.info", out)
+}
+
+// dailyCredits is what the wallet earned and spent on each of the last n days
+// (UTC), oldest first, days without any included.
+func (s *Server) dailyCredits(wallet string, n int) []map[string]any {
+	first := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1-n)
+	earned, spent := make([]float64, n), make([]float64, n)
+	rows, err := s.DB.Query(`SELECT (created_at-?1)/86400000, COALESCE(SUM(CASE WHEN kind='earn' THEN delta END),0), COALESCE(-SUM(CASE WHEN kind='usage' THEN delta END),0)
+		FROM credit_ledger WHERE wallet_id=?2 AND created_at>=?1 AND kind IN ('earn','usage') GROUP BY 1`, first.UnixMilli(), wallet)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var i int
+			var e, u float64
+			if rows.Scan(&i, &e, &u) == nil && i < n {
+				earned[i], spent[i] = e, u
+			}
+		}
+	}
+	out := make([]map[string]any, n)
+	for i := range out {
+		out[i] = map[string]any{"day": first.AddDate(0, 0, i).Format("2006-01-02"), "earned": round6(earned[i]), "spent": round6(spent[i])}
+	}
+	return out
 }
 
 func sizeMultipliers() map[string]float64 {
