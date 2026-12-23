@@ -1,142 +1,145 @@
-// Credits: balance, what your nodes earned, what your sandboxes spent.
-import { h, icon, num, time, ago } from '../dom.js';
+// Credits: how much is left, how fast it goes, where it went, and what a sandbox costs.
+import { h, icon, btn, num, time, duration } from '../dom.js';
 import { api, isMissing } from '../api.js';
-import { pageHead, card, table, loading, errorBox, empty } from '../ui.js';
-import { SIZES } from '../sbx.js';
+import { pageHead, section, stats, table, loading, errorBox, empty } from '../ui.js';
+import { SIZES, sizeText } from '../sbx.js';
+
+const LIVE = ['ready', 'idle', 'running', 'provisioning', 'provisioned', 'cloning'];
+const signed = (n, dp) => `${n >= 0 ? '+' : '−'}${num(Math.abs(n), dp)}`;
 
 export default async function (ctx) {
-  ctx.title('Credits & usage');
-  const root = h('div', loading());
-  ctx.root.append(pageHead({
-    title: 'Credits & usage',
-    lede: 'Running sandboxes spend credits at their size’s rate; nodes earn credits for the sandbox time they host. Admins can grant credits.',
-  }), root);
-  try {
-    const [c, l] = await Promise.allSettled([api.get('/credits', { days: 30 }), api.get('/limits')]);
-    if (c.status === 'rejected') {
-      if (isMissing(c.reason)) { root.replaceChildren(h('div.card', empty({ ico: 'coins', title: 'Credits are not tracked on this server', text: 'The server admin can turn on credit accounting.' }))); return; }
-      throw c.reason;
+  ctx.title('Credits');
+  const head = h('div', pageHead({ title: 'Credits' })), body = h('div', loading());
+  ctx.root.append(head, body);
+
+  async function load() {
+    try {
+      const o = { signal: ctx.signal };
+      const [c, lim, sbs] = await Promise.all([api.get('/credits', { days: 30 }, o), api.get('/limits', undefined, o).catch(() => null),
+        api.get('/sandboxes', { limit: 200, include: 'cost,deletedCost' }, o).catch(() => null)]);
+      draw(normCredits(c), lim, sbs);
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      body.replaceChildren(isMissing(e) ? empty({ title: 'No credits on this server', text: 'The server admin can turn on credit accounting.' }) : errorBox(e, load));
     }
-    const lim = l.value;
-    const x = normCredits(c.value);
-    const sbs = await api.get('/sandboxes', { limit: 200, include: 'cost,deletedCost' }).catch(() => null);
-    if (x.burnPerHour == null) {
-      if (sbs) x.burnPerHour = (sbs.sandboxes || []).filter((s) => ['ready', 'idle', 'running', 'provisioning', 'provisioned', 'cloning'].includes(s.state)).reduce((t, s) => t + (s.billingMultiplier || 0), 0);
-    }
-    const stat = (k, v, d, ico) => h('div.card.stat', h('span.k', icon(ico, 'sm'), k), h('span.v', v), d ? h('span.d', d) : null);
-    root.replaceChildren(h('div.stack.loose',
-      x.enforced === false ? h('div.notice', icon('info'), h('div', 'Credits are tracked but not enforced here: a negative balance does not block sandboxes.')) : null,
-      h('div.grid.cols-4',
-        stat('Balance', num(x.balance, 1), x.balance < 0 ? 'Below zero' : 'credits', 'coins'),
-        stat(x.earned30d != null ? 'Earned · 30 days' : 'Earned · all time', `+${num(x.earned30d ?? x.earnedAll, 1)}`, 'hosting on your nodes', 'server'),
-        stat(x.spent30d != null ? 'Spent · 30 days' : 'Spent · all time', `−${num(x.spent30d ?? x.spentAll, 1)}`, 'running your sandboxes', 'box'),
-        stat('Burn rate now', `${num(x.burnPerHour, 2)}`, lim ? `credits/hour · ${lim.activeSandboxes ?? 0} of ${lim.maxActiveSandboxes ?? '∞'} active` : 'credits/hour', 'activity')),
-      (x.daily || []).length ? card({ title: 'Daily credits', sub: 'Last 30 days', body: chart(x.daily) }) : null,
-      sbs ? monthCard(sbs) : null,
-      h('div.grid.side',
-        card({ title: 'Ledger', flush: true, body: table({
-          rows: x.ledger || [],
-          emptyEl: h('div.card-body.faint', 'No entries yet.'),
-          cols: [
-            { label: 'When', render: (e) => h('span.muted', time(e.at)) },
-            { label: 'What', render: (e) => h('div.stack.tight', { style: { gap: 0 } }, h('span', e.description || e.kind),
-              e.sandboxId ? h('a.idlink', { href: `/sandboxes/${e.sandboxId}` }, e.sandboxId) : e.nodeName || e.nodeId ? h('span.faint.small', e.nodeName || e.nodeId) : null) },
-            { label: 'Credits', cls: 'num', render: (e) => h('b', { style: { color: e.amount >= 0 ? 'var(--ok-text)' : 'var(--text)' } }, `${e.amount >= 0 ? '+' : '−'}${num(Math.abs(e.amount), 2)}`) },
-          ],
-        }) }),
-        card({ title: 'Rates', body: h('div.stack',
-          h('p.small.muted', `One credit buys one hour of a default sandbox. ${x.earnRate ? `Nodes earn ${num(x.earnRate, 2)}× what the sandboxes they host spend.` : ''}`),
-          table({ rows: SIZES, cols: [
-            { label: 'Size', render: (s) => h('span', { style: { textTransform: 'capitalize' } }, s.name) },
-            { label: 'Credits / hour', cls: 'num', render: (s) => num(s.multiplier, 2) },
-          ] }),
-          x.lastGrant ? h('p.small.faint', `Last grant ${ago(x.lastGrant.at)}: +${num(x.lastGrant.amount)}`) : null) }))));
-  } catch (e) { root.replaceChildren(errorBox(e)); }
+  }
+
+  function draw(x, lim, sbs) {
+    const burn = x.burnPerHour ?? (sbs?.sandboxes || []).filter((s) => LIVE.includes(s.state)).reduce((t, s) => t + (s.billingMultiplier || 0), 0);
+    const days = x.daily || [], active = days.some((d) => d.earned || d.spent);
+    if (x.enforced === false) head.replaceChildren(pageHead({ title: 'Credits', meta: ['Not enforced on this server: sandboxes start and run even below zero.'] }));
+    body.replaceChildren(
+      stats([
+        { label: 'Balance', value: num(x.balance, 1), hint: x.balance < 0 ? 'below zero' : burn > 0 ? `lasts about ${duration((x.balance / burn) * 3600)} at this rate` : null },
+        { label: 'Spending now', value: num(burn, 2), of: 'hour', hint: lim ? `${num(lim.activeSandboxes ?? 0)} of ${lim.maxActiveSandboxes ?? '∞'} sandboxes running` : null },
+        { label: x.spent30d != null ? 'Spent in 30 days' : 'Spent', value: num(x.spent30d ?? x.spentAll, 1), hint: 'by your sandboxes' },
+        { label: x.earned30d != null ? 'Earned in 30 days' : 'Earned', value: num(x.earned30d ?? x.earnedAll, 1), hint: 'by your nodes' },
+      ]),
+      ...[
+        active ? section({ title: 'Last 30 days', body: chart(days) }) : null,
+        sbs ? month(sbs) : null,
+        section({ title: 'History', body: short(x.ledger, (rows) => table({ rows, emptyEl: h('p.faint', 'Nothing yet.'), cols: [
+          { label: 'What', cls: 'wrap', render: (e) => [h('span.primary-cell', e.description),
+            e.sandboxId ? h('span.sub', h('a', { href: `/sandboxes/${e.sandboxId}` }, h('code', e.sandboxId)))
+              : e.nodeId ? h('span.sub', h('a', { href: `/nodes/${encodeURIComponent(e.nodeId)}` }, e.nodeName || h('code', e.nodeId))) : e.nodeName ? h('span.sub', e.nodeName) : null] },
+          { label: 'When', render: (e) => h('span.muted', time(e.at)) },
+          { label: 'Credits', cls: 'num', render: (e) => signed(e.amount, 2) },
+        ] })) }),
+        section({ title: 'Rates', hint: ['One credit is one hour of a default sandbox. ', x.earnRate == null ? null : x.earnRate === 1 ? 'A node earns what the sandboxes on it spend. ' : `A node earns ${num(x.earnRate, 2)} times what the sandboxes on it spend. `, 'Admins can grant credits.'],
+          body: table({ rows: SIZES, cols: [
+            { label: 'Size', render: (s) => h('span.primary-cell', s.name) },
+            { label: 'Machine', render: (s) => h('span.muted', sizeText({ type: s.name })) },
+            { label: 'Credits per hour', cls: 'num', render: (s) => num(x.rates?.multipliers?.[s.name] ?? s.multiplier, 2) },
+          ] }) }),
+      ].filter(Boolean));
+  }
+  await load();
 }
 
-// Credits spent this calendar month per sandbox, plus sandboxes deleted since.
-function monthCard(r) {
-  const rows = (r.sandboxes || []).filter((s) => s.cost?.credits > 0).sort((a, b) => b.cost.credits - a.cost.credits);
-  const del = r.deletedCost;
-  const delCredits = del ? del.seconds / 3600 : 0;
-  const total = rows.reduce((t, s) => t + s.cost.credits, 0) + delCredits;
-  const since = rows[0]?.cost.since || del?.since;
-  return card({ title: 'This month by sandbox', sub: since ? `Since ${new Date(since).toLocaleDateString()} · ${num(total, 2)} credits in total` : null, flush: true,
-    body: table({ rows: delCredits > 0 ? [...rows, { deleted: true }] : rows, emptyEl: h('div.card-body.faint', 'No sandbox time this month.'), cols: [
-      { label: 'Sandbox', render: (s) => s.deleted ? h('span.muted', 'Deleted sandboxes') : h('a', { href: `/sandboxes/${s.id}` }, s.name || s.id) },
-      { label: 'Size', cls: 'hide-xs', render: (s) => s.deleted ? '' : h('span', { style: { textTransform: 'capitalize' } }, s.type || 'default') },
-      { label: 'Credits', cls: 'num', render: (s) => h('b', num(s.deleted ? delCredits : s.cost.credits, 2)) },
-    ] }) });
+// A long list starts with 10 rows.
+function short(rows, render) {
+  if (rows.length <= 12) return render(rows);
+  const box = h('div', render(rows.slice(0, 10)), btn(`Show all ${num(rows.length)}`, { size: 'sm', onClick: () => box.replaceChildren(render(rows)), attrs: { style: 'margin-top:8px' } }));
+  return box;
 }
 
-// Accept both the documented shape and the server's {wallet,ledger:[{delta,reason,createdAt}],earnedCredits,...}.
+// Credits spent this calendar month per sandbox, and by the ones deleted since.
+function month(r) {
+  const rows = (r.sandboxes || []).filter((s) => s.cost?.credits > 0).map((s) => ({ ...s, credits: s.cost.credits }));
+  if (r.deletedCost?.seconds > 0) rows.push({ deleted: true, credits: r.deletedCost.seconds / 3600 });
+  rows.sort((a, b) => b.credits - a.credits);
+  const total = rows.reduce((t, s) => t + s.credits, 0), since = rows.find((s) => s.cost)?.cost.since || r.deletedCost?.since;
+  return section({ title: 'This month by sandbox', count: total > 0 ? `${num(total, 2)} credits${since ? ` since ${new Date(since).toLocaleDateString()}` : ''}` : null,
+    body: short(rows, (list) => table({ rows: list, emptyEl: h('p.faint', 'No sandbox ran this month.'), cols: [
+      { label: 'Name', render: (s) => (s.deleted ? h('span.muted', 'Deleted sandboxes') : h('a.primary-cell', { href: `/sandboxes/${s.id}` }, s.name || s.id)) },
+      { label: 'Size', render: (s) => (s.deleted ? null : h('span.muted', s.type || 'default')) },
+      { label: 'Credits', cls: 'num', render: (s) => num(s.credits, 2) },
+    ] })) });
+}
+
+// Accept both the documented shape and the server's {wallet,ledger:[{delta,reason,createdAt}],earnedCredits,…}.
 function normCredits(r) {
   const w = r.wallet || {};
   return {
-    ...r,
-    balance: r.balance ?? w.balanceCredits ?? 0,
-    enforced: r.enforced ?? w.enforced,
-    earnedAll: r.earnedCredits, spentAll: r.spentCredits,
-    earnRate: r.earnRate ?? r.rates?.nodeEarnRate,
+    ...r, balance: r.balance ?? w.balanceCredits ?? 0, enforced: r.enforced ?? w.enforced,
+    earnedAll: r.earnedCredits, spentAll: r.spentCredits, earnRate: r.earnRate ?? r.rates?.nodeEarnRate,
     ledger: (r.ledger || []).map((e) => ({ ...e, at: e.at || e.createdAt, amount: e.amount ?? e.delta ?? 0, description: e.description || e.reason || e.kind })),
   };
 }
 
-// Diverging daily bars: earned above the baseline, spent below. Hover/focus a day for its values.
+// One bar up (earned) and one down (spent) per day, on one scale. Hover a day, or focus the chart and use the arrow keys.
 function chart(days) {
-  const tip = h('div.tip', { hidden: true, role: 'status' });
-  const wrap = h('div.chart');
-  let lastW = 0;
-  const draw = (W) => {
-    const H = 200, top = 12, bottom = 22, left = 36;
-    const max = Math.max(1, ...days.map((d) => Math.max(d.earned || 0, d.spent || 0)));
-    const mid = top + (H - top - bottom) / 2, half = (H - top - bottom) / 2;
-    const bw = (W - left) / days.length, barW = Math.max(2, Math.min(14, bw - 3));
-    const y = (v) => (v / max) * half;
-    const NS = 'http://www.w3.org/2000/svg';
-    const s = (tag, attrs, ...kids) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };
-    const r = Math.min(4, barW / 2);
-    // bar with rounded data-end only
-    const up = (x, h0) => h0 < 0.5 ? '' : `M${x},${mid - 1} v${-Math.max(0, h0 - r)} q0,${-r} ${r},${-r} h${barW - 2 * r} q${r},0 ${r},${r} v${Math.max(0, h0 - r)} z`;
-    const down = (x, h0) => h0 < 0.5 ? '' : `M${x},${mid + 1} v${Math.max(0, h0 - r)} q0,${r} ${r},${r} h${barW - 2 * r} q${r},0 ${r},${-r} v${-Math.max(0, h0 - r)} z`;
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': 'Daily credits earned and spent, last 30 days' },
-      s('line', { class: 'grid-line', x1: left, x2: W, y1: top, y2: top }),
-      s('line', { class: 'grid-line', x1: left, x2: W, y1: H - bottom, y2: H - bottom }),
-      s('text', { class: 'axis-text', x: left - 6, y: top + 4, 'text-anchor': 'end' }, `+${num(max)}`),
-      s('text', { class: 'axis-text', x: left - 6, y: mid + 4, 'text-anchor': 'end' }, '0'),
-      s('text', { class: 'axis-text', x: left - 6, y: H - bottom + 4, 'text-anchor': 'end' }, `−${num(max)}`),
-      ...days.map((d, i) => {
-        const x = left + i * bw + (bw - barW) / 2;
-        const g = s('g', { class: 'col', tabindex: '0', 'aria-label': `${d.day}: earned ${num(d.earned, 1)}, spent ${num(d.spent, 1)}` },
-          s('rect', { class: 'hit', x: left + i * bw, y: top, width: bw, height: H - top - bottom, rx: 3 }),
-          s('path', { class: 's1', d: up(x, y(d.earned || 0)) }),
-          s('path', { class: 's2', d: down(x, y(d.spent || 0)) }));
-        const show = () => {
-          tip.hidden = false;
-          tip.replaceChildren(h('b', new Date(d.day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })),
-            h('div', h('span.sw', { style: { background: 'var(--series-1)' } }), `Earned ${num(d.earned, 1)}`),
-            h('div', h('span.sw', { style: { background: 'var(--series-2)' } }), `Spent ${num(d.spent, 1)}`));
-          const box = wrap.getBoundingClientRect(), gb = g.getBoundingClientRect();
-          tip.style.left = `${Math.min(box.width - 60, Math.max(60, gb.left - box.left + gb.width / 2))}px`;
-          tip.style.top = `${gb.top - box.top + 8}px`;
-        };
-        g.addEventListener('mouseenter', show); g.addEventListener('focus', show);
-        g.addEventListener('mouseleave', () => { tip.hidden = true; }); g.addEventListener('blur', () => { tip.hidden = true; });
-        return g;
-      }),
-      s('line', { class: 'axis-line', x1: left, x2: W, y1: mid, y2: mid }),
-      ...[0, Math.floor(days.length / 2), days.length - 1].map((i) => s('text', { class: 'axis-text', x: left + i * bw + bw / 2, y: H - 4, 'text-anchor': i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle' },
-        new Date(days[i].day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))));
+  const tip = h('div.tip', { hidden: true }), wrap = h('div.chart');
+  const day = (d) => new Date(`${d.day}T00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const swatch = (n) => h('span.sw', { style: { background: `var(--series-${n})` } });
+  const peak = Math.max(...days.map((d) => Math.max(d.earned || 0, d.spent || 0))), unit = 10 ** Math.floor(Math.log10(peak));
+  const max = [1, 2, 5, 10].map((k) => k * unit).find((v) => v >= peak); // a round number for the axis
+  const s = (tag, attrs, ...kids) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };
+  let width = 0, sel = days.length - 1;
+
+  function draw() {
+    const H = 200, top = 8, bottom = 24, left = 40, half = (H - top - bottom) / 2, mid = top + half;
+    const step = (width - left) / days.length, w = Math.max(2, Math.min(14, step - 2)), r = Math.min(4, w / 2);
+    // dir 1 grows up, -1 down. Only the data end is round.
+    const bar = (x, v, dir) => {
+      const len = ((v || 0) / max) * half, q = Math.min(r, len);
+      return len < 0.5 ? '' : `M${x},${mid - dir} v${-dir * (len - q)} q0,${-dir * q} ${q},${-dir * q} h${w - 2 * q} q${q},0 ${q},${dir * q} v${dir * (len - q)} z`;
+    };
+    const text = (x, y, anchor, t) => s('text', { class: 'axis-text', x, y, 'text-anchor': anchor }, t);
+    const cols = days.map((d, i) => {
+      const g = s('g', { class: 'col', role: 'img', tabindex: i === sel ? 0 : -1, 'aria-label': `${day(d)}: earned ${num(d.earned || 0, 1)}, spent ${num(d.spent || 0, 1)}` },
+        s('rect', { class: 'hit', x: left + i * step, y: top, width: step, height: 2 * half }),
+        s('path', { class: 's1', d: bar(left + i * step + (step - w) / 2, d.earned, 1) }), s('path', { class: 's2', d: bar(left + i * step + (step - w) / 2, d.spent, -1) }));
+      const show = () => {
+        tip.replaceChildren(h('b', day(d)), h('div', swatch(1), `Earned ${num(d.earned || 0, 1)}`), h('div', swatch(2), `Spent ${num(d.spent || 0, 1)}`));
+        tip.hidden = false;
+        const edge = tip.offsetWidth / 2;
+        Object.assign(tip.style, { left: `${Math.min(width - edge, Math.max(edge, left + (i + 0.5) * step))}px`, top: `${top + 8}px` });
+      };
+      const hide = () => { tip.hidden = true; };
+      g.addEventListener('mouseenter', show); g.addEventListener('focus', show); g.addEventListener('mouseleave', hide); g.addEventListener('blur', hide);
+      return g;
+    });
+    const svg = s('svg', { viewBox: `0 0 ${width} ${H}`, width, height: H, role: 'group', 'aria-label': 'Credits earned and spent per day. Use the arrow keys to move between days.' },
+      s('line', { class: 'grid-line', x1: left, x2: width, y1: top, y2: top }), s('line', { class: 'grid-line', x1: left, x2: width, y1: H - bottom, y2: H - bottom }),
+      text(left - 8, top + 4, 'end', num(max, 2)), text(left - 8, mid + 4, 'end', '0'), text(left - 8, H - bottom + 4, 'end', num(max, 2)),
+      ...cols, s('line', { class: 'axis-line', 'pointer-events': 'none', x1: left, x2: width, y1: mid, y2: mid }),
+      text(left, H - 4, 'start', day(days[0])), text(left + (width - left) / 2, H - 4, 'middle', day(days[days.length >> 1])), text(width, H - 4, 'end', day(days.at(-1))));
+    svg.addEventListener('keydown', (e) => {
+      const to = { ArrowLeft: sel - 1, ArrowRight: sel + 1, Home: 0, End: days.length - 1 }[e.key];
+      if (to == null || !cols[to]) return;
+      e.preventDefault();
+      cols[sel].setAttribute('tabindex', -1); sel = to; cols[sel].setAttribute('tabindex', 0); cols[sel].focus();
+    });
+    tip.hidden = true;
     wrap.replaceChildren(svg, tip);
-  };
-  new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && Math.abs(w - lastW) > 4) { lastW = w; draw(w); } }).observe(wrap);
-  return h('div.stack.tight',
-    h('div.legend', h('span', h('span.sw', { style: { background: 'var(--series-1)' } }), 'Earned by your nodes'), h('span', h('span.sw', { style: { background: 'var(--series-2)' } }), 'Spent by your sandboxes')),
-    wrap,
-    h('details', h('summary.small.muted', { style: { cursor: 'pointer' } }, 'Show as table'),
-      table({ rows: [...days].reverse(), cols: [
-        { label: 'Day', render: (d) => d.day },
-        { label: 'Earned', cls: 'num', render: (d) => num(d.earned, 2) },
-        { label: 'Spent', cls: 'num', render: (d) => num(d.spent, 2) },
-      ] })));
+  }
+  new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== width) { width = w; draw(); } }).observe(wrap);
+  return h('div.stack',
+    h('div.legend', h('span', swatch(1), 'Earned by your nodes'), h('span', swatch(2), 'Spent by your sandboxes')), wrap,
+    h('details.more', h('summary', icon('chevron', 'sm'), 'Show as table'), table({ rows: [...days].reverse(), cols: [
+      { label: 'Day', render: (d) => day(d) },
+      { label: 'Earned', cls: 'num', render: (d) => num(d.earned || 0, 2) },
+      { label: 'Spent', cls: 'num', render: (d) => num(d.spent || 0, 2) },
+    ] })));
 }

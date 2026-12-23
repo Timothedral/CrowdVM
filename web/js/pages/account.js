@@ -1,229 +1,192 @@
-// Account: profile, connections, password, data & privacy, close/erase, appearance, CLI setup.
-import { h, icon, btn, initials, time, dateTime, plural } from '../dom.js';
-import { api, auth, request, errText } from '../api.js';
-import { pageHead, card, field, toast, toastErr, copyable, segmented, checkbox, confirmDialog, loading, errorBox, menuButton } from '../ui.js';
+// Account: name, ways to sign in, email, what the server keeps, the CLI, close and erase.
+// The theme and "Sign out" are in the account menu at the bottom of the sidebar.
+import { h, icon, btn, time, dateTime, plural } from '../dom.js';
+import { api, auth, request } from '../api.js';
+import { pageHead, section, table, field, toast, toastErr, copyable, checkbox, modal, confirmDialog, loading, errorBox, menuButton } from '../ui.js';
 
-const METHODS = { password: 'Username & password', email: 'Email sign-in code', agent: 'Agent identity' };
+const METHODS = { password: 'Username and password', email: 'Email sign-in code', agent: 'Agent identity' };
+const methodName = (m) => METHODS[m] || m;
+const bullets = (items) => h('ul.stack.tight', { style: { margin: 0, paddingLeft: '20px' } }, items.map((t) => h('li', t)));
+const form = (save, ...kids) => h('form.form', { novalidate: true, onsubmit: async (e) => {
+  e.preventDefault();
+  const b = e.target.querySelector('[type=submit]');
+  b.disabled = true;
+  try { await save(); } catch (err) { toastErr(err); } finally { b.disabled = false; }
+} }, kids);
 
 export default async function (ctx) {
   ctx.title('Account');
-  const page = h('div');
-  ctx.root.append(pageHead({ title: 'Account' }), page);
+  let me = ctx.session.me || {};
 
   async function reloadMe() {
     const r = await auth.me();
-    ctx.session.me = r.user || r;
+    ctx.session.me = me = r.user || r;
     ctx.refreshShell();
     draw();
   }
 
   function draw() {
-    const me = ctx.session.me || {};
-    const closed = !!me.closed;
-    page.replaceChildren(h('div.stack.loose',
-      closed ? closedBanner(me) : null,
-      h('div.grid.side',
-        h('div.stack.loose', profileCard(me, closed), passwordCard(closed), privacyCard(closed), cliCard(), dangerCard(me, closed)),
-        h('div.stack.loose', appearanceCard(), connectionsCard(me, closed), sessionCard()))));
+    const signIn = h('div.stack.loose', loading()), privacy = h('div', loading());
+    ctx.root.replaceChildren(
+      pageHead({ title: 'Account', meta: [`@${me.login || me.username}`, me.createdAt && ['joined ', time(me.createdAt)], me.isAdmin && 'server admin'] }),
+      ...(me.closed ? [closedNotice()] : []),
+      h('div.stack.loose', [profile(), signIn, privacy, cli(), danger()].map((x) => h('div', x))));
+    loadSignIn(signIn);
+    loadPrivacy(privacy);
   }
 
-  // ---------------- closed state ----------------
-  function closedBanner(me) {
-    return h('div.notice.warn', { role: 'status' }, icon('lock'), h('div.grow.stack.tight',
-      h('b', 'This account is closed.'),
-      h('div', 'Sandboxes were stopped, API keys revoked and changes are blocked. ',
-        me.purgedAt ? 'Its sandbox data was purged.' : ['Reopen it before ', h('b', dateTime(me.purgeAt)), ' to keep its sandbox data; after that it is purged for good.']),
-      h('div', 'Reopening restores access; revoked API keys stay revoked.'),
-      h('div', btn('Reopen account', { kind: 'primary', size: 'sm', ico: 'refresh', onClick: reopen }))));
+  // ---------------- closed ----------------
+  function closedNotice() {
+    return h('div.notice.warn', { style: { marginBottom: '32px' } }, icon('lock'), h('div.stack',
+      h('div', h('b', 'This account is closed. '), 'Its sandboxes are stopped, its API keys are revoked and nothing can be changed. ',
+        me.purgedAt ? 'Its sandbox data is deleted. ' : ['Reopen it before ', h('b', dateTime(me.purgeAt)), ' to keep its sandbox data. '], 'Revoked API keys stay revoked.'),
+      h('div', { style: { padding: '0 0 8px' } }, btn('Reopen account', { kind: 'primary', onClick: reopen }))));
   }
   async function reopen() {
     try {
       const r = await api.post('/account/reopen', {});
-      toast(r.purged ? 'Account reopened. Its sandbox data was already purged.' : 'Account reopened');
+      toast(r.purged ? 'Account reopened. Its sandbox data was already deleted.' : 'Account reopened');
       await reloadMe();
     } catch (e) { toastErr(e); }
   }
 
-  // ---------------- profile ----------------
-  function profileCard(me, closed) {
-    const name = me.displayName || me.login || me.username;
-    const display = h('input.input', { value: me.displayName || '', placeholder: name, maxlength: 80, disabled: closed });
-    const save = btn('Save', { size: 'sm', kind: 'primary', disabled: closed, onClick: async () => {
-      try { const r = await request('PATCH', '/auth/me', { displayName: display.value.trim() }); ctx.session.me = r.user || { ...me, displayName: display.value.trim() }; toast('Profile saved'); ctx.refreshShell(); }
-      catch (e) { toastErr(e); }
-    } });
-    return card({ title: 'Profile', body: h('div.stack',
-      h('div.row', { style: { gap: '14px' } }, h('span.avatar.lg', initials(name)), h('div', h('b', name), h('div.faint.small', `@${me.login || me.username}${me.createdAt ? ` · joined ${time(me.createdAt).textContent}` : ''}`), me.isAdmin ? h('span.chip.accent.plain', { style: { marginTop: '4px' } }, 'server admin') : null)),
-      field('Display name', display, 'Shown to organization members.'),
-      h('div.row.end', save)) });
+  // ---------------- name ----------------
+  function profile() {
+    const name = h('input.input', { value: me.displayName || '', placeholder: me.login || me.username, maxlength: 80, disabled: !!me.closed });
+    return section({ title: 'Profile', body: form(async () => {
+      const displayName = name.value.trim();
+      const r = await request('PATCH', '/auth/me', { displayName });
+      ctx.session.me = me = r.user || { ...me, displayName };
+      toast('Profile saved'); ctx.refreshShell();
+    }, field('Display name', name, 'Members of your organizations see it.'), h('div.row', btn('Save', { kind: 'primary', type: 'submit', disabled: !!me.closed }))) });
   }
 
-  function passwordCard(closed) {
-    const cur = h('input.input', { type: 'password', autocomplete: 'current-password', disabled: closed });
-    const nw = h('input.input', { type: 'password', autocomplete: 'new-password', minlength: 8, disabled: closed });
-    const msg = h('div', { role: 'status' });
-    const form = h('form.stack', { novalidate: true }, h('div.fields', field('Current password', cur), field('New password', nw, 'At least 8 characters.')), msg, h('div.row.end', btn('Change password', { size: 'sm', type: 'submit', disabled: closed })));
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      msg.replaceChildren();
-      if (nw.value.length < 8) { msg.append(h('div.notice.err', icon('alert'), h('div', 'Use at least 8 characters.'))); return; }
-      try { await request('POST', '/auth/password', { currentPassword: cur.value, newPassword: nw.value }); cur.value = nw.value = ''; toast('Password changed'); }
-      catch (err) { msg.append(h('div.notice.err', icon('alert'), h('div', err.status === 401 ? 'The current password is wrong.' : errText(err)))); }
-    });
-    return card({ title: 'Password', body: form });
-  }
+  // ---------------- ways to sign in, email ----------------
+  async function loadSignIn(box) {
+    let r;
+    try { r = await api.get('/account/connections', undefined, { signal: ctx.signal }); }
+    catch (e) {
+      if (e.name === 'AbortError') return;
+      // Older servers: only the sign-in methods on /auth/me.
+      r = { legacy: true, connections: (me.connectionMethods || [me.connectionMethod]).filter(Boolean).map((m) => ({ method: m, primary: m === me.connectionMethod, address: m === 'email' ? me.email : null })) };
+    }
+    const conns = r.connections || [], closed = !!me.closed, many = conns.length > 1;
+    const hasPassword = r.legacy || conns.some((c) => c.method === 'password');
+    const reload = async () => { ctx.session.me = me = (await auth.me().then((x) => x.user || x, () => me)); await loadSignIn(box); };
+    const act = (p, msg) => p.then(() => { toast(msg); return reload(); }).catch(toastErr);
 
-  // ---------------- connections ----------------
-  function connectionsCard(me, closed) {
-    const box = h('div', loading());
-    const load = async () => {
-      let r;
-      try { r = await api.get('/account/connections', undefined, { signal: ctx.signal }); }
-      catch (e) {
-        if (e.name === 'AbortError') return;
-        // Older servers: only the sign-in methods on /auth/me.
-        r = { connections: (me.connectionMethods || [me.connectionMethod]).filter(Boolean).map((m) => ({ method: m, primary: m === me.connectionMethod, address: m === 'email' ? me.email : null })), legacy: true };
-      }
-      draw(r);
+    const current = r.notificationEmail && r.notificationEmail !== me.email ? r.notificationEmail : '';
+    const email = h('input.input', { type: 'email', value: me.email || '', placeholder: 'you@example.com', autocomplete: 'email', disabled: closed });
+    const notify = h('input.input', { type: 'email', value: current, placeholder: me.email || 'you@example.com', disabled: closed });
+    const saveEmail = async () => {
+      const v = email.value.trim(), n = notify.value.trim();
+      if (!v && conns.length === 1 && conns[0].method === 'email') throw new Error('You sign in with email codes only, so you need an address.');
+      if (v !== (me.email || '')) await request('PATCH', '/auth/me', { email: v });
+      if (!r.legacy && n !== current) await api.patch('/account-settings', { notifyEmail: n });
+      toast('Email saved'); await reload();
     };
-    const act = (p, msg) => p.then(async () => { toast(msg); try { const x = await request('GET', '/auth/me'); ctx.session.me = me = x.user || x; } catch { /* keep */ } load(); }, toastErr);
-    const draw = (r) => {
-      const conns = r.connections || [];
-      const email = h('input.input', { type: 'email', value: me.email || '', placeholder: 'you@example.com', autocomplete: 'email', disabled: closed });
-      const notify = h('input.input', { type: 'email', value: r.notificationEmail && r.notificationEmail !== me.email ? r.notificationEmail : '', placeholder: me.email || 'you@example.com', disabled: closed });
-      box.replaceChildren(h('div.stack',
-        h('ul.stack.tight', { style: { margin: 0, padding: 0, listStyle: 'none' } }, conns.map((c) => h('li.row', { style: { gap: '8px' } },
-          icon(c.method === 'email' ? 'send' : c.method === 'agent' ? 'bot' : 'key'),
-          h('span.grow.truncate', METHODS[c.method] || c.method, c.address || c.login ? h('span.faint.small', ` · ${c.address || c.login}`) : null),
-          c.primary && conns.length > 1 ? h('span.chip.plain', 'primary') : null,
-          !r.legacy && !closed && conns.length > 1 ? menuButton([
-            !c.primary ? { label: 'Make primary', ico: 'check', onClick: () => act(api.put('/account/connections/primary', { method: c.method }), 'Primary sign-in changed') } : null,
-            { label: 'Remove…', ico: 'trash', danger: true, onClick: async () => {
-              if (await confirmDialog({ title: `Remove ${METHODS[c.method] || c.method}?`, desc: 'You can no longer sign in this way. At least one way to sign in always remains.', confirm: 'Remove', danger: true }))
+    box.replaceChildren(h('div', section({
+        title: 'Sign-in', actions: btn(hasPassword ? 'Change password…' : 'Set a password…', { disabled: closed, onClick: () => password(hasPassword, reload) }),
+        body: table({ rows: conns, cols: [
+          { label: 'Method', render: (c) => [h('span.primary-cell', methodName(c.method)), c.address || c.login ? h('span.sub', c.address || c.login) : null] },
+          many ? { label: 'Use', name: '', render: (c) => (c.primary ? h('span.muted', 'primary') : null) } : null,
+          many && !r.legacy && !closed ? { label: h('span.sr-only', 'Actions'), cls: 'act', render: (c) => menuButton([
+            !c.primary ? { label: 'Make primary', onClick: () => act(api.put('/account/connections/primary', { method: c.method }), 'Primary sign-in changed') } : null,
+            '-', { label: 'Remove…', danger: true, onClick: async () => {
+              if (await confirmDialog({ title: `Remove ${methodName(c.method).toLowerCase()}?`, desc: 'You can no longer sign in this way.', confirm: 'Remove', danger: true }))
                 act(api.del(`/account/connections/${encodeURIComponent(c.method)}`), 'Sign-in method removed');
             } },
-          ], { title: `Actions for ${METHODS[c.method] || c.method}` }) : null))),
-        field('Email', email, 'Adds email sign-in codes and is the default address for notices.'),
-        h('div.row.end', btn('Save email', { size: 'sm', disabled: closed, onClick: () => {
-          const v = email.value.trim();
-          if (!v && conns.length === 1 && conns[0].method === 'email') return toast('You sign in with email codes only, so an address is required.', 'err');
-          act(request('PATCH', '/auth/me', { email: v }), v ? 'Email saved' : 'Email removed');
-        } })),
-        r.legacy ? null : field('Notices go to', notify, 'Optional. Another address for alerts (credits, failing stops, full disks). Empty = the email above.'),
-        r.legacy ? null : h('div.row.end', btn('Save notice address', { size: 'sm', disabled: closed, onClick: () => act(api.patch('/account-settings', { notifyEmail: notify.value.trim() }), 'Notice address saved') }))));
-    };
-    load();
-    return card({ title: 'Connections', sub: 'How you sign in and where notices go.', body: box });
+          ].filter((x, i, a) => x && (x !== '-' || a[i - 1])), { title: `Actions for ${methodName(c.method)}` }) } : null,
+        ].filter(Boolean) }),
+      })),
+      h('div', section({ title: 'Email', body: form(saveEmail,
+        field('Email', email, 'You can sign in with a code sent to it. Notices go here too.'),
+        r.legacy ? null : field('Another address for notices', notify, 'Optional. For alerts about credits, failed stops and full disks.'),
+        h('div.row', btn('Save', { kind: 'primary', type: 'submit', disabled: closed }))) })));
+  }
+  function password(change, done) {
+    const cur = h('input.input', { type: 'password', autocomplete: 'current-password' });
+    const next = h('input.input', { type: 'password', autocomplete: 'new-password', minlength: 8 });
+    modal({ title: change ? 'Change password' : 'Set a password', submit: true,
+      body: h('div.stack', change ? field('Current password', cur) : null, field('New password', next, 'At least 8 characters.')),
+      actions: [{ label: 'Cancel' }, { label: 'Save password', kind: 'primary', submit: true, onClick: async () => {
+        if (next.value.length < 8) throw new Error('Use at least 8 characters.');
+        // The server answers 401 to a wrong current password. That must not end the session here.
+        await request('POST', '/auth/password', { currentPassword: cur.value, newPassword: next.value }, { allow401: true });
+        toast('Password changed'); done();
+      } }] });
   }
 
-  // ---------------- data & privacy ----------------
-  function privacyCard(closed) {
-    const box = h('div', loading());
-    const loadPolicy = async () => {
-      try { drawPolicy(await api.get('/account/data-retention', undefined, { signal: ctx.signal })); }
-      catch (e) { if (e.name !== 'AbortError') box.replaceChildren(errorBox(e, loadPolicy)); }
-    };
-    const since = (on, at) => (on && at ? h('span.faint', ' · on since ', time(at)) : null);
-    function drawPolicy(p) {
-      const zdr = checkbox('zdr', 'Zero data retention', ['Stopping a sandbox deletes it, including auto-stops and stops for missing credits. No saved snapshots.', since(p.enabled, p.enabledAt)], p.enabled);
-      const snaps = checkbox('snapshotsOff', 'Snapshots off', ['New sandboxes keep no disk when they stop, so they cannot be resumed or forked.', since(p.snapshotsOff, p.snapshotsOffAt)], p.snapshotsOff);
-      const mon = checkbox('monitoringOff', 'Monitoring off', ['New sandboxes keep no command history, process list or metrics, and send no telemetry metrics.', since(p.monitoringOff, p.monitoringOffAt)], p.monitoringOff);
-      for (const [el, key] of [[zdr, 'enabled'], [snaps, 'snapshotsOff'], [mon, 'monitoringOff']]) {
-        const input = el.querySelector('input');
-        input.disabled = closed;
-        input.addEventListener('change', () => change(input, key));
-      }
-      box.replaceChildren(h('div.stack', zdr, snaps, mon,
-        h('p.small.faint', 'Snapshots off and monitoring off apply to sandboxes created from now on.')));
-    }
+  // ---------------- data and privacy ----------------
+  async function loadPrivacy(box) {
+    const show = (body) => box.replaceChildren(section({ title: 'Data and privacy', body }));
+    const since = (on, at) => (on && at ? [' On since ', time(at), '.'] : null);
+    const drawPolicy = (p) => show(h('div.form', [
+      ['enabled', 'Zero data retention', ['A sandbox is deleted as soon as it stops, for any reason. No saved snapshots.', since(p.enabled, p.enabledAt)]],
+      ['snapshotsOff', 'Snapshots off', ['New sandboxes keep no disk when they stop. You cannot resume or fork them.', since(p.snapshotsOff, p.snapshotsOffAt)]],
+      ['monitoringOff', 'Monitoring off', ['New sandboxes keep no command history, process list or metrics.', since(p.monitoringOff, p.monitoringOffAt)]],
+    ].map(([key, title, desc]) => {
+      const el = checkbox(key, title, desc, !!p[key]), input = el.querySelector('input');
+      input.disabled = !!me.closed;
+      input.addEventListener('change', () => change(input, key));
+      return el;
+    })));
     async function change(input, key) {
-      const on = input.checked;
-      const body = { [key]: on };
+      const on = input.checked, body = { [key]: on }, typed = 'delete archived sandbox data';
       if (key === 'enabled' && on) {
         const ok = await confirmDialog({
-          title: 'Turn on zero data retention?', danger: true, confirm: 'Turn on and delete', typeToConfirm: 'delete archived sandbox data',
-          body: h('div.stack.tight.small',
-            h('p', 'This deletes data now and cannot be undone:'),
-            h('ul.stack.tight', { style: { margin: 0, paddingLeft: '18px' } },
-              h('li', 'Every stopped sandbox is deleted, with its disk.'),
-              h('li', 'Every saved snapshot is deleted.'),
-              h('li', 'From now on a sandbox is deleted as soon as it stops, and saved snapshots cannot be created.')),
-            h('p.muted', 'Turning it off later does not bring anything back.')),
+          title: 'Turn on zero data retention?', desc: 'This deletes data now. Turning it off later does not bring anything back.', danger: true, confirm: 'Turn on and delete', typeToConfirm: typed,
+          body: bullets(['Every stopped sandbox is deleted, with its disk.', 'Every saved snapshot is deleted.', 'From now on a sandbox is deleted as soon as it stops, and you cannot save snapshots.']),
         });
         if (!ok) { input.checked = false; return; }
-        body.confirmation = 'delete archived sandbox data';
+        body.confirmation = typed;
       }
       input.disabled = true;
       try {
         const r = await api.patch('/account/data-retention', body);
-        toast(key === 'enabled' && on ? `Zero data retention on${r.queuedSandboxes ? `: deleting ${plural(r.queuedSandboxes, 'stopped sandbox', 'stopped sandboxes')}` : ''}` : 'Saved');
+        toast(key === 'enabled' && on ? `Zero data retention is on${r.queuedSandboxes ? `. Deleting ${plural(r.queuedSandboxes, 'stopped sandbox', 'stopped sandboxes')}` : ''}` : 'Saved');
         drawPolicy(r);
       } catch (e) { input.checked = !on; input.disabled = false; toastErr(e); }
     }
-    loadPolicy();
-    return card({ title: 'Data & privacy', sub: 'What the server keeps about your sandboxes.', body: box });
+    try { drawPolicy(await api.get('/account/data-retention', undefined, { signal: ctx.signal })); }
+    catch (e) { if (e.name !== 'AbortError') show(errorBox(e, () => loadPrivacy(box))); }
   }
 
-  // ---------------- close / erase ----------------
-  function dangerCard(me, closed) {
-    const c = card({ title: closed ? 'Erase account' : 'Close or erase account', body: h('div.stack',
-      closed ? null : [h('div.row.between.wrap', { style: { gap: '12px' } }, h('p.small.muted.grow', { style: { minWidth: '200px' } }, 'Stop everything and lock the account. You can reopen it within 30 days.'),
-        btn('Close account…', { kind: 'danger', ico: 'lock', onClick: close })),
-      h('hr', { style: { border: 0, borderTop: '1px solid var(--border)', margin: 0 } })],
-      h('div.row.between.wrap', { style: { gap: '12px' } }, h('p.small.muted.grow', { style: { minWidth: '200px' } }, 'Delete all your data and your identity now. This cannot be undone.'),
-        btn('Erase account…', { kind: 'danger', ico: 'trash', onClick: erase }))) });
-    c.style.borderColor = 'color-mix(in srgb, var(--err) 35%, var(--border))';
-    return c;
+  // ---------------- CLI ----------------
+  const cli = () => section({ title: 'Use the CLI', body: h('div.form',
+    h('div.stack.tight', copyable(`crowdvm login --server ${location.origin}`), h('span.small.faint', 'You approve it once in this browser. The CLI then gets its own API key.')),
+    h('div.stack.tight', copyable(`export CROWDVM_API_BASE=${location.origin}/api/v1`), h('span.small.faint', 'For agents and scripts. Put an ', h('a', { href: '/keys' }, 'API key'), ' in ', h('code', 'CROWDVM_API_KEY'), '.'))) });
+
+  // ---------------- close, erase ----------------
+  function danger() {
+    const row = (text, label, onClick) => h('div.row.between', { style: { gap: '16px' } }, h('span.grow.muted', text), btn(label, { kind: 'danger', onClick }));
+    return section({ title: me.closed ? 'Erase account' : 'Close or erase account', body: h('div.form',
+      me.closed ? null : row('Stop everything and lock the account. You can reopen it within 30 days.', 'Close account…', close),
+      row('Delete all your data and your identity now. This cannot be undone.', 'Erase account…', erase)) });
   }
   async function close() {
-    const ok = await confirmDialog({
-      title: 'Close your account?', danger: true, confirm: 'Close account', typeToConfirm: 'close my account',
-      body: h('div.stack.tight.small',
-        h('ul.stack.tight', { style: { margin: 0, paddingLeft: '18px' } },
-          h('li', 'Running sandboxes are stopped; their disks are saved.'),
-          h('li', 'Every API key is revoked, also for the CLI. Reopening does not restore them.'),
-          h('li', 'Other browser and CLI sessions are signed out.'),
-          h('li', 'Nothing can be created or changed while it is closed.')),
-        h('p.muted', 'Reopen it here within 30 days. After that its sandbox data is purged for good.')),
-    });
-    if (!ok) return;
-    try { const r = await api.post('/account/close', { confirmation: 'close my account' }); toast(`Account closed${r.stoppedSandboxes ? `, stopping ${plural(r.stoppedSandboxes, 'sandbox', 'sandboxes')}` : ''}`); await reloadMe(); }
-    catch (e) { toastErr(e); }
+    const typed = 'close my account';
+    if (!(await confirmDialog({
+      title: 'Close your account?', desc: 'You can reopen it here within 30 days. After that its sandbox data is deleted for good.', danger: true, confirm: 'Close account', typeToConfirm: typed,
+      body: bullets(['Running sandboxes are stopped. Their disks are saved.', 'Every API key is revoked, also the ones of the CLI. Reopening does not restore them.',
+        'Other browsers and CLIs are signed out.', 'Nothing can be created or changed while it is closed.']),
+    }))) return;
+    try {
+      const r = await api.post('/account/close', { confirmation: typed });
+      toast(`Account closed${r.stoppedSandboxes ? `. Stopping ${plural(r.stoppedSandboxes, 'sandbox', 'sandboxes')}` : ''}`);
+      await reloadMe();
+    } catch (e) { toastErr(e); }
   }
   async function erase() {
-    const ok = await confirmDialog({
-      title: 'Erase your account?', danger: true, confirm: 'Erase everything', typeToConfirm: 'erase my account',
-      body: h('div.stack.tight.small',
-        h('p', 'Right now and for good:'),
-        h('ul.stack.tight', { style: { margin: 0, paddingLeft: '18px' } },
-          h('li', 'Every sandbox, disk and saved snapshot is deleted.'),
-          h('li', 'Webhooks, telemetry export and API keys are removed.'),
-          h('li', 'Your username, email, name and password are wiped and you leave every organization.'),
-          h('li', 'You are signed out everywhere and cannot sign in again.')),
-        h('p.muted', 'Credit ledger and audit records stay, without your identity.')),
-    });
-    if (!ok) return;
-    try { await api.post('/account/erase', { confirmation: 'erase my account' }); ctx.session.me = null; location.href = '/login'; }
+    const typed = 'erase my account';
+    if (!(await confirmDialog({
+      title: 'Erase your account?', desc: 'This happens now and cannot be undone.', danger: true, confirm: 'Erase everything', typeToConfirm: typed,
+      body: h('div.stack', bullets(['Every sandbox, disk and saved snapshot is deleted.', 'Webhooks, telemetry export and API keys are removed.',
+        'Your username, email, name and password are deleted and you leave every organization.', 'You are signed out everywhere and cannot sign in again.']),
+      h('p.small.faint', 'The credit history and the audit log stay, without your identity.')),
+    }))) return;
+    try { await api.post('/account/erase', { confirmation: typed }); ctx.session.me = null; location.href = '/login'; }
     catch (e) { toastErr(e); }
-  }
-
-  // ---------------- misc ----------------
-  function cliCard() {
-    return card({ title: 'Use the CLI', sub: 'Sign in once; the CLI gets its own API key after you approve it in this browser.', body: h('div.stack',
-      copyable(`crowdvm login --server ${location.origin}`),
-      h('p.small.muted', 'Agents and scripts can use an ', h('a', { href: '/keys' }, 'API key'), ' instead: ', h('code', 'CROWDVM_API_KEY'), ' and ', h('code', `CROWDVM_API_BASE=${location.origin}/api/v1`), '.')) });
-  }
-  function appearanceCard() {
-    const theme = (() => { try { return localStorage.getItem('crowdvm.theme') || 'system'; } catch { return 'system'; } })();
-    const seg = segmented([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], theme, (t) => {
-      try { t === 'system' ? localStorage.removeItem('crowdvm.theme') : localStorage.setItem('crowdvm.theme', t); } catch { /* blocked */ }
-      if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
-    }, 'Theme');
-    return card({ title: 'Appearance', body: h('div.field', h('span.label', 'Theme'), seg) });
-  }
-  function sessionCard() {
-    return card({ title: 'Session', body: h('div.stack', h('p.small.muted', 'You are signed in to this browser with a session cookie.'),
-      btn('Sign out', { kind: 'danger', ico: 'logout', onClick: async () => { try { await request('POST', '/auth/logout', {}); } catch { /* */ } location.href = '/login'; } })) });
   }
 
   draw();
