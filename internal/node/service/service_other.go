@@ -19,3 +19,6 @@ func RunService(func(context.Context) error) (bool, error) { return false, nil }
 
 // RestartsOnExit: no service manager here restarts the node.
 func RestartsOnExit() bool { return false }
+
+// RestartTask: logon tasks are for Windows.
+func RestartTask(string, []string, func() bool) error { return ErrNoTask }

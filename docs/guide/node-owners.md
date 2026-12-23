@@ -396,6 +396,13 @@ running node, and the new build brings the systemd unit up to date. An older or 
 release is only installed with `--force`. When the page knows of a newer release it
 shows an Update node button that does the same.
 
+On Windows with `install-service --logon-task`, `update` ends the running
+`crowdvm-node.exe`, starts it again and says when the new version is connected. A node older
+than 0.1.7 does not do that yet: run `update` a second time, that restarts it. To do it by
+hand, end `crowdvm-node.exe` (not `qemu-system-x86_64.exe`) in the Task Manager and run
+`schtasks /Run /TN crowdvm-node`. Do not end the task itself, that can take the sandboxes
+along.
+
 When the server says the node misses a required update, a node that runs as a service
 updates itself (see [Updates and compatibility](updates.md) for what an outdated node
 may still do, the `auto-update` setting and when it is unavailable).

@@ -198,6 +198,49 @@ func uninstallTask(out io.Writer) error {
 	return schtasks(out, "/Delete", "/F", "/TN", Name)
 }
 
+// RestartTask restarts the node of the logon task, which listens on the local
+// port, and leaves its VMs alone: it ends that one process, not the task, whose
+// end takes QEMU along. up waits until the new node answers. args start it.
+func RestartTask(port string, args []string, up func() bool) error {
+	if exec.Command("schtasks", "/Query", "/TN", Name).Run() != nil {
+		return ErrNoTask
+	}
+	out, err := exec.Command("netstat", "-ano").Output()
+	if err != nil {
+		return fmt.Errorf("netstat: %w", err)
+	}
+	pid, err := listenerPID(string(out), port)
+	if err != nil {
+		return err
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	if err := p.Kill(); err != nil {
+		return fmt.Errorf("end the running node (process %d): %w", pid, err)
+	}
+	_, _ = p.Wait()
+	if schtasks(io.Discard, "/Run", "/TN", Name) == nil && up() {
+		return nil
+	}
+	// Windows may count the task as running while its QEMUs do, and then starts
+	// no second one. The node runs without the task until the next logon.
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start the node: %w", err)
+	}
+	if !up() {
+		return errors.New("the node does not answer after its restart")
+	}
+	return nil
+}
+
 func quote(s string) string {
 	if !strings.ContainsAny(s, " \t\"") {
 		return s
