@@ -181,6 +181,19 @@ func newFakeDriver(t *testing.T, g *fakeGuest) *fakeDriver {
 
 func (d *fakeDriver) Name() string { return "fake" }
 
+// SweepImages: vm.ImageSweeper, of a store in which nothing uses an image.
+func (d *fakeDriver) SweepImages(ids []string) (gone []string) {
+	d.store.mu.Lock()
+	defer d.store.mu.Unlock()
+	for _, id := range ids {
+		if _, ok := d.store.images[id]; ok {
+			delete(d.store.images, id)
+			gone = append(gone, id)
+		}
+	}
+	return gone
+}
+
 // Unpause, SetKeepFree: vm.DiskPauser. paused: a full drive paused its VMs.
 func (d *fakeDriver) Unpause(_ context.Context, _ string, on bool) bool {
 	if !on {
@@ -475,6 +488,7 @@ type fakeServer struct {
 	puts     int
 	reported map[string]proto.SnapshotRef // POST /node/v1/snapshots
 	putOrder []string
+	unneeded []string // GET /node/v1/images
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -495,6 +509,11 @@ func newFakeServer(t *testing.T) *fakeServer {
 		s.mu.Lock()
 		s.events = append(s.events, evs...)
 		s.mu.Unlock()
+	})
+	nodeAPI.HandleFunc("GET /node/v1/images", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]any{"unneeded": s.unneeded})
 	})
 	nodeAPI.HandleFunc("GET /node/v1/snapshots/{id}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()

@@ -254,6 +254,12 @@ per-command cgroups under the delegated transient unit
   the guest instead (it ships with every boot): the `crowdvm` skill in every
   harness's skills dir, Chrome's `initial_preferences` (no first-run Terms
   dialog) when the image lacks it.
+  Old images go (`internal/server/image_gc.go`): every 10 min the server notes
+  which images are needed (default, newest of each name, any sandbox that is not
+  deleted, any snapshot row that is not purged) and erases its copy of those
+  not needed for 7 days. Nodes ask for that list every 30 min
+  (`unneeded` of `GET /node/v1/images`) and erase theirs, unless one of their
+  VMs or layers builds on it. An image the server never had stays.
 * Every VM runs on a qcow2 overlay. On Linux its files bypass the host page
   cache (`cache=none`; `aio=io_uring`, else `native`, else `threads`, probed on
   the real binary in the data dir at node start; page cache when the filesystem

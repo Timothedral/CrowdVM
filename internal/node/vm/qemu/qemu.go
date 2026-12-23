@@ -151,6 +151,7 @@ var (
 	_ vm.Reticketer    = (*Driver)(nil)
 	_ vm.PIDer         = (*Driver)(nil)
 	_ vm.DiskPauser    = (*Driver)(nil)
+	_ vm.ImageSweeper  = (*Driver)(nil)
 )
 
 // vmRecord is persisted as vms/<id>/vm.json (0600: holds the guest token).

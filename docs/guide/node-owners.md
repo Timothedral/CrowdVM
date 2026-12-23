@@ -191,7 +191,8 @@ right after the merge, even while uploads to the server fail. A stopped sandbox'
 is erased one day after the stop once the server holds a copy (server flag
 `--node-cache`); resuming it later downloads it again, so from then on it needs as much
 room on a node as a new sandbox (13 GiB left below the limit). The disk of a new sandbox
-that never came up is erased at once.
+that never came up is erased at once. An old base image goes a week after the last sandbox
+or save that builds on it, wherever that is; the newest one always stays.
 
 `crowdvm-node status` and the node page say when the node takes no new sandboxes
 because of its disk, and whether `disk` or the free space on your drive is the reason.

@@ -838,7 +838,7 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if kind == store.BlobImage {
-		_, _ = s.DB.Exec(`INSERT INTO images(id,size_bytes,sha256,uploaded_by,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes, sha256=excluded.sha256, uploaded_by=excluded.uploaded_by, created_at=excluded.created_at`,
+		_, _ = s.DB.Exec(`INSERT INTO images(id,size_bytes,sha256,uploaded_by,created_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes, sha256=excluded.sha256, uploaded_by=excluded.uploaded_by, created_at=excluded.created_at, last_needed_at=NULL`,
 			id, bi.Size, bi.SHA256, nodeFrom(r).ID, store.Now())
 	} else if s.snapshotGone(id, ref.SandboxID) {
 		_ = s.Blobs.Delete(kind, id)
@@ -942,7 +942,8 @@ func (s *Server) handleNodeImages(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []store.BlobInfo{}
 	}
-	writeRawJSON(w, 200, map[string]any{"images": list, "default": s.defaultImage()})
+	unneeded, _ := s.unneededImages() // on an error none: nodes erase nothing
+	writeRawJSON(w, 200, map[string]any{"images": list, "default": s.defaultImage(), "unneeded": unneeded})
 }
 
 func (s *Server) handleBenchDownload(w http.ResponseWriter, r *http.Request) {

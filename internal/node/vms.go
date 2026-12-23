@@ -794,6 +794,7 @@ func (n *Node) snapshotLoop(ctx context.Context) {
 			if st, ok := n.drv.Store().(vm.OrphanSweeper); ok {
 				st.SweepOrphans()
 			}
+			n.sweepImages(ctx)
 			continue
 		case <-t.C:
 		}
