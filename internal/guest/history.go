@@ -471,6 +471,9 @@ func (a *Agent) handleHistoryExport(w http.ResponseWriter, r *http.Request) {
 		samples = a.samples.pending(200)
 	}
 	ex := a.hist.export(flush, maxBytes, samples)
+	if !a.hist.unmonitor {
+		ex.MemoryPeakBytes, ex.OOMKills = a.samples.memPeak.Load(), oomKills()
+	}
 	ok(w, "history.export", ex)
 }
 

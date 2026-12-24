@@ -211,7 +211,7 @@ with --keep it snapshots as usual.`,
 				return err
 			}
 			req := &client.CreateSandboxRequest{Type: sf.typ, Env: env, Labels: labels, Environment: sf.environment, NoEnv: sf.noEnv,
-				FailFast: sf.failFast, From: from, TTLSeconds: client.TTLSeconds(runTTL), Name: "crowdvm run"}
+				FailFast: sf.failFast, From: from, TTLSeconds: client.TTLSeconds(runTTL), Name: "crowdvm run", Project: projectHash()}
 			if req.Placement, err = sf.placement(); err != nil {
 				return err
 			}
@@ -289,6 +289,9 @@ with --keep it snapshots as usual.`,
 			if usageErr == nil && id != "" {
 				summary["credits"] = firstFloat(usage.Credits, usage.Dollars)
 				summary["dollars"] = usage.Dollars
+				if hint := endHint(usage.Memory); hint != "" {
+					summary["hint"] = hint
+				}
 			}
 			if a.jsonOut {
 				a.emit(summary)
@@ -308,6 +311,9 @@ with --keep it snapshots as usual.`,
 					exitText = "failed"
 				}
 				fmt.Fprintf(a.Err, "%s · %s · %s%s · %s %s\n", exitText, shortDur(elapsed), summary["sandboxType"], cr, id, tail)
+				if hint, ok := summary["hint"]; ok {
+					fmt.Fprintln(a.Err, hint)
+				}
 			}
 			if runErr != nil {
 				return runErr

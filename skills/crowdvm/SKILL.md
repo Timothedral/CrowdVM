@@ -51,7 +51,7 @@ them the URL and code, then run `crowdvm login --wait`. Never invent a key or a 
 ## One-shot job
 
 ```sh
-crowdvm run --push . --type large -- make -j8 test
+crowdvm run --push . --type 8c4g -- make -j8 test
 ```
 
 This creates a sandbox, copies this folder, runs the command there with live output,
@@ -61,7 +61,7 @@ snapshots, so parallel `run` jobs upload no disk backups.
 ## A sandbox you keep
 
 ```sh
-id=$(crowdvm new --type large --json=false)               # prints only the id, once ready
+id=$(crowdvm new --type 8c4g --json=false)                # prints only the id, once ready
 crowdvm exec "$id" --push . --timeout 0 -- make -j8 test  # copy this folder, run in the copy
 crowdvm exec "$id" --cwd <folder> "ls dist"               # --cwd is relative to /home/user
 crowdvm scp -r --api "$id":/home/user/<folder>/dist ./dist # copy results back, packed in one piece
@@ -82,9 +82,12 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   pushed before that are gone here and unchanged there, and nothing comes back by itself.
   Fetch results with `crowdvm scp`. To commit or push from the sandbox, clone the repository
   there instead.
-- Sizes: `small` (2 vCPU / 4 GB), `default` (4 / 8), `large` (8 / 16), `xlarge`
-  (16 / 32), or a custom shape `<vcpu>c<GB>g` such as `8c10g` when a named size doesn't
-  fit the free machines. `crowdvm limits` shows what you may start, `crowdvm nodes` the pool.
+- Start with `--type small` (2 vCPU / 4 GB) unless the job needs more. Without
+  `--type` you get `default` (4 / 8). `large` is 8 / 16, `xlarge` 16 / 32.
+  Choose CPU and RAM separately with `<vcpu>c<GB>g`: `8c4g` gives 8 vCPU / 4 GB.
+  Idle CPU is shared. Book only the RAM the job needs, as others cannot use it.
+  Go up if the job runs out of RAM. Follow the size hint next time for similar work.
+  `crowdvm limits` shows what you may start, `crowdvm nodes` the pool.
 - A sandbox stops itself 1 hour after create or resume, and a job that runs longer
   dies with it. Pass `--ttl SECONDS` or `--no-auto-stop`, or run
   `crowdvm extend "$id" --hours 4`. Commands, SSH and services do not move the
@@ -128,7 +131,7 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
 ## Parallel work
 
 ```sh
-base=$(crowdvm new --type large --json=false)
+base=$(crowdvm new --type small --json=false)
 crowdvm exec "$base" --push . --timeout 0 "npm ci"       # prepare once
 for i in 1 2 3; do
   f=$(crowdvm fork "$base" --wait --json=false)          # a copy with its own disk and machine

@@ -218,6 +218,17 @@ offers. Change the size of a stopped sandbox with `crowdvm resume ID --type larg
 larger size grows the disk; a smaller one keeps the larger disk. `df -h` in the sandbox shows
 what it can still write: less than its size when its node has little space left.
 
+### Size hints
+
+CrowdVM measures RAM use inside each sandbox about once a second and keeps the
+peak for 30 days per project. It uses these peaks to suggest a size for similar
+jobs and never changes the size on its own. The server tells projects apart by
+a hash of the git remote, not by name or path. Sandboxes created with
+`--no-monitoring` skip these measurements.
+
+`crowdvm run`, `stop` and `delete` print the hint for the sandbox they end, `new` the one
+from at least two earlier sandboxes of the project. With `--json` it is the field `hint`.
+
 ## Watching a sandbox
 
 - `crowdvm info ID`, `crowdvm ps ID` (processes, busiest first), `crowdvm history ID`

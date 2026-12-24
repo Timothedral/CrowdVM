@@ -44,7 +44,7 @@ Always pass the sandbox id. The "current sandbox" is per shell and is unreliable
 scripts.
 
 ```sh
-id=$(crowdvm new --type large --json | jq -r 'select(.event=="ready") | .id')
+id=$(crowdvm new --type small --json | jq -r 'select(.event=="ready") | .id')
 crowdvm push "$id" .                                     # git-aware copy to /home/user/<dir name>
 crowdvm exec "$id" --cwd myrepo --timeout 0 -- make -j8 test
 crowdvm scp "$id":/home/user/myrepo/report.xml ./
@@ -62,7 +62,7 @@ crowdvm stop "$id"                                       # keeps the disk; crowd
   output lines and its exit code. `crowdvm wait "$id" --until 'test -e done'` waits for
   a condition in the sandbox. With `--timeout 540` it gives up before the time limit of
   the agent's tool (exit 124) and the job runs on. Do not loop over `sleep`.
-- One-shot jobs: `crowdvm run --push . --type large -- make test` creates a sandbox,
+- One-shot jobs: `crowdvm run --push . --type small -- make test` creates a sandbox,
   runs the command and deletes the sandbox.
 - Parallel work: prepare one sandbox, then `crowdvm fork "$id" --wait` as often as you
   need. A fork of a running sandbox is a copy of its disk at that moment.
@@ -81,7 +81,7 @@ agent a label of its own:
 
 ```sh
 export CROWDVM_LABEL=agent=fix-login     # KEY=VALUE, comma-separated for several
-crowdvm new --type large                 # labeled agent=fix-login; --label adds more
+crowdvm new --type small                 # labeled agent=fix-login; --label adds more
 crowdvm list --label agent=fix-login     # only this agent's sandboxes
 ```
 

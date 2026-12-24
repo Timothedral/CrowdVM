@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -46,6 +47,8 @@ type sampler struct {
 	diskLevel   int // last alerted level (0, 85, 95)
 	diskAlertAt map[int]time.Time
 	cleanedAt   time.Time
+
+	memPeak atomic.Int64 // bytes, since the start
 }
 
 func newSampler(a *Agent) *sampler { return &sampler{a: a, diskAlertAt: map[int]time.Time{}} }
@@ -59,6 +62,9 @@ func (a *Agent) dfPath() string {
 }
 
 func (s *sampler) loop(stop <-chan struct{}) {
+	if !s.a.hist.unmonitor {
+		go s.watchMemory(stop)
+	}
 	s.tick(time.Now())
 	t := time.NewTicker(sampleEvery)
 	defer t.Stop()
@@ -70,6 +76,34 @@ func (s *sampler) loop(stop <-chan struct{}) {
 			s.tick(now)
 		}
 	}
+}
+
+// watchMemory keeps the peak of the RAM in use: a linker's, say, falls between
+// two samples.
+func (s *sampler) watchMemory(stop <-chan struct{}) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		mi := meminfo()
+		s.memPeak.Store(max(s.memPeak.Load(), mi["MemTotal"]-mi["MemAvailable"]))
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// oomKills counts the processes the kernel killed for lack of RAM since boot.
+func oomKills() int64 {
+	b, _ := os.ReadFile("/proc/vmstat")
+	for l := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(l, "oom_kill "); ok {
+			n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			return n
+		}
+	}
+	return 0
 }
 
 func (s *sampler) tick(now time.Time) {

@@ -877,6 +877,10 @@ type HistoryExport struct {
 	// Now: the guest's clock when it built the export, so the server can
 	// place record times on its own clock (history privacy periods).
 	Now time.Time `json:"now,omitempty"`
+	// Since the sandbox booted: the most RAM in use (looked at every second)
+	// and how many processes the kernel killed for lack of it.
+	MemoryPeakBytes int64 `json:"memoryPeakBytes,omitempty"`
+	OOMKills        int64 `json:"oomKills,omitempty"`
 }
 
 // HistoryChunk is a piece of a command's output (Data is base64 in JSON).

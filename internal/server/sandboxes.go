@@ -756,11 +756,15 @@ func (s *Server) handleSandboxUsage(c *Ctx) error {
 	}
 	secs, running := s.usageSeconds(sb.ID, since.UnixMilli(), until.UnixMilli())
 	spec, _ := api.SizeByName(sb.Size)
-	return c.OK(200, "sandbox.usage", map[string]any{
+	out := map[string]any{
 		"sandboxId": sb.ID, "sandboxType": spec.Name, "billingMultiplier": spec.Multiplier,
 		"since": ts(since), "until": ts(until), "seconds": int(secs), "dollars": round6(secs / float64(s.Cfg.SecondsPerDollar)),
 		"secondsPerDollar": s.Cfg.SecondsPerDollar, "running": running, "credits": round6(secs / 3600),
-	})
+	}
+	if m := s.memoryUsage(c.R.Context(), sb); m != nil {
+		out["memory"] = m
+	}
+	return c.OK(200, "sandbox.usage", out)
 }
 
 // ---------------------------------------------------------------------------
@@ -796,6 +800,9 @@ type CreateSandboxRequest struct {
 	// of sandboxes (issue #19).
 	// Decoded strictly: a misspelled cap must not give an uncapped key.
 	Fleet json.RawMessage `json:"fleet"`
+	// Project tells the sandboxes of one project apart from others (a hash
+	// the client makes), for the size hint.
+	Project string `json:"project"`
 }
 
 func (s *Server) handleCreateSandbox(c *Ctx) error {
@@ -1076,6 +1083,9 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 		if src != nil && req.NewDiskKey {
 			_ = s.SetSandboxExtra(sb.ID, "newDiskKey", true) // see ensureDiskKey
 		}
+		if projectRe.MatchString(req.Project) {
+			_ = s.SetSandboxExtra(sb.ID, "project", req.Project)
+		}
 		if d := s.snapshotDiskGiB(parent); d > 0 {
 			_ = s.SetSandboxExtra(sb.ID, "diskGiB", d) // the saved disk, never shrunk (bugs-r18-sonnet 4)
 		}
@@ -1153,6 +1163,9 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	}
 	if len(req.HostedPorts) > 0 {
 		resp["hostedPorts"] = s.hostPorts(c, first, req.HostedPorts)
+	}
+	if h := s.projectSizeHint(u.ID, req.Project, spec); h != nil {
+		resp["sizeHint"] = h
 	}
 	if fleet != nil {
 		resp["fleet"] = fleet // servers before 0.1.4 ignore the request's: a client can tell

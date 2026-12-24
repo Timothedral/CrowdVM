@@ -418,6 +418,16 @@ func (s *Server) diagSandboxes(nodeID, tsv string) {
 		}
 		size, _ := api.SizeByName(sb.Size)
 		v["sandbox"], v["mem_booked_MiB"] = sb.ID, size.MemoryMiB
+		// What the sandbox says itself: the only CPU use known on a Windows node.
+		var raw string
+		var smp proto.GuestSample
+		if s.DB.QueryRow(`SELECT data FROM process_samples WHERE sandbox_id=? AND sampled_at>? ORDER BY sampled_at DESC LIMIT 1`, sb.ID, store.Now()-120_000).Scan(&raw) == nil &&
+			json.Unmarshal([]byte(raw), &smp) == nil {
+			v["programs_MiB"] = smp.MemoryUsedBytes >> 20
+			if v["cpus_used"] == nil {
+				v["cpus_used"], v["vcpu"] = round2(smp.CPUUtilization*float64(size.VCPU)), size.VCPU
+			}
+		}
 		out = append(out, diagLine("sandbox", v))
 	}
 	s.diagWrite(out...)

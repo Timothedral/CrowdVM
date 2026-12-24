@@ -163,6 +163,8 @@ type CreateSandboxRequest struct {
 	NewDiskKey bool `json:"newDiskKey,omitempty"`
 	// Fleet (CrowdVM): the sandbox's own key gets these fleet rights.
 	Fleet *Fleet `json:"fleet,omitempty"`
+	// Project (CrowdVM): a hash, the same for all sandboxes of one project.
+	Project string `json:"project,omitempty"`
 }
 
 // Placement (CrowdVM extension of create, resume and fork) pins a sandbox to
@@ -184,6 +186,8 @@ type CreateSandboxResponse struct {
 	Sandboxes   []Sandbox    `json:"sandboxes,omitempty"`
 	HostedPorts []HostedPort `json:"hostedPorts,omitempty"`
 	Fleet       *Fleet       `json:"fleet,omitempty"` // nil from a server that ignored the request's (before 0.1.4)
+	// SizeHint (CrowdVM): earlier sandboxes of the project needed much less RAM.
+	SizeHint *SizeHint `json:"sizeHint,omitempty"`
 }
 
 type ResumeRequest struct {
@@ -735,6 +739,18 @@ type SandboxUsage struct {
 	Running           bool    `json:"running"`
 	// Credits is a CrowdVM extension (credits spent in the window).
 	Credits *float64 `json:"credits,omitempty"`
+	// Memory (CrowdVM): nil when not measured.
+	Memory *SizeHint `json:"memory,omitempty"`
+}
+
+// SizeHint (CrowdVM) compares the most RAM sandboxes used with what they
+// booked. SuggestedType is empty when the size was about right.
+type SizeHint struct {
+	Sandboxes     int     `json:"sandboxes,omitempty"` // of the project, on create
+	PeakGB        float64 `json:"peakGB"`
+	BookedGB      int     `json:"bookedGB"`
+	OutOfMemory   bool    `json:"outOfMemory,omitempty"`
+	SuggestedType string  `json:"suggestedType,omitempty"`
 }
 
 type DataRetention struct {

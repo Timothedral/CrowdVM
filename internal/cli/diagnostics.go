@@ -83,17 +83,17 @@ type diagTransfer struct {
 
 // diagSummary adds up the records of internal/server/diag.go.
 type diagSummary struct {
-	first, last                          string
-	minutes                              float64
-	in, out, inPeak, outPeak             samples
-	busy, full                           float64
-	traffic                              map[string]*diagTraffic
-	nodes                                map[string]*diagNode
-	cpuUsed, cpuBooked, memUsed, memBook float64
-	boots                                map[string]float64 // by result
-	bootMs                               samples
-	steps                                map[string]samples
-	transfers                            map[string]*diagTransfer
+	first, last                                              string
+	minutes                                                  float64
+	in, out, inPeak, outPeak                                 samples
+	busy, full                                               float64
+	traffic                                                  map[string]*diagTraffic
+	nodes                                                    map[string]*diagNode
+	cpuUsed, cpuBooked, memUsed, memBook, progUsed, progBook float64
+	boots                                                    map[string]float64 // by result
+	bootMs                                                   samples
+	steps                                                    map[string]samples
+	transfers                                                map[string]*diagTransfer
 }
 
 func num(m map[string]any, k string) float64 { v, _ := m[k].(float64); return v }
@@ -142,6 +142,9 @@ func (d *diagSummary) add(r client.Object) {
 		}
 		if _, ok := r["mem_MiB"]; ok {
 			d.memUsed, d.memBook = d.memUsed+num(r, "mem_MiB"), d.memBook+num(r, "mem_booked_MiB")
+		}
+		if _, ok := r["programs_MiB"]; ok {
+			d.progUsed, d.progBook = d.progUsed+num(r, "programs_MiB"), d.progBook+num(r, "mem_booked_MiB")
 		}
 	case "boot":
 		if d.boots == nil {
@@ -214,6 +217,9 @@ func (d *diagSummary) print(w io.Writer) {
 		fmt.Fprintf(w, "\nSandboxes used %.0f%% of the CPU they booked", 100*d.cpuUsed/d.cpuBooked)
 		if d.memBook > 0 {
 			fmt.Fprintf(w, " and held %.0f%% of the memory", 100*d.memUsed/d.memBook)
+		}
+		if d.progBook > 0 {
+			fmt.Fprintf(w, "; their programs used %.0f%% of it", 100*d.progUsed/d.progBook)
 		}
 		fmt.Fprintln(w, ".")
 	}

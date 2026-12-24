@@ -243,6 +243,7 @@ func (h *histState) store(sbID string, ex *proto.HistoryExport) {
 	if b, err := h.s.SandboxByID(sbID); err == nil {
 		sb = b
 	}
+	h.s.storeMemory(sb, ex)
 	// Record times are on the guest's clock: move them onto the server's,
 	// whose clock the privacy periods use (bugs-r4-opus 7).
 	var skew int64

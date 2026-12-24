@@ -2171,7 +2171,7 @@ Usage:
   crowdvm new [flags]
 
 Examples:
-  crowdvm new --type large --ttl 7200
+  crowdvm new --type 8c4g --ttl 7200
   crowdvm new --from web-stack --host 3000 --file workspace/.env=./session.env
   crowdvm new --name driver --ttl 28800 --fleet prefix=farm-,max=4,ttl=8h
   id=$(crowdvm new --json | jq -r 'select(.event=="ready") | .id')

@@ -119,7 +119,7 @@ func (a *App) newCmd() *cobra.Command {
 		Short: "Create a sandbox and wait until it is ready",
 		Long: `Create a sandbox. With --json, prints one JSON object per line:
 {"event":"created",...}, {"event":"state",...} and finally {"event":"ready","id":...}.`,
-		Example: `  crowdvm new --type large --ttl 7200
+		Example: `  crowdvm new --type 8c4g --ttl 7200
   crowdvm new --from web-stack --host 3000 --file workspace/.env=./session.env
   crowdvm new --name driver --ttl 28800 --fleet prefix=farm-,max=4,ttl=8h
   id=$(crowdvm new --json | jq -r 'select(.event=="ready") | .id')`,
@@ -139,7 +139,7 @@ func (a *App) newCmd() *cobra.Command {
 			}
 			req := &client.CreateSandboxRequest{
 				Type: sf.typ, TTLSeconds: ttlFor(cmd, sf.ttl, sf.noAutoStop), Env: env, Environment: sf.environment, Labels: labels,
-				NoEnv: sf.noEnv, FailFast: sf.failFast, Name: name, Visibility: visibility, From: from, NewDiskKey: sf.newKey,
+				NoEnv: sf.noEnv, FailFast: sf.failFast, Name: name, Visibility: visibility, From: from, NewDiskKey: sf.newKey, Project: projectHash(),
 			}
 			if sf.newKey && from == "" {
 				return usagef("--new-key needs --from (a new sandbox from the base image always gets its own key)")
@@ -218,10 +218,10 @@ func (a *App) newCmd() *cobra.Command {
 			}
 			a.setCurrent(sb.ID)
 			if err := fleetIgnored(req, res, "sandbox "+sb.ID+" was", sb.ID); err != nil {
-				_ = a.announce(cmd, c, sb, res.HostedPorts, true)
+				_ = a.announce(cmd, c, sb, res.HostedPorts, "", true)
 				return err
 			}
-			return a.announce(cmd, c, sb, res.HostedPorts, noWait)
+			return a.announce(cmd, c, sb, res.HostedPorts, createHint(res.SizeHint), noWait)
 		},
 	}
 	sf.bind(cmd, true)
@@ -263,10 +263,13 @@ func parseHostFlag(h string) (client.HostPortRequest, error) {
 
 // announce prints the created event, waits for ready (unless noWait) and
 // prints the ready event.
-func (a *App) announce(cmd *cobra.Command, c *client.Client, sb *client.Sandbox, ports []client.HostedPort, noWait bool) error {
+func (a *App) announce(cmd *cobra.Command, c *client.Client, sb *client.Sandbox, ports []client.HostedPort, hint string, noWait bool) error {
 	created := map[string]any{"event": "created", "id": sb.ID, "state": displayState(sb.State), "sandbox": sb}
 	if len(ports) > 0 {
 		created["hostedPorts"] = ports
+	}
+	if hint != "" {
+		created["hint"] = hint
 	}
 	if a.jsonOut {
 		a.emit(created)
@@ -280,6 +283,9 @@ func (a *App) announce(cmd *cobra.Command, c *client.Client, sb *client.Sandbox,
 			if p.URL != "" {
 				a.info("  port %d → %s\n", p.Port, p.URL)
 			}
+		}
+		if hint != "" {
+			a.info("  %s\n", hint)
 		}
 	}
 	if noWait {
@@ -634,6 +640,7 @@ With CROWDVM_LABEL set, it refuses a sandbox without those labels; run it as
 			if err := a.guardLabels(cmd.Context(), c, id, "To stop it anyway: CROWDVM_LABEL= crowdvm stop "+id); err != nil {
 				return err
 			}
+			hint := endHintFor(cmd.Context(), c, id)
 			res, err := c.StopSandbox(cmd.Context(), id, force)
 			if err != nil {
 				return err
@@ -646,6 +653,9 @@ With CROWDVM_LABEL set, it refuses a sandbox without those labels; run it as
 			if res.Message != "" {
 				out["message"] = res.Message
 			}
+			if hint != "" {
+				out["hint"] = hint
+			}
 			if a.jsonOut {
 				a.emit(out)
 			} else {
@@ -656,6 +666,9 @@ With CROWDVM_LABEL set, it refuses a sandbox without those labels; run it as
 				a.printf("\n")
 				if res.Message != "" {
 					a.info("%s\n", res.Message)
+				}
+				if hint != "" {
+					a.info("%s\n", hint)
 				}
 			}
 			if !wait {
@@ -811,7 +824,7 @@ func (a *App) forkCmd() *cobra.Command {
 				sb.ID = res.ID
 			}
 			a.setCurrent(sb.ID)
-			return a.announce(cmd, c, sb, nil, !wait)
+			return a.announce(cmd, c, sb, nil, "", !wait)
 		},
 	}
 	sf.bind(cmd, true)
@@ -900,13 +913,21 @@ With CROWDVM_LABEL set, it refuses a sandbox without those labels
 			if err := a.confirm(yes, fmt.Sprintf("Permanently delete %s and its snapshots?", id)); err != nil {
 				return err
 			}
+			hint := endHintFor(cmd.Context(), c, id)
 			op, err := c.DeleteSandbox(cmd.Context(), id)
 			if err != nil {
 				return err
 			}
 			a.forgetSandbox(id)
-			err = a.result(map[string]any{"event": "deleting", "id": id, "operation": op}, func() {
+			out := map[string]any{"event": "deleting", "id": id, "operation": op}
+			if hint != "" {
+				out["hint"] = hint
+			}
+			err = a.result(out, func() {
 				a.printf("%s: deleting (%s)\n", id, op.ID)
+				if hint != "" {
+					a.info("%s\n", hint)
+				}
 			})
 			if noWait || err != nil || op.ID == "" {
 				return err
