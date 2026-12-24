@@ -58,12 +58,12 @@ func TestSizeHints(t *testing.T) {
 
 	// Two earlier ones of the project, and it stays with a deleted one.
 	env.Do(key, "DELETE", "/api/v1/sandboxes/"+a, nil)
-	c, hint := used("large", project, time.Hour, proto.HistoryExport{MemoryPeakBytes: 78 * gib / 10, OOMKills: 2})
+	c, hint := used("large", project, time.Hour, proto.HistoryExport{MemoryPeakBytes: 78 * gib / 10})
 	if h, _ := hint.(map[string]any); h["sandboxes"] != 2.0 || h["peakGB"] != 2.8 || h["bookedGB"] != 16.0 || h["suggestedType"] != "8c4g" {
 		t.Errorf("hint for the project: %v", hint)
 	}
 	if m := memory(c); m["outOfMemory"] != nil || m["suggestedType"] != "8c11g" {
-		t.Errorf("a container that hit its own limit: %v", m)
+		t.Errorf("used 7.8 of 16 GB: %v", m)
 	}
 	if _, hint := used("large", "fedcba9876543210", 0, small); hint != nil {
 		t.Errorf("a hint from another project: %v", hint)

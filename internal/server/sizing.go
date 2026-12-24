@@ -36,7 +36,7 @@ func (s *Server) storeMemory(sb *Sandbox, ex *proto.HistoryExport) {
 	}
 	spec, _ := api.SizeByName(sb.Size)
 	peak, oom := min(ex.MemoryPeakBytes, int64(spec.MemoryMiB)<<20), 0
-	if ex.OOMKills > 0 && peak > int64(spec.MemoryMiB)<<20*3/4 { // else a container hit its own limit
+	if ex.OOMKills > 0 {
 		oom = spec.MemoryMiB
 	}
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.memPeak',MAX(?1,COALESCE(json_extract(extra,'$.memPeak'),0)),'$.oomMiB',MAX(?2,COALESCE(json_extract(extra,'$.oomMiB'),0)))
@@ -58,12 +58,16 @@ func suggestSize(spec api.SizeSpec, peak int64, oomMiB int) string {
 // memoryUsage is the "memory" of GET /sandboxes/{id}/usage (nil: not measured).
 func (s *Server) memoryUsage(ctx context.Context, sb *Sandbox) map[string]any {
 	if sb.Monitoring && sb.Usable() && s.hist != nil {
-		if _, busy := s.hist.busy.LoadOrStore(sb.ID, struct{}{}); !busy { // the peak is often at the end
-			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_ = s.hist.pull(ctx, sb, false)
-			cancel()
-			s.hist.busy.Delete(sb.ID)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		for ctx.Err() == nil { // the peak is often at the end
+			if _, busy := s.hist.busy.LoadOrStore(sb.ID, struct{}{}); !busy {
+				_ = s.hist.pull(ctx, sb, false)
+				s.hist.busy.Delete(sb.ID)
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
+		cancel()
 		if fresh, err := s.SandboxByID(sb.ID); err == nil {
 			sb = fresh
 		}

@@ -48,7 +48,7 @@ type sampler struct {
 	diskAlertAt map[int]time.Time
 	cleanedAt   time.Time
 
-	memPeak atomic.Int64 // bytes, since the start
+	memPeak, oomKills atomic.Int64 // since the start: bytes, processes
 }
 
 func newSampler(a *Agent) *sampler { return &sampler{a: a, diskAlertAt: map[int]time.Time{}} }
@@ -94,16 +94,41 @@ func (s *sampler) watchMemory(stop <-chan struct{}) {
 	}
 }
 
-// oomKills counts the processes the kernel killed for lack of RAM since boot.
-func oomKills() int64 {
-	b, _ := os.ReadFile("/proc/vmstat")
-	for l := range strings.Lines(string(b)) {
-		if v, ok := strings.CutPrefix(l, "oom_kill "); ok {
-			n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-			return n
+// memory is the peak of the RAM in use and how many processes the kernel killed
+// because the whole VM had none left. A program can fill it between two looks:
+// a kill means that all of it was in use.
+func (s *sampler) memory() (peak, kills int64) {
+	if b, _ := os.ReadFile("/proc/vmstat"); !strings.Contains(string(b), "\noom_kill 0\n") {
+		if n := oomKills("/dev/kmsg"); n > s.oomKills.Load() { // the log forgets
+			s.oomKills.Store(n)
+			s.memPeak.Store(meminfo()["MemTotal"])
 		}
 	}
-	return 0
+	return s.memPeak.Load(), s.oomKills.Load()
+}
+
+// oomKills counts these kills in the kernel's log, which names the limit that
+// was reached: the VM's, or user.slice's, which has all but the platform's
+// reserve (cgroup.go). Any other is a container's own.
+func oomKills(kmsg string) (n int64) {
+	fd, err := syscall.Open(kmsg, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return 0
+	}
+	defer syscall.Close(fd)
+	buf := make([]byte, 16<<10)
+	for {
+		c, err := syscall.Read(fd, buf)                   // one record at a time
+		if err == syscall.EPIPE || err == syscall.EINTR { // it was overwritten; the next one
+			continue
+		}
+		if err != nil || c <= 0 {
+			return n
+		}
+		if l := string(buf[:c]); strings.Contains(l, ";oom-kill:") && (strings.Contains(l, ",global_oom,") || strings.Contains(l, ",oom_memcg=/user.slice,")) {
+			n++
+		}
+	}
 }
 
 func (s *sampler) tick(now time.Time) {

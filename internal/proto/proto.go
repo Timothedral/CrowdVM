@@ -883,7 +883,7 @@ type HistoryExport struct {
 	// place record times on its own clock (history privacy periods).
 	Now time.Time `json:"now,omitempty"`
 	// Since the sandbox booted: the most RAM in use (looked at every second)
-	// and how many processes the kernel killed for lack of it.
+	// and how many processes the kernel killed because the VM had none left.
 	MemoryPeakBytes int64 `json:"memoryPeakBytes,omitempty"`
 	OOMKills        int64 `json:"oomKills,omitempty"`
 }

@@ -1,8 +1,9 @@
 package guest
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
-	"time"
 )
 
 func TestMemoryPeak(t *testing.T) {
@@ -18,7 +19,19 @@ func TestMemoryPeak(t *testing.T) {
 	if mi := meminfo(); s.memPeak.Load() <= 0 || s.memPeak.Load() > mi["MemTotal"] {
 		t.Errorf("peak %d of %d", s.memPeak.Load(), mi["MemTotal"])
 	}
-	if t0 := time.Now(); oomKills() < 0 || time.Since(t0) > time.Second {
-		t.Error("oom_kill")
+	log := filepath.Join(t.TempDir(), "kmsg")
+	const all = "6,1,5,-;oom-kill:constraint=CONSTRAINT_"
+	records := []string{
+		all + "NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/system.slice/docker-1.scope,task=ld,pid=7,uid=0\n",
+		all + "MEMCG,nodemask=(null),cpuset=/,mems_allowed=0,oom_memcg=/user.slice,task_memcg=/user.slice/x,task=ld,pid=8,uid=0\n",
+		all + "MEMCG,nodemask=(null),cpuset=/,mems_allowed=0,oom_memcg=/system.slice/run-1.service,task_memcg=/system.slice/run-1.service,task=x,pid=9,uid=0\n",
+	}
+	for i, want := range []int64{1, 1, 0} {
+		if err := os.WriteFile(log, []byte(records[i]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n := oomKills(log); n != want {
+			t.Errorf("%d kills, want %d: %s", n, want, records[i])
+		}
 	}
 }

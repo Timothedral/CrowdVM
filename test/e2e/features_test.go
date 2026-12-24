@@ -809,6 +809,10 @@ func testSizeHints(t *testing.T, c *cluster) {
 	r := c.cli(t, "usage", id).ok(t).last()
 	peak, _ := get(r, "memory.peakGB").(float64)
 	expect(t, peak >= 2 && peak < 3.5 && get(r, "memory.outOfMemory") == nil, "peak of a 2 GB program: %v", r)
+	// A container that hits its own limit is not a sandbox that is too small.
+	c.sh(t, id, `sudo systemd-run --quiet --wait -p MemoryMax=64M -p MemorySwapMax=0 python3 -c 'x = [bytearray(1 << 20) for _ in range(256)]'; sudo dmesg | grep -q "Memory cgroup out of memory"`)
+	r = c.cli(t, "usage", id).ok(t).last()
+	expect(t, get(r, "memory.outOfMemory") == nil, "a limit of its own: %v", r)
 	oom := c.execR(t, id, `python3 -c 'x = [bytearray(64 << 20) for _ in range(96)]'`)
 	expect(t, oom.code == 137, "a 6 GB program in 4 GB: %v", oom)
 	del := c.cli(t, "delete", id, "--yes").ok(t)
