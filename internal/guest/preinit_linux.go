@@ -209,12 +209,16 @@ type sfdiskTable struct {
 	} `json:"partitiontable"`
 }
 
+func partNumber(disk, part string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(part, disk), "p")
+}
+
 // growData grows the data partition to the end of a larger disk and keeps
 // its size a multiple of the LUKS sector (4 KiB): an unaligned partition
 // cannot be opened (bugs-r16-opus 1). Failures are logged; the partition
 // then keeps its size.
 func growData(disk, part string, logger *log.Logger) {
-	n := strings.TrimPrefix(strings.TrimPrefix(part, disk), "p")
+	n := partNumber(disk, part)
 	if n == "" {
 		return
 	}
@@ -381,18 +385,26 @@ func openData(disk, part string, key, old []byte, logger *log.Logger) error {
 	default:
 		return fmt.Errorf("%s holds %q, not an encrypted data partition; refusing to touch it", part, t)
 	}
+	rekeyed := false
+	if old != nil && !justFormatted {
+		// At the size it has: the re-encryption writes every block, and a
+		// larger copy's new space holds nothing yet.
+		if n := partNumber(disk, part); n != "" {
+			if err := alignPartition(disk, part, n); err != nil {
+				logger.Printf("aligning the data partition: %v", err)
+			}
+			_ = run(nil, "partx", "-u", "-n", n, disk)
+		}
+		if err := rekeyData(part, key, old, logger); err != nil {
+			return fmt.Errorf("re-encrypting the data partition to its new key: %w", err)
+		}
+		rekeyed = true
+	}
 	if !fresh {
 		// Before the open: the LUKS2 segment runs to the end of the
 		// partition, so a grown (and 4 KiB-aligned) partition is opened at
 		// its new size (bugs-r16-opus 1).
 		growData(disk, part, logger)
-	}
-	rekeyed := false
-	if old != nil && !justFormatted {
-		if err := rekeyData(part, key, old, logger); err != nil {
-			return fmt.Errorf("re-encrypting the data partition to its new key: %w", err)
-		}
-		rekeyed = true
 	}
 	if err := run(key, "cryptsetup", "open", "--type", "luks2", "--key-file=-", "--allow-discards",
 		"--perf-no_read_workqueue", "--perf-no_write_workqueue", part, dataPartName); err != nil {
@@ -421,12 +433,25 @@ func openData(disk, part string, key, old []byte, logger *log.Logger) error {
 		return err
 	}
 	// noinit_itable: no background zeroing of inode tables either (the
-	// group descriptors say which inodes are unused).
-	if err := unix.Mount(dev, dataMount, "ext4", 0, "noinit_itable"); err != nil {
+	// group descriptors say which inodes are unused). Not while it grows:
+	// with that option resize2fs has the kernel zero the new inode tables on
+	// the spot, 16 MiB per GiB, which a copy with a larger disk waited for.
+	// Without it they are left to the background, which the remount ends
+	// before it starts.
+	opts := "noinit_itable"
+	if !fresh {
+		opts = "init_itable"
+	}
+	if err := unix.Mount(dev, dataMount, "ext4", 0, opts); err != nil {
 		return err
 	}
 	// Online: offline resize2fs wants a fresh e2fsck -f first.
 	_ = run(nil, "resize2fs", dev)
+	if !fresh {
+		if err := unix.Mount("", dataMount, "", unix.MS_REMOUNT, "noinit_itable"); err != nil {
+			logger.Printf("remounting the data partition: %v", err)
+		}
+	}
 	if rekeyed {
 		// The re-encryption wrote every block, also the never-used ones
 		// the disk image held as holes: give those back.

@@ -294,7 +294,8 @@ fork (shared ciphertext layers need the same key), given to a BootInspect VM wit
 ticket. A copy made with `newDiskKey` (deploy of a saved/shared snapshot, fork;
 bugs-r14-opus 1) gets a new key at its first boot; the parent's key stays sealed in
 `sandboxes.rekey_from` (copied into `guest_channels` and snapshot rows) and every
-ticket redemption sends both (`GuestWelcome.OldDataKey`). Preinit re-encrypts offline
+ticket redemption sends both (`GuestWelcome.OldDataKey`). Preinit re-encrypts offline,
+before it grows the partition to a larger copy's size
 (`cryptsetup reencrypt`, resumed with `repair` + `--resume-only` after a cut-off),
 replaces the passphrase (`luksChangeKey`), `fstrim`s, and confirms over the channel
 (`POST /v1/rekeyed` with the new key's SHA-256); the server then clears `rekey_from`.

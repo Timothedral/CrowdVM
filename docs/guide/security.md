@@ -73,9 +73,10 @@ replaces the passphrase and tells the server, which then forgets the source's ke
 this copy. After that neither the source's key nor the source's volume key opens the
 copy's disk. The cost:
 
-- The first start reads and writes the whole data partition, about the disk size
-  (49 GiB for `small`). That took 2 to 3 minutes on an NVMe node and takes longer on
-  slower disks. A start that is cut off resumes where it stopped on the next start.
+- The first start reads and writes the whole data partition, about the size of the
+  source's disk (49 GiB for `small`). A copy with a larger disk grows after that. It
+  took 2 to 3 minutes on an NVMe node and takes longer on slower disks. A start that is
+  cut off resumes where it stopped on the next start.
 - The node needs that much free disk space during the first start. The copy gives it
   back at the end (`fstrim`), but from then on it shares no disk layers with its
   source, so its first snapshot holds all of its data.
