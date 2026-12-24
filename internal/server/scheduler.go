@@ -29,15 +29,18 @@ type Placement struct {
 	// sandbox: of its members); "trusted" = those plus nodes an
 	// administrator marked trusted; "" = any node.
 	Trust string `json:"trust,omitempty"`
+	// Spare: a spare sandbox (spare.go). Kept here because every placement needs
+	// it; requests set it with the create's top-level field only.
+	Spare bool `json:"spare,omitempty"`
 }
 
 func (p Placement) empty() bool {
-	return !p.GPU && !p.Nested && len(p.Labels) == 0 && p.MinTier == "" && len(p.Categories) == 0 && p.Node == "" && p.Trust == ""
+	return !p.GPU && !p.Nested && len(p.Labels) == 0 && p.MinTier == "" && len(p.Categories) == 0 && p.Node == "" && p.Trust == "" && !p.Spare
 }
 
 // samePlacement compares placements; nil and empty maps are equal.
 func samePlacement(a, b Placement) bool {
-	return a.GPU == b.GPU && a.Nested == b.Nested && a.MinTier == b.MinTier && a.Node == b.Node && a.Trust == b.Trust &&
+	return a.GPU == b.GPU && a.Nested == b.Nested && a.MinTier == b.MinTier && a.Node == b.Node && a.Trust == b.Trust && a.Spare == b.Spare &&
 		maps.Equal(a.Labels, b.Labels) && maps.Equal(a.Categories, b.Categories)
 }
 
@@ -45,6 +48,9 @@ var tierRank = map[string]int{"bronze": 1, "silver": 2, "gold": 3, "platinum": 4
 var levelRank = map[string]int{"none": 0, "low": 1, "medium": 2, "high": 3, "extreme": 4}
 
 func (p Placement) validate() error {
+	if p.Spare {
+		return Err(400, "invalid_placement", "spare is a field of the create request, not of placement.")
+	}
 	if p.Trust != "" && p.Trust != "own" && p.Trust != "trusted" && p.Trust != "any" {
 		return Err(400, "invalid_placement", "placement.trust must be own, trusted or any.")
 	}
@@ -75,6 +81,7 @@ type schedReq struct {
 	Rekey     bool     // a copy whose disk still has to get its own key: DiskRekey nodes only
 	Resume    bool     // the same sandbox again: see onHolder
 	Refused   string   // a node that just refused it for its disk: onHolder does not apply there
+	Without   *Sandbox // as if this one had left its node
 	Waiting   bool     // it waits without a node: not when it was stopped, or got its machine back, meanwhile
 }
 
@@ -145,16 +152,16 @@ func (s *Server) reservedOn(nodeID string) proto.Usage {
 
 // reservations sums placed sandbox sizes per node, for one node or (nodeID
 // "") all of them, in one query. A sandbox's disk counts at the largest it
-// booted with (bugs-r17-opus 9).
+// booted with (bugs-r17-opus 9). Spare sandboxes book no vCPUs.
 func (s *Server) reservations(nodeID string) map[string]proto.Usage {
 	out := map[string]proto.Usage{}
-	q := `SELECT node_id, size, COALESCE(json_extract(extra,'$.diskGiB'),0) AS disk, COUNT(*) FROM sandboxes WHERE node_id IS NOT NULL AND deleted_at IS NULL AND ` + liveStates
+	q := `SELECT node_id, size, COALESCE(json_extract(extra,'$.diskGiB'),0) AS disk, COALESCE(json_extract(placement,'$.spare'),0) AS spare, COUNT(*) FROM sandboxes WHERE node_id IS NOT NULL AND deleted_at IS NULL AND ` + liveStates
 	args := []any{}
 	if nodeID != "" {
 		q += ` AND node_id=?`
 		args = append(args, nodeID)
 	}
-	rows, err := s.DB.Query(q+` GROUP BY node_id, size, disk`, args...)
+	rows, err := s.DB.Query(q+` GROUP BY node_id, size, disk, spare`, args...)
 	if err != nil {
 		return out
 	}
@@ -162,12 +169,15 @@ func (s *Server) reservations(nodeID string) map[string]proto.Usage {
 	for rows.Next() {
 		var id, sz string
 		var disk, n int
-		if rows.Scan(&id, &sz, &disk, &n) != nil {
+		var spare bool
+		if rows.Scan(&id, &sz, &disk, &spare, &n) != nil {
 			continue
 		}
 		spec, _ := api.SizeByName(sz)
 		u := out[id]
-		u.VCPU += n * spec.VCPU
+		if !spare {
+			u.VCPU += n * spec.VCPU
+		}
 		u.MemoryMiB += n * spec.MemoryMiB
 		u.DiskGiB += n * max(spec.DiskGiB, disk)
 		u.VMs += n
@@ -205,6 +215,9 @@ func matchReason(n *Node, p Placement, owners []string) string {
 	}
 	if p.Nested && !n.Info.Bench.Virtualization.Nested {
 		return "no nested virtualization"
+	}
+	if p.Spare && !n.Info.Spare {
+		return "cannot run spare sandboxes (crowdvm-node too old)"
 	}
 	labels := n.AllLabels()
 	for k, v := range p.Labels {
@@ -318,7 +331,18 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		if newest {
 			capacity = req.onHolder(n, capacity)
 		}
-		load, hot, why := assess(capacity, reserved[id], req.Size, conn.liveLoad(now))
+		used, ll := reserved[id], conn.liveLoad(now)
+		if req.Placement.Spare {
+			if len(s.sparesOn(id)) > 0 {
+				reasons = append(reasons, n.Name+": already runs a spare sandbox")
+				continue
+			}
+			used.VCPU = 0 // it takes what the booked ones leave idle
+		}
+		if w := req.Without; w != nil && w.NodeID == id {
+			used, ll = without(w, used, ll)
+		}
+		load, hot, why := assess(capacity, used, req.Size, ll)
 		if why != "" {
 			reasons = append(reasons, n.Name+": "+why)
 			continue

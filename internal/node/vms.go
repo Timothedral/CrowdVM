@@ -73,7 +73,9 @@ func (n *Node) usageLocked() proto.Usage {
 	var u proto.Usage
 	for _, r := range n.vms {
 		if active(r.status.State) {
-			u.VCPU += r.spec.Size.VCPU
+			if !r.spec.Spare {
+				u.VCPU += r.spec.Size.VCPU
+			}
 			u.MemoryMiB += r.spec.Size.MemoryMiB
 			u.DiskGiB += r.spec.Size.DiskGiB
 			u.VMs++
@@ -83,6 +85,16 @@ func (n *Node) usageLocked() proto.Usage {
 		}
 	}
 	return u
+}
+
+// spareLocked (n.mu held) is the active spare VM, nil without one.
+func (n *Node) spareLocked() *vmRec {
+	for _, r := range n.vms {
+		if r.spec.Spare && active(r.status.State) {
+			return r
+		}
+	}
+	return nil
 }
 
 // usageWithWarmLocked (n.mu held) also counts warm pool VMs: they hold
@@ -180,7 +192,7 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 		defer n.saveWarmShape() // runs once n.mu is released
 	}
 	var w *warmVM
-	if spec.Guest.Channel == nil { // adopting hands the guest its config through this node
+	if spec.Guest.Channel == nil && !spec.Spare { // adopting hands the guest its config through this node
 		w = n.takeWarmLocked(spec) // SIZE-012: its resources become the sandbox's
 	}
 	u := n.usageWithWarmLocked()
@@ -192,7 +204,9 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 		why = "node is paused by its owner (or outside its schedule)"
 	case u.VMs+1 > cp.MaxSandboxes:
 		why = fmt.Sprintf("max sandboxes reached (%d)", cp.MaxSandboxes)
-	case u.VCPU+spec.Size.VCPU > cp.VCPU:
+	case spec.Spare && n.spareLocked() != nil:
+		why = "it already runs a spare sandbox"
+	case !spec.Spare && u.VCPU+spec.Size.VCPU > cp.VCPU || spec.Size.VCPU > cp.VCPU:
 		why = fmt.Sprintf("not enough vCPUs (%d/%d used, %d requested)", u.VCPU, cp.VCPU, spec.Size.VCPU)
 	case u.MemoryMiB+spec.Size.MemoryMiB > cp.MemoryMiB:
 		why = fmt.Sprintf("not enough memory (%d/%d MiB used, %d requested)", u.MemoryMiB, cp.MemoryMiB, spec.Size.MemoryMiB)

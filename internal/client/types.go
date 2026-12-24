@@ -97,6 +97,9 @@ type Sandbox struct {
 	WaitingSince       string `json:"waitingSince,omitempty"`
 	WaitDeadline       string `json:"waitDeadline,omitempty"`
 	StatusMessage      string `json:"statusMessage,omitempty"`
+	// SpareEnded (CrowdVM): the server ended this spare sandbox because its
+	// machine was needed.
+	SpareEnded bool `json:"spareEnded,omitempty"`
 }
 
 type Cost struct {
@@ -163,6 +166,9 @@ type CreateSandboxRequest struct {
 	NewDiskKey bool `json:"newDiskKey,omitempty"`
 	// Fleet (CrowdVM): the sandbox's own key gets these fleet rights.
 	Fleet *Fleet `json:"fleet,omitempty"`
+	// Spare (CrowdVM): use only CPU time that other sandboxes leave idle. The
+	// server may end the sandbox at any time.
+	Spare bool `json:"spare,omitempty"`
 }
 
 // Placement (CrowdVM extension of create, resume and fork) pins a sandbox to

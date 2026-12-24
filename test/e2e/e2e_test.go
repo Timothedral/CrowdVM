@@ -46,6 +46,7 @@ var lanes = [][]group{
 		{"nodes", testNodes},
 		{"create", testCreate},
 		{"exec", testExec},
+		{"spare", testSpare},
 		{"files", testFiles},
 		{"host", testHost},
 		{"desktop", testDesktop},

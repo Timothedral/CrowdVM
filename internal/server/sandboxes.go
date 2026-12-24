@@ -363,6 +363,9 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 	if sb.pausedReason() != "" {
 		m["statusMessage"] = s.pausedText(sb)
 	}
+	if spareEnded(sb) {
+		m["spareEnded"], m["statusMessage"] = true, spareEndedMsg
+	}
 	hydrationJSON(sb, m)
 	for _, h := range s.Hooks.SandboxJSON {
 		h(sb, m)
@@ -796,6 +799,8 @@ type CreateSandboxRequest struct {
 	// of sandboxes (issue #19).
 	// Decoded strictly: a misspelled cap must not give an uncapped key.
 	Fleet json.RawMessage `json:"fleet"`
+	// Spare: see spare.go.
+	Spare bool `json:"spare"`
 }
 
 func (s *Server) handleCreateSandbox(c *Ctx) error {
@@ -830,6 +835,12 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	}
 	if err := req.Placement.validate(); err != nil {
 		return err
+	}
+	if req.Spare {
+		if req.Placement.GPU || req.Nested || req.Placement.Nested || req.Snapshots.Value {
+			return Err(400, "invalid_spare", "A spare sandbox has no GPU, no nested virtualization and no snapshots.")
+		}
+		req.Placement.Spare, req.Snapshots = true, OptBool{Set: true}
 	}
 	files, err := validateFiles(req.Files)
 	if err != nil {

@@ -523,7 +523,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 	}
 	g.NoMonitoring = !sb.Monitoring
 	vs := proto.VMSpec{SandboxID: sb.ID, ImageID: sb.ImageID, ParentID: parent, Nested: sb.Nested, GPU: sb.Placement.GPU, NoSnapshots: !sb.SnapshotsEnabled,
-		Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
+		Spare: sb.Placement.Spare, Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
 	prep := &GuestPrep{Config: &g, Spec: &vs, Boot: o.Kind}
 	for _, h := range s.Hooks.PrepareGuest {
 		if err := h(ctx, sb, prep); err != nil {
@@ -2492,7 +2492,8 @@ func (s *Server) confirmVMDown(nodeID, sbID, reason string) {
 		}
 		if sb, err := s.SandboxByID(sbID); err == nil && sb.NodeID == nodeID && (sb.starting() || sb.Usable()) {
 			failureSeen(nodeID, cur) // first: a resume may follow at once
-			if s.failSandbox(sbID, reason) && strings.HasPrefix(reason, "boot timeout") {
+			// A spare one just had no CPU: that says nothing about the node.
+			if s.failSandbox(sbID, reason) && strings.HasPrefix(reason, "boot timeout") && !sb.Placement.Spare {
 				if s.bootTimedOut(nodeID, sbID, time.Now()) {
 					s.Log.Warn("boots keep timing out on this node; new sandboxes go elsewhere first", "node", nodeID)
 				}

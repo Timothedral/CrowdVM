@@ -56,7 +56,7 @@ func (n *Node) noteWarmShapeLocked(spec proto.VMSpec) bool {
 		// (bugs-r14-opus 7).
 		return n.clearWarmShapeLocked()
 	}
-	if spec.ParentID != "" || spec.Net != nil || spec.GPU || spec.ImageID == "" || warmMatch(n.warmShape, spec) {
+	if spec.ParentID != "" || spec.Net != nil || spec.GPU || spec.Spare || spec.ImageID == "" || warmMatch(n.warmShape, spec) {
 		return false
 	}
 	n.warmShape = &proto.VMSpec{ImageID: spec.ImageID, Size: spec.Size, Nested: spec.Nested}

@@ -77,6 +77,7 @@ type NodeOptions struct {
 	// GuestChannel: advertise guest-channel boots (the server then sends a
 	// boot stub; a test runs the guest side itself).
 	GuestChannel bool
+	Spare        bool // runs spare sandboxes
 	// NoDiskRekey: a guest-channel node whose guests cannot give a copy its
 	// own disk key (an older node).
 	NoDiskRekey bool
@@ -187,7 +188,7 @@ func StartFakeNode(serverURL string, o NodeOptions) (*FakeNode, error) {
 	if o.Gen != nil {
 		gen = *o.Gen
 	}
-	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, LANAddrs: o.LANAddrs, PeerPort: o.PeerPort, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, Paused: o.Paused, GuestChannel: o.GuestChannel, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
+	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, LANAddrs: o.LANAddrs, PeerPort: o.PeerPort, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, Paused: o.Paused, GuestChannel: o.GuestChannel, Spare: o.Spare, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
 	body, _ := json.Marshal(proto.RegisterRequest{JoinToken: o.JoinToken, Info: n.info})
 	resp, err := http.Post(n.server+"/node/v1/register", "application/json", bytes.NewReader(body))
 	if err != nil {
