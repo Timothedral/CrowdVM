@@ -86,10 +86,11 @@ func Copy(w io.Writer, r io.Reader) (int64, error) {
 	var readErr error
 	go func() {
 		defer close(queue)
-		for readErr == nil {
+		// Small blocks first: the link need not wait for a whole one.
+		for size := block / 4; readErr == nil; size = min(2*size, block) {
 			c := chunks.Get().(*chunk)
 			var k int
-			k, readErr = fill(r, c.plain[:block])
+			k, readErr = fill(r, c.plain[:size])
 			if k == 0 {
 				return
 			}
@@ -128,7 +129,7 @@ func Copy(w io.Writer, r io.Reader) (int64, error) {
 		switch ahead {
 		case 4:
 			mode = tight
-		case -4:
+		case -6:
 			mode = flate.BestSpeed
 		}
 		if p.sent(len(c.plain), c.packed.Len(), time.Now()); p.store {
