@@ -1635,6 +1635,8 @@ func (s *Server) finishStop(sb *Sandbox, op *stopOp, snapID string, forced bool)
 		map[string]any{"stopped_at": now, "agent_state": "", "health": "ok", "health_reason": nil, "degraded_since": nil, "error": nil},
 		Event{Type: EvSandboxArchived})
 	s.afterStopResume(sb.ID) // LIFE-014: a resume arrived while it stopped
+	// Its room is free: who waits for some need not wait for the reaper.
+	s.Go(func(context.Context) { s.placeWaiting() })
 }
 
 // ---------------------------------------------------------------------------

@@ -2,8 +2,10 @@ package server_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/crowdvm/crowdvm/internal/proto"
+	"github.com/crowdvm/crowdvm/internal/server"
 	"github.com/crowdvm/crowdvm/internal/server/servertest"
 )
 
@@ -51,4 +53,16 @@ func TestAuditNoRoom(t *testing.T) {
 	if n != 1 {
 		t.Fatal("an earlier wait that the user gave up was counted")
 	}
+}
+
+// Who waits for room starts when a stop ends, not at the next reaper pass.
+func TestRoomOfAStopIsUsedAtOnce(t *testing.T) {
+	env := servertest.New(t, func(c *server.Config) { c.ReaperInterval = time.Hour })
+	env.StartNode(servertest.NodeOptions{Name: "a", Capacity: proto.Capacity{VCPU: 4, MemoryMiB: 8 << 10, DiskGiB: 4000, MaxSandboxes: 200}})
+	key := env.AdminKey
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	waiter := createSandbox(t, env, key, nil)
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.WaitState(key, waiter, "ready")
 }
