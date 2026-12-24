@@ -98,7 +98,7 @@ func TestSnapshotSurvivesFailedMerge(t *testing.T) {
 	}
 	m.run = &run{q: q, proc: cmd.Process, exited: exited}
 
-	step, err := d.planMerge("s3", "img1")
+	step, err := d.planMerge("", "s3", "img1")
 	if err != nil || step.n != 3 {
 		t.Fatalf("the fixture must be due for a merge: %+v %v", step, err)
 	}

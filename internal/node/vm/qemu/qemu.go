@@ -494,7 +494,7 @@ func (d *Driver) freeze(m *machine, snapID string) (proto.SnapshotRef, error) {
 	step := mergeStep{parent: rec.Parent}
 	var err error
 	if rec.Lazy == nil { // a chain still read from URLs is not merged
-		if step, err = d.planMerge(rec.Parent, rec.ImageID); err != nil {
+		if step, err = d.planMerge(rec.Disk, rec.Parent, rec.ImageID); err != nil {
 			return proto.SnapshotRef{}, err
 		}
 	}
@@ -571,6 +571,41 @@ func mergePlan(levels []int, fanout int) (n, level int) {
 	}
 }
 
+// bigLayer: a smaller layer is always merged as mergePlan says.
+const bigLayer = 256 << 20
+
+// pickMerge is mergePlan, except that a merge stops above a layer over 4 times
+// as big as everything that would be merged into it: the server has that layer
+// already and would get it again for a few new blocks. Such a layer goes along
+// once the layers above it have grown, or replaced or deleted half of it. sizes
+// are the layers' (top first), overlay that of the new one; live(i) is how much
+// of layer i still shows at the top.
+func pickMerge(levels []int, sizes []int64, overlay int64, live func(i int) int64, fanout, maxChain int) (n, level int) {
+	n, level = mergePlan(levels, fanout)
+	if n > 0 {
+		for n < len(levels) && levels[n] < level { // left out of an earlier merge
+			n++
+		}
+		above := overlay
+		for i, sz := range sizes[:n] {
+			if sz >= bigLayer && sz > 4*above && live(i) > sz/2 {
+				n = i
+				break
+			}
+			above += sz
+		}
+	}
+	if len(levels)-n+1 > maxChain { // hard cap: flatten onto the image
+		n = len(levels)
+		for _, l := range levels {
+			if l < levelUnknown {
+				level = max(level, l+1)
+			}
+		}
+	}
+	return n, level
+}
+
 // mergeStep is the compaction a new snapshot of a VM on parent does.
 type mergeStep struct {
 	n          int    // top layers absorbed (0 = none)
@@ -581,29 +616,32 @@ type mergeStep struct {
 	supersedes []string // absorbed server snapshots
 }
 
-func (d *Driver) planMerge(parent, imageID string) (mergeStep, error) {
+func (d *Driver) planMerge(overlay, parent, imageID string) (mergeStep, error) {
 	chain := d.store.chain(parent)
-	levels := make([]int, len(chain))
-	top := 0
-	for i, c := range chain {
-		levels[i] = c.Level
-		if c.Level < levelUnknown {
-			top = max(top, c.Level+1)
+	levels, sizes := make([]int, len(chain)), make([]int64, len(chain))
+	allocated := func(rel string) int64 {
+		p := d.store.abs(rel)
+		if fi, err := os.Stat(p); err == nil {
+			return bench.Allocated(p, fi)
 		}
+		return 0
 	}
-	n, level := mergePlan(levels, d.opt.MergeFanout)
-	if len(chain)-n+1 > d.opt.MaxChain { // hard cap: flatten onto the image
-		n, level = len(chain), max(level, top)
+	for i, c := range chain {
+		levels[i], sizes[i] = c.Level, allocated(c.File)
 	}
+	var live []int64
+	n, level := pickMerge(levels, sizes, allocated(overlay), func(i int) int64 {
+		if live == nil {
+			live = d.store.liveBytes(d.store.abs(chain[0].File), len(chain))
+		}
+		return live[i]
+	}, d.opt.MergeFanout, d.opt.MaxChain)
 	st := mergeStep{n: n, parent: parent, level: level}
 	if n == 0 {
 		return st, nil
 	}
-	for _, c := range chain[:n] {
-		p := d.store.abs(c.File)
-		if fi, err := os.Stat(p); err == nil {
-			st.bytes += bench.Allocated(p, fi)
-		}
+	for i, c := range chain[:n] {
+		st.bytes += sizes[i]
 		if !strings.HasPrefix(c.Ref.ID, "_") { // hidden layers are not server snapshots
 			st.supersedes = append(st.supersedes, c.Ref.ID)
 		}
@@ -645,7 +683,7 @@ func (d *Driver) Snapshot(ctx context.Context, id, snapID string) (proto.Snapsho
 	// not across a lazy graph, nor onto a drive that refuses writes.
 	step := mergeStep{parent: rec.Parent}
 	if !rec.LazyGraph && !paused {
-		if step, err = d.planMerge(rec.Parent, rec.ImageID); err != nil {
+		if step, err = d.planMerge(rec.Disk, rec.Parent, rec.ImageID); err != nil {
 			return proto.SnapshotRef{}, err
 		}
 	}

@@ -313,7 +313,11 @@ per-command cgroups under the delegated transient unit
   layer. **Chain compaction** (tiered, fanout 4): a new snapshot absorbs a run of
   3 same-level layers at the top of the chain (QMP `block-stream` live,
   `qemu-img rebase` at stop) and lists them in `SnapshotRef.Supersedes`; depth
-  stays ≈15 after a day of snapshots every minute, and a byte is re-uploaded ≤5×. The server
+  stays ≈15 after a day of snapshots every minute, and a byte is re-uploaded ≤5×. A layer of
+  256 MiB or more stays out of a merge (`pickMerge`) while it is over 4 times as big as all
+  that would be merged into it and at least half of it still shows: the server has it and
+  would get it again for a few new blocks. Blocks replaced above it take space until it
+  goes along, in the chain (on the node and the server) at most half of that layer. The server
   deletes superseded periodic snapshots nothing else needs as soon as the node
   reports the merged layer (not after its upload: failed uploads must not pin
   them), and GC erases them from the node. The qemu driver also erases them

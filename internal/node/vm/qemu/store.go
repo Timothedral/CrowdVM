@@ -450,6 +450,28 @@ func (s *store) imageData(id string) int64 {
 	return m.DataBytes
 }
 
+// liveBytes: how much data of each of the n top layers of the chain at path
+// still shows at its top, i.e. was neither replaced nor deleted above (qemu-img
+// map; metadata only). All 0 if unknown.
+func (s *store) liveBytes(path string, n int) []int64 {
+	live := make([]int64, n)
+	out, err := exec.Command(s.qimg, "map", "-U", "--output=json", path).Output()
+	var ext []struct {
+		Length int64 `json:"length"`
+		Depth  int   `json:"depth"`
+		Data   bool  `json:"data"`
+	}
+	if err != nil || json.Unmarshal(out, &ext) != nil {
+		return live
+	}
+	for _, e := range ext {
+		if e.Data && e.Depth < n {
+			live[e.Depth] += e.Length
+		}
+	}
+	return live
+}
+
 // dataBytes sums the data extents of a disk image (qemu-img map; metadata
 // only, fast). 0 if unknown.
 func (s *store) dataBytes(path string) int64 {

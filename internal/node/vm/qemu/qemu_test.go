@@ -638,7 +638,7 @@ func TestPlanMergeHiddenBase(t *testing.T) {
 		back, parent = d.store.abs(rel), id
 	}
 	d.Store().DeleteSnapshot("s0") // hidden, still the base of s1..s3
-	step, err := d.planMerge("s3", "img")
+	step, err := d.planMerge("", "s3", "img")
 	if err != nil || step.n != 3 || step.parent != "s0" || step.level != 1 || strings.Join(step.supersedes, ",") != "s3,s2,s1" {
 		t.Fatalf("plan %+v %v", step, err)
 	}
