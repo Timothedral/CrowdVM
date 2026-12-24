@@ -426,6 +426,7 @@ func (s *Server) Start() {
 		s.Go(s.reaperLoop)
 		s.Go(s.billingLoop)
 		s.Go(s.maintenanceLoop)
+		s.Go(s.linkLoop)
 	})
 }
 

@@ -2,4 +2,4 @@
 
 package mux
 
-func limitUnsent(uintptr) {}
+func limitUnsent(uintptr, int) {}

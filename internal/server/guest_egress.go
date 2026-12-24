@@ -286,6 +286,7 @@ func (s *Server) guestStreams(g *GuestConn, egress bool) http.Handler {
 		if tc, ok := out.(*net.TCPConn); ok {
 			_ = tc.SetNoDelay(true)
 		}
+		mux.Pace(out)
 		conn, rw, err := mux.HijackUpgrade(w)
 		if err != nil {
 			out.Close()

@@ -187,6 +187,23 @@ per-command cgroups under the delegated transient unit
    before it. On Linux the kernel holds at most 256 KiB that is not on its way yet
    (`mux.Prompt`), and a yamux frame leaves in one write (`mux.OneWrite`).
    `scripts/connbench.sh` measures commands next to transfers.
+   **A slow link:** a transfer fills the queue of the slowest link on its way, and
+   every small call waits in it. So the server (Linux) caps the bytes on their way,
+   per TCP connection and direction, for what it accepts and for sandbox egress
+   (`mux.Pace`): the window it offers and the send buffer. Every 50 ms it reads
+   the kernel's round trip and rate; once the round trip is 15 ms above the shortest one,
+   the cap becomes the measured rate times the round trip wanted (30 ms above for a
+   direction that falls behind while both are busy). Every 5 s a connection with a
+   queue empties it for 0.2 s to learn the round trip without it, so a peer that
+   answers late or the traffic of others does not slow it down for ever. Nothing is
+   configured, and the other end needs no new version (a new guest also keeps small
+   answers from waiting behind its own unsent data). Connections on the server's own host have no cap,
+   so behind a reverse proxy on that host there is no pacing: the proxy's
+   connections fill the link. `GET /api/v1/admin/link` shows the rates and round
+   trips, and the server logs `network link full` once a minute while it is.
+   What the server sends is only paced on Linux 5.14 or later, and up to about
+   100 Mbit/s per connection: a larger send buffer needs root. `scripts/pacebench.sh`
+   measures it.
 4. Node disconnect → server marks its VMs `error` (webhooks `degraded` and
    `error`, reason `node_offline`), and `ready` + `recovered` when they come back.
 5. Guest health (node): while a VM runs the node probes guest `/v1/health`
