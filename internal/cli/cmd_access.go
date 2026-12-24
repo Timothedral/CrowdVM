@@ -325,13 +325,18 @@ re-pins the host key after every resume). Add 'Include crowdvm/*.conf' at the to
 }
 
 func (a *App) scpCmd() *cobra.Command {
-	var recursive, useAPI bool
+	var recursive, useAPI, useSSH bool
 	cmd := &cobra.Command{
 		Use:   "scp [-r] SRC... DST",
 		Short: "Copy files to or from a sandbox (ID:/path is the remote side)",
-		Long: `Copy files with the system scp through a crowdvm tunnel. Without scp (for
-example on Windows without OpenSSH), or with --api, files go through the
-API instead. Relative remote paths start in /home/user.`,
+		Long: `Copy files to or from a sandbox. Relative remote paths start in /home/user.
+
+Single files below /home/user and /tmp go through the API: packed where that
+helps, only the parts that differ from a copy that is there already, and a cut
+download goes on where it was. Everything else (-r, wildcards, other users and
+folders) goes through the system's scp and a crowdvm tunnel. --api always uses
+the API, --ssh never; without scp (for example on Windows without OpenSSH) it is
+always the API. With -r --api a folder travels packed too, with links as links.`,
 		Example: `  crowdvm scp bx_f7k2q9hd:/home/user/output.zip ./output.zip
   crowdvm scp ./local-file.txt bx_f7k2q9hd:
   crowdvm scp -r ./my-project bx_f7k2q9hd:/home/user/`,
@@ -368,7 +373,7 @@ API instead. Relative remote paths start in /home/user.`,
 				srcs[i] = resolve(srcs[i])
 			}
 			dst = resolve(dst)
-			if _, err := a.LookPath("scp"); err != nil || useAPI {
+			if _, err := a.LookPath("scp"); err != nil || useAPI || !useSSH && !recursive && a.plainCopy(cmd.Context(), c, srcs, dst) {
 				return a.apiCopy(cmd.Context(), c, srcs, dst, recursive)
 			}
 			opts, user, err := a.sshOptions(cmd.Context(), c, id)
@@ -389,7 +394,9 @@ API instead. Relative remote paths start in /home/user.`,
 		},
 	}
 	cmd.Flags().BoolVarP(&recursive, "recursive", "r", false, "copy directories recursively")
-	cmd.Flags().BoolVar(&useAPI, "api", false, "copy through the API instead of scp")
+	cmd.Flags().BoolVar(&useAPI, "api", false, "always copy through the API")
+	cmd.Flags().BoolVar(&useSSH, "ssh", false, "always copy with the system's scp")
+	cmd.MarkFlagsMutuallyExclusive("api", "ssh")
 	return cmd
 }
 

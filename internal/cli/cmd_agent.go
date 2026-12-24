@@ -120,7 +120,7 @@ CROWDVM_LOCAL_LOGIN=1 (or subscription, api-key) turns it on for a session.`,
 						return err
 					}
 					dst := "/home/user/attachments/" + filepath.Base(f)
-					err = uploadFile(ctx, c, id, dst, fh)
+					_, err = a.uploadFile(ctx, c, id, dst, fh, nil)
 					fh.Close()
 					if err != nil {
 						return err

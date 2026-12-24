@@ -598,6 +598,59 @@ func TestScpAPIFaithful(t *testing.T) {
 	}
 }
 
+// scp takes the files API only where the result is the same.
+func TestScpPicksTheWay(t *testing.T) {
+	e := newEnv(t)
+	e.tools["ssh"], e.tools["scp"] = true, true
+	id := e.f.AddSandbox("ready")
+	dir := t.TempDir()
+	local := filepath.Join(dir, "a.txt")
+	os.WriteFile(local, []byte("mine"), 0o755)
+	e.f.Files[id+":/home/user/b.txt"] = []byte("theirs")
+	e.f.Files[id+":/home/user/sub/c"] = []byte("c")
+	os.WriteFile(filepath.Join(dir, "old"), []byte("old"), 0o600)
+	perms := 0
+	e.f.On("POST /api/v1/sandboxes/{id}/files/permissions", func(w http.ResponseWriter, r *http.Request) {
+		perms++
+		clienttest.OK(w, "file.permissions", nil)
+	})
+	for _, tc := range []struct {
+		args string // $ID, $DIR
+		api  bool
+	}{
+		{"$ID:b.txt $DIR/new", true}, {"$ID:b.txt $DIR/old", true}, {"$ID:~/b.txt $DIR", true},
+		{"$DIR/a.txt $ID:new", true}, {"$DIR/a.txt $ID:b.txt", true}, {"$DIR/a.txt $ID:sub", true}, {"$DIR/a.txt $ID:", true},
+		{"--ssh $ID:b.txt $DIR/new", false}, {"$ID:*.txt $DIR", false}, {"root@$ID:b.txt $DIR/new", false}, {"$ID:/etc/hosts $DIR/new", false},
+		{"$ID:../../etc/hosts $DIR/new", false}, {"$ID:none $DIR/new", false}, {"$ID:sub $DIR", false}, {"-r $ID:sub $DIR", false},
+		{"$ID:b.txt /dev/null", false}, {"$ID:b.txt $DIR/no/such", false}, {"$DIR/a.txt $ID:/srv/x", false}, {"$DIR/none $ID:x", false},
+	} {
+		if runtime.GOOS == "windows" && strings.Contains(tc.args, "/dev/null") {
+			continue
+		}
+		n := len(e.ran)
+		e.mustRun(append([]string{"scp"}, strings.Fields(strings.NewReplacer("$ID", id, "$DIR", dir).Replace(tc.args))...)...)
+		if api := len(e.ran) == n; api != tc.api {
+			t.Errorf("scp %s: api %v", tc.args, api)
+		}
+	}
+	for f, want := range map[string]string{"new": "theirs", "old": "theirs", "b.txt": "theirs"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, f)); string(b) != want {
+			t.Errorf("%s: %q", f, b)
+		}
+	}
+	for _, f := range []string{"new", "b.txt", "sub/a.txt", "a.txt"} {
+		if got := string(e.f.Files[id+":/home/user/"+f]); got != "mine" {
+			t.Errorf("sandbox's %s: %q", f, got)
+		}
+	}
+	if st, err := os.Stat(filepath.Join(dir, "old")); err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Errorf("a file that was there got another mode: %v %v", st.Mode(), err)
+	}
+	if perms != 3 && runtime.GOOS != "windows" {
+		t.Errorf("%d modes set, want one for each of the 3 new files", perms)
+	}
+}
+
 func TestSSHAndScpUseSystemTools(t *testing.T) {
 	e := newEnv(t)
 	e.tools["ssh"], e.tools["scp"] = true, true
