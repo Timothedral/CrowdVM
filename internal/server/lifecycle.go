@@ -275,7 +275,7 @@ type bootOpts struct {
 	Env       *ResolvedEnv // unused by the core; kept for hooks
 	LiveFrom  string       // fork: take a live snapshot of this running sandbox first
 	FailFast  bool         // a node that refuses for capacity fails the boot instead of queueing it
-	Retried   bool         // failFast: already placed again once after a refusal
+	Tried     []string     // nodes that refused this boot for capacity
 	Deadline  int64        // of the capacity wait this boot came from (0: none)
 	Evacuated bool         // an evacuation moves the sandbox
 }
@@ -322,15 +322,17 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 	} else if !sb.starting() {
 		return true
 	}
-	if o.FailFast && !nf.offline && !o.Retried {
+	if !nf.offline {
+		o.Tried = append(slices.Clone(o.Tried), nf.node)
+	}
+	if o.FailFast && !nf.offline {
 		// The node refused before the server learned it was paused or full
-		// (its next heartbeat): try once more on another node with room now
+		// (its next heartbeat): try every other node with room now
 		// (bugs-r13-opus 11).
 		spec, _ := api.SizeByName(sb.Size)
 		spec = diskSpec(sb, spec)
-		req := schedReq{Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(nf.parent), ImageID: sb.ImageID, Exclude: nf.node, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
+		req := schedReq{Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(nf.parent), ImageID: sb.ImageID, Tried: o.Tried, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
 		if _, err := s.placeSandbox(id, state, req); err == nil {
-			o.Retried = true
 			if nf.parent != "" {
 				o.Parent, o.LiveFrom = nf.parent, "" // a fork's live snapshot is taken
 			}
@@ -366,8 +368,14 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 	if nf.offline && cleanup == "" {
 		cleanup = nf.node // it may still serve the boot late: its machine goes first
 	}
-	s.queueBootFrom(id, nf.node, pendingBoot{Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: nf.parent, Cleanup: cleanup, State: state,
-		Reason: reason, Refused: refused, Deadline: deadline, NotBefore: store.Now() + NodeFullBackoff.Milliseconds()})
+	pb := pendingBoot{Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: nf.parent, Cleanup: cleanup, State: state,
+		Reason: reason, Refused: refused, Deadline: deadline}
+	if o.Kind == proto.BootResume || nf.offline { // a resume stays with the node that has its disk
+		pb.NotBefore = store.Now() + NodeFullBackoff.Milliseconds()
+	} else {
+		pb.Tried = o.Tried // the others at once, then all of them again
+	}
+	s.queueBootFrom(id, nf.node, pb)
 	return true
 }
 

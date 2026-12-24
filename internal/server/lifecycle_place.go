@@ -43,6 +43,7 @@ type pendingBoot struct {
 	NoRoom    string         `json:"noRoom,omitempty"`    // why no node takes its disk (pickNode)
 	NotBefore int64          `json:"notBefore,omitempty"` // a node refused it: wait for fresh capacity data
 	Refused   string         `json:"refused,omitempty"`   // schedReq.Refused, for one try
+	Tried     []string       `json:"tried,omitempty"`     // schedReq.Tried, until no other node has room
 	Run       int64          `json:"run,omitempty"`       // extra.boot: startedAt of the server that boots it
 }
 
@@ -179,7 +180,7 @@ func (s *Server) tryPlace(id string) bool {
 		exclude = "" // the evacuation is over: its node may take it again (bugs-r13-opus 10)
 	}
 	req := schedReq{Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(chainFrom), ImageID: sb.ImageID, Exclude: exclude, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
-	req.Resume, req.Refused, req.Waiting = pb.Kind == proto.BootResume, pb.Refused, true
+	req.Resume, req.Refused, req.Tried, req.Waiting = pb.Kind == proto.BootResume, pb.Refused, pb.Tried, true
 	var placeErr error
 	if pb.Prefer != "" {
 		req.Only = pb.Prefer
@@ -201,6 +202,9 @@ func (s *Server) tryPlace(id string) bool {
 			_ = s.SetSandboxExtra(id, "pendingBoot", nil)
 			s.auditWaited(id, pb)
 			s.waitOver(sb, pb.Kind, pb.Parent, pb.Reason)
+		} else if len(pb.Tried) > 0 { // all refused, or the rest is full: ask them again once their next heartbeat is in
+			pb.Tried, pb.NoRoom, pb.NotBefore = nil, noRoom, store.Now()+NodeFullBackoff.Milliseconds()
+			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
 		} else if pb.Refused != "" || pb.NoRoom != noRoom {
 			pb.Refused, pb.NoRoom = "", noRoom // refused, and nowhere else either: ask that node again
 			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
@@ -214,7 +218,7 @@ func (s *Server) tryPlace(id string) bool {
 	if err != nil {
 		return false
 	}
-	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup, Evacuated: pb.Reason == "evacuated"}
+	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup, Tried: pb.Tried, Evacuated: pb.Reason == "evacuated"}
 	if s.hasLocation(pb.Parent, sb.NodeID) { // boots at once: a node that keeps refusing does not extend the wait
 		o.Deadline = pb.Deadline
 	}

@@ -69,6 +69,7 @@ type schedReq struct {
 	ImageID   string
 	Only      string // must run on this node (fork of a running sandbox)
 	Exclude   string
+	Tried     []string // nodes that refused this boot: not these
 	Owners    []string // users whose nodes are "own" (placement.trust)
 	Encrypted bool     // the sandbox's disk is encrypted: guest-channel nodes only
 	Rekey     bool     // a copy whose disk still has to get its own key: DiskRekey nodes only
@@ -280,6 +281,10 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 			continue
 		}
 		if id == req.Exclude {
+			continue
+		}
+		if slices.Contains(req.Tried, id) {
+			reasons = append(reasons, n.Name+": just refused it")
 			continue
 		}
 		if n.Info.Paused { // a new sandbox only: the owner paused the node
