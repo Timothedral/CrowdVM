@@ -183,6 +183,10 @@ per-command cgroups under the delegated transient unit
    or for the next channel, so a call runs once or not at all. A call for a node that
    went offline waits for it while its grace period (1 min) lasts. On a Linux before 6.15
    TCP itself may stay silent up to 30 s longer than the gap (`mux.Patient`).
+   **One connection for all:** a small call waits behind the bulk data written
+   before it. On Linux the kernel holds at most 256 KiB that is not on its way yet
+   (`mux.Prompt`), and a yamux frame leaves in one write (`mux.OneWrite`).
+   `scripts/connbench.sh` measures commands next to transfers.
 4. Node disconnect → server marks its VMs `error` (webhooks `degraded` and
    `error`, reason `node_offline`), and `ready` + `recovered` when they come back.
 5. Guest health (node): while a VM runs the node probes guest `/v1/health`

@@ -704,7 +704,7 @@ func (s *Server) handleGuestConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = tc.SetDeadline(time.Time{})
-	sess, err := yamux.Server(&readerConn{Conn: tc, r: br}, mux.GuestConfig())
+	sess, err := yamux.Server(mux.OneWrite(&readerConn{Conn: tc, r: br}), mux.GuestConfig())
 	if err != nil {
 		tc.Close()
 		return

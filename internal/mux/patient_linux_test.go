@@ -27,6 +27,9 @@ func TestListenIsPatient(t *testing.T) {
 	defer s.Close()
 	raw, _ := s.(*net.TCPConn).SyscallConn()
 	raw.Control(func(fd uintptr) {
+		if v, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT); err != nil || v != unsentMax {
+			t.Errorf("TCP_NOTSENT_LOWAT %d, %v", v, err)
+		}
 		ms, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, tcpRTOMaxMS)
 		if err != nil {
 			return // Linux before 6.15

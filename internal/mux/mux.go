@@ -53,13 +53,20 @@ func Accept(w http.ResponseWriter, r *http.Request) (*yamux.Session, error) {
 	}
 	c.SetReadLimit(-1)
 	nc := websocket.NetConn(context.Background(), c, websocket.MessageBinary)
-	return yamux.Server(nc, Config())
+	return yamux.Server(OneWrite(nc), Config())
 }
+
+// dialHTTP is http.DefaultClient with Prompt connections.
+var dialHTTP = func() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: Prompt}).DialContext
+	return &http.Client{Transport: t}
+}()
 
 // Dial dials the websocket URL (ws:// or wss://) with headers and returns the
 // yamux client session (node side).
 func Dial(ctx context.Context, url string, header http.Header) (*yamux.Session, error) {
-	c, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header})
+	c, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: header, HTTPClient: dialHTTP})
 	if err != nil {
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols && resp.Body != nil {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024)) // all the library keeps
@@ -69,7 +76,7 @@ func Dial(ctx context.Context, url string, header http.Header) (*yamux.Session, 
 	}
 	c.SetReadLimit(-1)
 	nc := websocket.NetConn(context.Background(), c, websocket.MessageBinary)
-	return yamux.Client(nc, Config())
+	return yamux.Client(OneWrite(nc), Config())
 }
 
 // Listen listens on TCP for sessions: what it accepts is Patient.
