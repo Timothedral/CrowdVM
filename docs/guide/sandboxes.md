@@ -229,6 +229,31 @@ a hash of the git remote, not by name or path. Sandboxes created with
 `crowdvm run`, `stop` and `delete` print the hint for the sandbox they end, `new` the one
 from at least two earlier sandboxes of the project. With `--json` it is the field `hint`.
 
+## Spare sandboxes
+
+Booked vCPUs are idle most of the time. A spare sandbox runs on that idle CPU time:
+
+```sh
+crowdvm run --spare --type 8c4g --push . -- make -j8 test
+```
+
+`crowdvm new --spare` works too, and so does `"spare": true` in the API. Use it for work that
+needs CPU and can be started again: test shards, compiling, rendering, compression.
+
+- It books no vCPUs, so it also starts on a node whose vCPUs are all taken, and it never
+  keeps another sandbox waiting for them. When other sandboxes or the node's owner want the
+  whole CPU, it gets only a small part (7 to 16 % when measured), for as long as that lasts. A busy neighbour
+  notices it a little: a compile job took about 10 % longer next to a spare sandbox of the
+  same size, and more than 50 % longer next to an ordinary one.
+- Its RAM and disk count in full. When another sandbox waits for room that it takes, it
+  ends at once and its disk is erased. `crowdvm run --spare` then exits with 125 and says so:
+  start the job again. Copy results out as you go if losing them would hurt.
+- It has no snapshots, no GPU and no nested virtualization. Each Linux node runs one at a
+  time (Windows nodes none yet); a further one waits, or fails with `--fail-fast`.
+- An ordinary sandbox gets its room with `--fail-fast` too, and `fitsNow` in `crowdvm limits`
+  counts that room as free.
+- It costs the same credits as an ordinary one of its size.
+
 ## Watching a sandbox
 
 - `crowdvm info ID`, `crowdvm ps ID` (processes, busiest first), `crowdvm history ID`

@@ -22,6 +22,7 @@ type sandboxFlags struct {
 	snapshots, noSnapshots bool
 	noMonitor              bool
 	failFast, newKey       bool
+	spare                  bool
 	env, labels            []string
 	// placement (CrowdVM extension)
 	gpu, nested            bool
@@ -139,7 +140,7 @@ func (a *App) newCmd() *cobra.Command {
 			}
 			req := &client.CreateSandboxRequest{
 				Type: sf.typ, TTLSeconds: ttlFor(cmd, sf.ttl, sf.noAutoStop), Env: env, Environment: sf.environment, Labels: labels,
-				NoEnv: sf.noEnv, FailFast: sf.failFast, Name: name, Visibility: visibility, From: from, NewDiskKey: sf.newKey, Project: projectHash(),
+				NoEnv: sf.noEnv, FailFast: sf.failFast, Name: name, Visibility: visibility, From: from, NewDiskKey: sf.newKey, Project: projectHash(), Spare: sf.spare,
 			}
 			if sf.newKey && from == "" {
 				return usagef("--new-key needs --from (a new sandbox from the base image always gets its own key)")
@@ -199,6 +200,9 @@ func (a *App) newCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := spareIgnored(cmd.Context(), c, req, res); err != nil {
+				return err
+			}
 			if req.Count > 1 || len(res.Sandboxes) > 1 {
 				for _, s := range res.Sandboxes {
 					if a.jsonOut {
@@ -228,6 +232,7 @@ func (a *App) newCmd() *cobra.Command {
 	sf.bindData(cmd)
 	sf.bindNewKey(cmd)
 	sf.bindLabels(cmd)
+	sf.bindSpare(cmd)
 	f := cmd.Flags()
 	f.StringVar(&setupFile, "setup-file", "", "local shell script to run once after the sandbox is ready (64KB)")
 	f.StringVar(&from, "from", "", "start from a saved snapshot name or share code")

@@ -523,7 +523,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 	}
 	g.NoMonitoring = !sb.Monitoring
 	vs := proto.VMSpec{SandboxID: sb.ID, ImageID: sb.ImageID, ParentID: parent, Nested: sb.Nested, GPU: sb.Placement.GPU, NoSnapshots: !sb.SnapshotsEnabled,
-		Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
+		Spare: sb.Placement.Spare, Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
 	prep := &GuestPrep{Config: &g, Spec: &vs, Boot: o.Kind}
 	for _, h := range s.Hooks.PrepareGuest {
 		if err := h(ctx, sb, prep); err != nil {
@@ -2049,8 +2049,9 @@ func (s *Server) handleResume(c *Ctx) error {
 			return ErrD(409, "sandbox_resuming", "The sandbox just came back with its machine.", map[string]any{"retryable": true})
 		}
 		never := !s.couldEverPlace(sreq)
-		s.auditNoRoom(c, "resume", sb.ID, spec.Name, placement, !req.FailFast && !never, err)
-		if req.FailFast {
+		refused := req.FailFast && (never || !s.endSpareFor(sreq))
+		s.auditNoRoom(c, "resume", sb.ID, spec.Name, placement, !refused && !never, err)
+		if refused {
 			return ErrD(503, "no_ready_machine", "No machine is ready right now; the sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
 		}
 		if never {
@@ -2061,7 +2062,7 @@ func (s *Server) handleResume(c *Ctx) error {
 	_ = s.updateSandbox(sb.ID, sets)
 	if waiting {
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET size=? WHERE id=?`, spec.Name, sb.ID)
-		s.queueBoot(sb.ID, pendingBoot{Kind: kind, FirstBoot: first, Parent: parent, Cleanup: prevNode, Reason: "capacity"})
+		s.queueBoot(sb.ID, pendingBoot{Kind: kind, FirstBoot: first, Parent: parent, Cleanup: prevNode, Reason: "capacity", Deadline: waitFor(req.FailFast)})
 	}
 	s.Bus.Publish(Event{Type: EvSandboxState, SandboxID: sb.ID, SandboxName: sb.Name, OwnerID: sb.OwnerID, OrgID: sb.OrgID, PreviousState: prevState, State: api.StateProvisioning})
 	s.recordStart(sb.Wallet(), sb.OwnerID)
@@ -2492,7 +2493,8 @@ func (s *Server) confirmVMDown(nodeID, sbID, reason string) {
 		}
 		if sb, err := s.SandboxByID(sbID); err == nil && sb.NodeID == nodeID && (sb.starting() || sb.Usable()) {
 			failureSeen(nodeID, cur) // first: a resume may follow at once
-			if s.failSandbox(sbID, reason) && strings.HasPrefix(reason, "boot timeout") {
+			// A spare one just had no CPU: that says nothing about the node.
+			if s.failSandbox(sbID, reason) && strings.HasPrefix(reason, "boot timeout") && !sb.Placement.Spare {
 				if s.bootTimedOut(nodeID, sbID, time.Now()) {
 					s.Log.Warn("boots keep timing out on this node; new sandboxes go elsewhere first", "node", nodeID)
 				}

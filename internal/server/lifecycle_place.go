@@ -209,6 +209,9 @@ func (s *Server) tryPlace(id string) bool {
 			pb.Refused, pb.NoRoom = "", noRoom // refused, and nowhere else either: ask that node again
 			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
 		}
+		if store.Now() <= pb.Deadline {
+			s.endSpareFor(req)
+		}
 		return false
 	}
 	_ = s.SetSandboxExtra(id, "bootParent", pb.Parent) // keeps the layer from the GC until boot does
@@ -232,8 +235,12 @@ func (s *Server) waitOver(sb *Sandbox, kind proto.BootKind, parent, reason strin
 		s.evacuationStranded(sb) // its disk is saved: stopped, not failed
 		return
 	}
-	msg := "out_of_capacity: no node had room for this sandbox within " + s.Cfg.CapacityWait.String()
-	if pb := pendingBootOf(sb); pb != nil && pb.NoRoom != "" {
+	pb, waited := pendingBootOf(sb), s.Cfg.CapacityWait
+	if pb != nil && pb.Deadline > pb.Since {
+		waited = time.Duration(pb.Deadline-pb.Since) * time.Millisecond
+	}
+	msg := "out_of_capacity: no node had room for this sandbox within " + waited.Round(time.Second).String()
+	if pb != nil && pb.NoRoom != "" {
 		msg += ": " + pb.NoRoom
 	}
 	s.abortBoot(sb, kind, parent, msg)

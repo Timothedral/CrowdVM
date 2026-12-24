@@ -240,9 +240,12 @@ func (s *Server) fitsNow() map[string]int {
 		if conn == nil || n.Disabled || n.Info.Paused || (haveCurrent && nodeOutdated(n)) {
 			continue
 		}
-		ll := conn.liveLoad(now)
+		base, ll := reserved[n.ID], conn.liveLoad(now)
+		for _, sb := range s.sparesOn(n.ID) { // it ends for any of these
+			base, ll = without(sb, base, ll)
+		}
 		for _, sz := range api.Sizes {
-			used := reserved[n.ID]
+			used := base
 			for {
 				if _, hot, why := assess(n.capacity(true), used, sz, ll); why != "" || hot {
 					break

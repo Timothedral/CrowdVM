@@ -1,0 +1,79 @@
+package node
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crowdvm/crowdvm/internal/proto"
+)
+
+func TestSpareBooksNoCPU(t *testing.T) {
+	fakeDrive(t, 5, 5000)
+	n := diskTestNode(t) // 8 vCPUs, 16 GiB, 3 sandboxes, paused: "" would start one
+	n.cfg.Paused = false
+	n.cfg.DiskGiB = 2000
+	try := func(id string, vcpu int, spare bool) string {
+		s := spec(id)
+		s.Size.VCPU, s.Spare = vcpu, spare
+		if _, err := n.CreateVM(s); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if why := try("bx_big", 9, true); !strings.Contains(why, "not enough vCPUs") {
+		t.Fatalf("more than the node lends: %q", why)
+	}
+	if why := try("bx_spare", 8, true); why != "" {
+		t.Fatal(why)
+	}
+	if why := try("bx_all", 8, false); why != "" {
+		t.Fatalf("a spare VM keeps an ordinary one out: %s", why)
+	}
+	if u := n.Usage(); u.VCPU != 8 || u.MemoryMiB != 8192 || u.VMs != 2 {
+		t.Fatalf("usage %+v", u)
+	}
+	if why := try("bx_spare2", 1, true); !strings.Contains(why, "already runs a spare sandbox") {
+		t.Fatalf("second spare VM: %q", why)
+	}
+	if why := try("bx_more", 1, false); !strings.Contains(why, "not enough vCPUs") {
+		t.Fatalf("booked out: %q", why)
+	}
+}
+
+// A spare VM that uses CPU does not make its node look busy.
+func TestSpareLoadDoesNotCount(t *testing.T) {
+	n := diskTestNode(t)
+	n.drv = pidDriver{n.drv, os.Getpid()}
+	s := spec("bx_spare")
+	s.Spare = true
+	n.vms["bx_spare"] = &vmRec{id: "bx_spare", spec: s, status: proto.VMStatus{State: proto.VMRunning}}
+	n.hostLoad()
+	stop := make(chan struct{})
+	for range 4 {
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+		}()
+	}
+	a := processCPU(os.Getpid())
+	time.Sleep(300 * time.Millisecond)
+	used := processCPU(os.Getpid()) - a
+	l := n.hostLoad()
+	close(stop)
+	if used < 100*time.Millisecond || used > 10*time.Second {
+		t.Fatalf("this process used %s of CPU in 0.3 s with 4 busy threads", used)
+	}
+	if l == nil || l.CPUPressure != nil {
+		t.Fatalf("load %+v: the CPU pressure is the spare VM's own", l)
+	}
+	if n.spareCPU.pid != os.Getpid() || n.spareCPU.used <= a {
+		t.Fatalf("its CPU time was not read: %+v", n.spareCPU)
+	}
+}

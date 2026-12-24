@@ -3,6 +3,7 @@ package qemu
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"syscall"
 	"unsafe"
 
@@ -24,6 +25,13 @@ func qmpEndpoint(dir string) (arg, network, addr string, err error) {
 func sysProcAttr() *syscall.SysProcAttr {
 	const createNoWindow = 0x08000000
 	return &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow}
+}
+
+// startIdle starts cmd in the idle priority class, which holds for all its
+// threads: they run when no other program wants the CPU.
+func startIdle(cmd *exec.Cmd) error {
+	cmd.SysProcAttr.CreationFlags |= windows.IDLE_PRIORITY_CLASS
+	return cmd.Start()
 }
 
 func pidIsOurs(pid int, marker string) bool { return false }

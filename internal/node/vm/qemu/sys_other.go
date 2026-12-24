@@ -3,7 +3,9 @@
 package qemu
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 )
@@ -17,5 +19,7 @@ func qmpEndpoint(dir string) (arg, network, addr string, err error) {
 }
 
 func sysProcAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
+
+func startIdle(cmd *exec.Cmd) error { return errors.New("spare sandboxes need Linux or Windows") }
 
 func pidIsOurs(pid int, marker string) bool { return false }

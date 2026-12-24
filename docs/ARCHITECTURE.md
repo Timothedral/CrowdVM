@@ -271,6 +271,13 @@ per-command cgroups under the delegated transient unit
    QEMU pauses at a write that fails all the same (`werror=stop` on Windows,
    where a full drive is no ENOSPC) and repeats it when the VM goes on.
 
+* **Spare sandboxes** (`server/spare.go`, `Placement.Spare`, `VMSpec.Spare`; nodes with
+  `NodeInfo.Spare`): no vCPUs booked, lowest host priority (`qemu/sys_*.go` `startIdle`; the
+  kernel keeps it for later threads and across node restarts), one per node, no snapshots.
+  A waiting boot that would fit without one ends it (`endSpareFor`). The node leaves its
+  CPU time out of the load it reports, and the CPU pressure too, or it would look hot
+  (`node/spare.go`).
+
 * **Huge pages.** QEMU asks the kernel for huge pages for all guest RAM (nearly all
   of it gets them, also after free-page reporting). The guest agent turns
   them on for all programs in the guest (Ubuntu: only those that ask), at every

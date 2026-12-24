@@ -88,6 +88,10 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   Idle CPU is shared. Book only the RAM the job needs, as others cannot use it.
   Go up if the job runs out of RAM. Follow the size hint next time for similar work.
   `crowdvm limits` shows what you may start, `crowdvm nodes` the pool.
+- For CPU-heavy work that can wait and start over, use idle CPU even when all
+  vCPUs are booked: `crowdvm run --spare --push . -- make test`. RAM counts in
+  full. If another sandbox needs the room, the server erases yours (exit 125).
+  Run the same command again, without `--spare` if urgent.
 - A sandbox stops itself 1 hour after create or resume, and a job that runs longer
   dies with it. Pass `--ttl SECONDS` or `--no-auto-stop`, or run
   `crowdvm extend "$id" --hours 4`. Commands, SSH and services do not move the

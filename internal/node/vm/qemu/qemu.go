@@ -1335,7 +1335,11 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = sysProcAttr()
 	cmd.ExtraFiles = extra // fd 3 (QMP), fd 4 (NIC)
-	err = cmd.Start()
+	if rec.Spec.Spare {
+		err = startIdle(cmd)
+	} else {
+		err = cmd.Start()
+	}
 	logf.Close()
 	if err != nil {
 		return err

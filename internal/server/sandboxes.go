@@ -363,6 +363,9 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 	if sb.pausedReason() != "" {
 		m["statusMessage"] = s.pausedText(sb)
 	}
+	if spareEnded(sb) {
+		m["spareEnded"], m["statusMessage"] = true, spareEndedMsg
+	}
 	hydrationJSON(sb, m)
 	for _, h := range s.Hooks.SandboxJSON {
 		h(sb, m)
@@ -803,6 +806,8 @@ type CreateSandboxRequest struct {
 	// Project tells the sandboxes of one project apart from others (a hash
 	// the client makes), for the size hint.
 	Project string `json:"project"`
+	// Spare: see spare.go.
+	Spare bool `json:"spare"`
 }
 
 func (s *Server) handleCreateSandbox(c *Ctx) error {
@@ -837,6 +842,12 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	}
 	if err := req.Placement.validate(); err != nil {
 		return err
+	}
+	if req.Spare {
+		if req.Placement.GPU || req.Nested || req.Placement.Nested || req.Snapshots.Value {
+			return Err(400, "invalid_spare", "A spare sandbox has no GPU, no nested virtualization and no snapshots.")
+		}
+		req.Placement.Spare, req.Snapshots = true, OptBool{Set: true}
 	}
 	files, err := validateFiles(req.Files)
 	if err != nil {
@@ -1094,7 +1105,7 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 		}
 		sreq := schedReq{Size: spec, Placement: sb.Placement, Chain: chain, ImageID: image, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
 		if _, err := s.placeSandbox(sb.ID, api.StateProvisioning, sreq); err != nil {
-			refused := req.FailFast || !s.couldEverPlace(sreq)
+			refused := !s.couldEverPlace(sreq) || req.FailFast && !s.endSpareFor(sreq)
 			s.auditNoRoom(c, "create", sb.ID, spec.Name, sb.Placement, !refused, err)
 			if refused {
 				_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, sb.ID)
@@ -1143,7 +1154,7 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 		full, _ := s.SandboxByID(sb.ID)
 		s.Bus.Publish(Event{Type: EvSandboxCreated, SandboxID: sb.ID, SandboxName: sb.Name, OwnerID: sb.OwnerID, OrgID: sb.OrgID, NodeID: full.NodeID, State: sb.State})
 		if waiting[sb.ID] {
-			s.queueBoot(sb.ID, pendingBoot{Kind: proto.BootCreate, FirstBoot: true, Parent: parent, Reason: "capacity"})
+			s.queueBoot(sb.ID, pendingBoot{Kind: proto.BootCreate, FirstBoot: true, Parent: parent, Reason: "capacity", Deadline: waitFor(req.FailFast)})
 			continue
 		}
 		s.startBoot(full, bootOpts{Kind: proto.BootCreate, FirstBoot: true, Parent: parent, Env: renv, FailFast: req.FailFast})

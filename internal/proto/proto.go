@@ -307,6 +307,8 @@ type NodeInfo struct {
 	// a key of its own (GuestWelcome.OldDataKey). Older guests cannot open
 	// such a disk, so a copy waiting for it goes only to these nodes.
 	DiskRekey bool `json:"diskRekey,omitempty"`
+	// Spare: the node runs spare sandboxes (VMSpec.Spare).
+	Spare bool `json:"spare,omitempty"`
 	// GPUs: the GPUs this node passes through to sandboxes (VFIO; node
 	// config gpu.passthrough, validated when the node starts). Only these
 	// make a node eligible for placement gpu, and only while one is free
@@ -467,6 +469,9 @@ type VMSpec struct {
 	// node takes no periodic live snapshots of it and uploads nothing; the
 	// server stops it with DELETE /v1/vms/{id} (the disk is erased).
 	NoSnapshots bool `json:"noSnapshots,omitempty"`
+	// Spare: the VM only gets CPU time that nothing else on the host wants. Its
+	// vCPUs are not booked; a node runs one such VM at a time.
+	Spare bool `json:"spare,omitempty"`
 	// DirectPorts: guest ports the node publishes on its DirectHost from
 	// boot on (URL-012, see DirectPortsRequest). Ignored without DirectHost.
 	DirectPorts []DirectPort `json:"directPorts,omitempty"`

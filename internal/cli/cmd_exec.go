@@ -189,7 +189,10 @@ code of the command; 124 = the timeout hit, 125 = an error of CrowdVM, not of
 your command. Ctrl-C deletes the sandbox. When the connection is lost for good, the
 command and its sandbox stay for up to 30 minutes and the message says how to
 get the result. The sandbox takes no periodic snapshots (it is deleted anyway);
-with --keep it snapshots as usual.`,
+with --keep it snapshots as usual.
+
+With --spare the job uses only CPU time that other sandboxes leave idle. When the
+machine is needed, the sandbox ends and run exits with 125: start the job again.`,
 		Example: `  crowdvm run -- npm test
   crowdvm run --from ci-base --type xlarge --push . -- make -j16 test`,
 		Args: cobra.MinimumNArgs(1),
@@ -211,7 +214,7 @@ with --keep it snapshots as usual.`,
 				return err
 			}
 			req := &client.CreateSandboxRequest{Type: sf.typ, Env: env, Labels: labels, Environment: sf.environment, NoEnv: sf.noEnv,
-				FailFast: sf.failFast, From: from, TTLSeconds: client.TTLSeconds(runTTL), Name: "crowdvm run", Project: projectHash()}
+				FailFast: sf.failFast, From: from, TTLSeconds: client.TTLSeconds(runTTL), Name: "crowdvm run", Project: projectHash(), Spare: sf.spare}
 			if req.Placement, err = sf.placement(); err != nil {
 				return err
 			}
@@ -224,6 +227,9 @@ with --keep it snapshots as usual.`,
 			}
 			res, err := c.CreateSandbox(ctx, req, "")
 			if err != nil {
+				return err
+			}
+			if err := spareIgnored(ctx, c, req, res); err != nil {
 				return err
 			}
 			if res.Sandbox == nil {
@@ -268,6 +274,9 @@ with --keep it snapshots as usual.`,
 				}
 				return a.runCommand(ctx, c, id, client.CommandRequest{Command: commandLine(args), Cwd: cwd, TimeoutSeconds: timeout, StartWithin: c.Patience}, false, true)
 			}()
+			if sf.spare && (runErr != nil || code != 0) && spareEnded(c, id) {
+				runErr = errSpareEnded
+			}
 			// The command runs on without us: its sandbox stays.
 			var ie infraError
 			if errors.As(runErr, &ie) && ie.next != "" {
@@ -324,6 +333,7 @@ with --keep it snapshots as usual.`,
 	cmd.Flags().SetInterspersed(false)
 	sf.bind(cmd, false)
 	sf.bindLabels(cmd)
+	sf.bindSpare(cmd)
 	f := cmd.Flags()
 	f.StringVar(&from, "from", "", "start from a saved snapshot or share code")
 	f.StringVar(&pushDir, "push", "", "copy this local directory in first and run there")

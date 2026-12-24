@@ -112,6 +112,7 @@ type Node struct {
 	lastCap   proto.Capacity    // capacity last sent to the server
 	lastPause PauseState        // effective pause last sent to the server
 	load      bench.LoadSampler // host load for the heartbeat
+	spareCPU  spareCPU          // at the last heartbeat (Node.mu)
 	io        ioStats           // disk wear (diskio.go)
 
 	// From the heartbeat response (guarded by mu): what this node earned,
@@ -281,7 +282,9 @@ func (n *Node) Info() proto.NodeInfo {
 		// process driver: its "guests" are host processes (tests only).
 		GuestChannel: n.guestChannel(),
 		DiskRekey:    n.guestChannel(), // this node's guest re-keys copies
-		GPUs:         gpus, VirGL: vg != nil && vg.VirGL(),
+		// Windows: written (sys_windows.go), not measured yet.
+		Spare: n.drv.Name() == "qemu" && runtime.GOOS == "linux",
+		GPUs:  gpus, VirGL: vg != nil && vg.VirGL(),
 		Paused: ps.Paused, PauseReason: ps.Reason,
 	}
 }
@@ -590,7 +593,7 @@ func (n *Node) heartbeatLoop(ctx context.Context) {
 
 // Heartbeat payload for the current state.
 func (n *Node) heartbeatPayload(withInfo bool) proto.Heartbeat {
-	hb := proto.Heartbeat{Usage: n.reportedUsage(), VMs: n.Statuses(), Load: n.load.Sample(), Pressure: n.takePressure()}
+	hb := proto.Heartbeat{Usage: n.reportedUsage(), VMs: n.Statuses(), Load: n.hostLoad(), Pressure: n.takePressure()}
 	cp, _ := n.capacity()
 	ps := n.config().EffectivePause(time.Now())
 	ps.Until = time.Time{}
