@@ -9,6 +9,11 @@ package guest
 // nothing but the server (VMSpec.Net), so removing these rules only cuts the
 // sandbox off. Non-DNS UDP is refused (QUIC falls back to TCP); ICMP is not
 // carried.
+//
+// EgressNode: the node is the sandbox owner's own, so public destinations go
+// straight out of the NIC under the node's policy. What the node refuses to
+// this VM (private addresses) and --egress-allow still go through the server,
+// and so does DNS, which may know names of the server's networks.
 
 import (
 	"bufio"
@@ -26,6 +31,7 @@ import (
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/mux"
+	"github.com/crowdvm/crowdvm/internal/proto"
 	"github.com/hashicorp/yamux"
 )
 
@@ -63,7 +69,7 @@ func (a *Agent) startEgress(ctx context.Context) error {
 	go a.serveEgressProxy(tl)
 	go a.serveDNSUDP(ul)
 	go a.serveDNSTCP(dl)
-	err = egressRules(a.cfg.EgressUDP)
+	err = egressRules(a.cfg)
 	go func() { // re-apply when something (dockerd, ufw reset) dropped the jump rules
 		t := time.NewTicker(10 * time.Second)
 		defer t.Stop()
@@ -73,7 +79,7 @@ func (a *Agent) startEgress(ctx context.Context) error {
 				return
 			case <-t.C:
 				if !egressRulesPresent() {
-					if err := egressRules(a.cfg.EgressUDP); err != nil {
+					if err := egressRules(a.cfg); err != nil {
 						a.log.Printf("egress: rules: %v", err)
 					}
 				}
@@ -83,20 +89,21 @@ func (a *Agent) startEgress(ctx context.Context) error {
 	if err != nil {
 		return err // the loop above retries
 	}
-	a.log.Printf("egress: through the server (proxy :%d, dns :%d)", egressProxyPort, egressDNSPort)
+	a.log.Printf("egress: through the server (proxy :%d, dns :%d), public addresses through the node: %v", egressProxyPort, egressDNSPort, a.cfg.EgressNode)
 	return nil
 }
 
-// udpAllowRules: an iptables RETURN for each IPv4 "ip:port", CIDR or IP.
-func udpAllowRules(list []string) [][]string {
+// allowRules: an iptables match of protocol proto to each IPv4 "ip:port", CIDR
+// or IP.
+func allowRules(proto string, list []string) [][]string {
 	var out [][]string
 	for _, e := range list {
 		if ap, err := netip.ParseAddrPort(e); err == nil && ap.Addr().Unmap().Is4() {
-			out = append(out, []string{"-d", ap.Addr().Unmap().String(), "-p", "udp", "--dport", strconv.Itoa(int(ap.Port())), "-j", "RETURN"})
+			out = append(out, []string{"-d", ap.Addr().Unmap().String(), "-p", proto, "--dport", strconv.Itoa(int(ap.Port()))})
 		} else if p, err := netip.ParsePrefix(e); err == nil && p.Addr().Is4() {
-			out = append(out, []string{"-d", p.Masked().String(), "-p", "udp", "-j", "RETURN"})
+			out = append(out, []string{"-d", p.Masked().String(), "-p", proto})
 		} else if a, err := netip.ParseAddr(e); err == nil && a.Unmap().Is4() {
-			out = append(out, []string{"-d", a.Unmap().String(), "-p", "udp", "-j", "RETURN"})
+			out = append(out, []string{"-d", a.Unmap().String(), "-p", proto})
 		}
 	}
 	return out
@@ -134,54 +141,9 @@ func firstRule(table, chain string) string {
 	return ""
 }
 
-// egressRules (re)builds the chains and puts their jumps first. udp lists
-// the destinations (--egress-allow-udp) whose UDP leaves through the NIC;
-// the node relays it.
-func egressRules(udp []string) error {
-	mark := "0x" + strconv.FormatInt(channelMark, 16)
-	// Private destinations: UDP and DNS stay inside the VM (containers,
-	// docker bridges, pod networks, local resolvers; the node's kill switch
-	// stops anything else). Private TCP goes to the proxy, which connects
-	// directly within the VM's own networks and through the server otherwise
-	// (--egress-allow hosts on the server's networks).
-	private := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"}
-	nat := [][]string{
-		{"-m", "mark", "--mark", mark, "-j", "RETURN"},
-		// the node's resolver (DHCP's DNS) answers through the server
-		{"-d", "10.0.2.0/24", "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
-		{"-d", "10.0.2.0/24", "-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
-		{"-m", "addrtype", "--dst-type", "LOCAL", "-j", "RETURN"},
-		{"-d", "127.0.0.0/8", "-j", "RETURN"},
-		{"-d", "10.0.2.0/24", "-j", "RETURN"}, // the node's gateway: DHCP and the server pinhole
-	}
-	for _, p := range private {
-		nat = append(nat, []string{"-d", p, "-p", "udp", "-j", "RETURN"}, []string{"-d", p, "-p", "tcp", "--dport", "53", "-j", "RETURN"})
-	}
-	nat = append(nat,
-		[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
-		[]string{"-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
-		[]string{"-p", "tcp", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressProxyPort)},
-	)
-	filter := [][]string{
-		{"-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"}, // e.g. the resolver's answers to containers
-		{"-m", "mark", "--mark", mark, "-j", "RETURN"},
-		{"-d", "127.0.0.0/8", "-j", "RETURN"},
-		{"-d", "10.0.2.0/24", "-j", "RETURN"},
-	}
-	for _, p := range private {
-		filter = append(filter, []string{"-d", p, "-j", "RETURN"})
-	}
-	filter = append(filter, udpAllowRules(udp)...)
-	filter = append(filter, []string{"-p", "udp", "-m", "addrtype", "!", "--dst-type", "LOCAL", "-j", "REJECT", "--reject-with", "icmp-port-unreachable"})
-	// Redirected traffic of containers arrives on INPUT, which ufw drops by
-	// default: let it reach the proxy and the resolver. Never from the
-	// node's side of the NIC.
-	input := [][]string{
-		{"-s", "10.0.2.0/24", "!", "-d", "127.0.0.0/8", "-m", "addrtype", "!", "--src-type", "LOCAL", "-j", "RETURN"},
-		{"-p", "tcp", "--dport", strconv.Itoa(egressProxyPort), "-j", "ACCEPT"},
-		{"-p", "tcp", "--dport", strconv.Itoa(egressDNSPort), "-j", "ACCEPT"},
-		{"-p", "udp", "--dport", strconv.Itoa(egressDNSPort), "-j", "ACCEPT"},
-	}
+// egressRules (re)builds the chains and puts their jumps first.
+func egressRules(cfg proto.GuestConfig) error {
+	nat, filter, input := egressChains(cfg)
 	for _, t := range []struct {
 		table, chain string
 		rules        [][]string
@@ -210,6 +172,68 @@ func egressRules(udp []string) error {
 		}
 	}
 	return nil
+}
+
+// egressChains: the rules of the nat, filter and input chains. EgressUDP lists
+// the destinations (--egress-allow-udp) whose UDP leaves through the NIC; the
+// node relays it. With EgressNode so does everything public.
+func egressChains(cfg proto.GuestConfig) (nat, filter, input [][]string) {
+	mark := "0x" + strconv.FormatInt(channelMark, 16)
+	// Private destinations: UDP and DNS stay inside the VM (containers,
+	// docker bridges, pod networks, local resolvers; the node's kill switch
+	// stops anything else). Private TCP goes to the proxy, which connects
+	// directly within the VM's own networks and through the server otherwise
+	// (--egress-allow hosts on the server's networks).
+	private := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"}
+	nat = [][]string{
+		{"-m", "mark", "--mark", mark, "-j", "RETURN"},
+		// the node's resolver (DHCP's DNS) answers through the server
+		{"-d", "10.0.2.0/24", "-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
+		{"-d", "10.0.2.0/24", "-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
+		{"-m", "addrtype", "--dst-type", "LOCAL", "-j", "RETURN"},
+		{"-d", "127.0.0.0/8", "-j", "RETURN"},
+		{"-d", "10.0.2.0/24", "-j", "RETURN"}, // the node's gateway: DHCP and the server pinhole
+	}
+	for _, p := range private {
+		nat = append(nat, []string{"-d", p, "-p", "udp", "-j", "RETURN"}, []string{"-d", p, "-p", "tcp", "--dport", "53", "-j", "RETURN"})
+	}
+	proxy := []string{"-p", "tcp", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressProxyPort)}
+	nat = append(nat,
+		[]string{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
+		[]string{"-p", "tcp", "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(egressDNSPort)},
+	)
+	if cfg.EgressNode {
+		for _, d := range append(allowRules("tcp", cfg.EgressServer), allowRules("tcp", private)...) {
+			nat = append(nat, append(d, proxy[2:]...))
+		}
+		nat = append(nat, []string{"-p", "tcp", "-j", "RETURN"})
+	}
+	nat = append(nat, proxy) // last with EgressNode too: egressRulesPresent looks for it
+	filter = [][]string{
+		{"-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"}, // e.g. the resolver's answers to containers
+		{"-m", "mark", "--mark", mark, "-j", "RETURN"},
+		{"-d", "127.0.0.0/8", "-j", "RETURN"},
+		{"-d", "10.0.2.0/24", "-j", "RETURN"},
+	}
+	for _, p := range private {
+		filter = append(filter, []string{"-d", p, "-j", "RETURN"})
+	}
+	for _, d := range allowRules("udp", cfg.EgressUDP) {
+		filter = append(filter, append(d, "-j", "RETURN"))
+	}
+	if !cfg.EgressNode {
+		filter = append(filter, []string{"-p", "udp", "-m", "addrtype", "!", "--dst-type", "LOCAL", "-j", "REJECT", "--reject-with", "icmp-port-unreachable"})
+	}
+	// Redirected traffic of containers arrives on INPUT, which ufw drops by
+	// default: let it reach the proxy and the resolver. Never from the
+	// node's side of the NIC.
+	input = [][]string{
+		{"-s", "10.0.2.0/24", "!", "-d", "127.0.0.0/8", "-m", "addrtype", "!", "--src-type", "LOCAL", "-j", "RETURN"},
+		{"-p", "tcp", "--dport", strconv.Itoa(egressProxyPort), "-j", "ACCEPT"},
+		{"-p", "tcp", "--dport", strconv.Itoa(egressDNSPort), "-j", "ACCEPT"},
+		{"-p", "udp", "--dport", strconv.Itoa(egressDNSPort), "-j", "ACCEPT"},
+	}
+	return nat, filter, input
 }
 
 // serveEgressProxy forwards each redirected connection over the channel.

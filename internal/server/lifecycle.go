@@ -539,6 +539,10 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 		// its egress rules).
 		g.Egress, g.EgressUDP = "server", s.Cfg.EgressAllowUDP
 		vs.Net = &proto.NetPolicy{Deny: []string{"0.0.0.0/0"}, NoDNS: true, UDP: s.Cfg.EgressAllowUDP}
+		if s.ownNodeEgress(sb, n) {
+			g.EgressNode, g.EgressServer, vs.Net.Deny = true, s.Cfg.EgressAllow, privateNets
+			s.Log.Info("sandbox reaches the internet through its owner's node", "sandbox", id, "node", node.ID)
+		}
 	}
 	vs.Guest = g
 	if useChannel {

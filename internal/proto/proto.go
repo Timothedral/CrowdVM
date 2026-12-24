@@ -166,6 +166,12 @@ type GuestConfig struct {
 	// IP) the guest lets out through its NIC instead of refusing; the node
 	// relays them (NetPolicy.UDP). The server's --egress-allow-udp.
 	EgressUDP []string `json:"egressUdp,omitempty"`
+	// EgressNode (Egress "server"): public destinations leave through the NIC
+	// and the node, which belongs to the sandbox's owner; private addresses,
+	// EgressServer (the server's --egress-allow) and DNS still go through the
+	// server. Older guests ignore it and send everything there.
+	EgressNode   bool     `json:"egressNode,omitempty"`
+	EgressServer []string `json:"egressServer,omitempty"`
 	// ZeroDataRetention: the owner's account has zero data retention on.
 	// Implies NoMonitoring (the server sets both); in addition the guest
 	// keeps no prompt transcripts/events on disk after a turn ends.
@@ -275,6 +281,10 @@ type NodeInfo struct {
 	// per-sandbox ports (ssh etc.), "" when disabled.
 	DirectHost string   `json:"directHost,omitempty"`
 	Images     []string `json:"images,omitempty"` // base image ids cached locally
+	// LANAddrs: the machine's private IPv4 addresses on real network cards
+	// (no VPN tunnels). A node that connects from one of them has no NAT to
+	// the server: both are on the same site.
+	LANAddrs []string `json:"lanAddrs,omitempty"`
 	// Paused: the owner stopped new sandboxes on this node (running ones stay).
 	Paused bool `json:"paused,omitempty"`
 	// PauseReason says why Paused is set ("owner", "schedule", "hold"), so

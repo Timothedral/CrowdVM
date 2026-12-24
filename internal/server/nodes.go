@@ -1121,6 +1121,10 @@ func (s *Server) wentBack(sb *Sandbox, tip string) {
 func (s *Server) nodeJSON(n *Node, detail bool) map[string]any {
 	c := s.nodes.get(n.ID)
 	reserved, capacity, now := s.reservedOn(n.ID), n.capacity(false), n.capacity(true)
+	info := n.Info
+	if !detail {
+		info.LANAddrs = nil
+	}
 	m := map[string]any{
 		"id": n.ID, "name": n.Name, "ownerId": nz(n.OwnerID), "online": c != nil, "disabled": n.Disabled,
 		"trust": map[bool]string{true: "trusted", false: "community"}[n.Trusted],
@@ -1133,7 +1137,7 @@ func (s *Server) nodeJSON(n *Node, detail bool) map[string]any {
 		"gpus": len(n.Info.GPUs), "nested": n.Info.Bench.Virtualization.Nested, "accel": n.Info.Bench.Virtualization.Accel,
 		"directHost": nz(n.Info.DirectHost), "images": n.Info.Images,
 		"createdAt": ts(n.CreatedAt), "lastSeenAt": nil, "connectedAt": nil, "sandboxes": reserved.VMs,
-		"info": n.Info, "owner": nil, "paused": n.Info.Paused, "pauseReason": nil, "evacuation": nil,
+		"info": info, "owner": nil, "paused": n.Info.Paused, "pauseReason": nil, "evacuation": nil,
 		"gen": n.Info.Gen, "update": s.nodeUpdate(n), "load": c.loadJSON(),
 	}
 	if n.Info.Paused {

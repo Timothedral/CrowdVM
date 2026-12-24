@@ -459,6 +459,10 @@ Design and threat model: `docs/design/secure-layer.md`.
   `CROWDVM_EGRESS` (nat + filter) and `CROWDVM_EGRESS_IN`; the server dials out with
   `egressBlocked` (no private/LAN/CGNAT/loopback/link-local/metadata, except its own
   API). `VMSpec.Net = {deny: [0.0.0.0/0], noDns: true}` is the node-side kill switch.
+  Exception (`ownNodeEgress`, per boot): on a node of the sandbox's owner on the
+  server's site, `GuestConfig.EgressNode` lets public destinations out of the NIC and
+  `VMSpec.Net.deny` shrinks to the private ranges; DNS, private addresses and
+  `--egress-allow` keep using the channel. Older guests ignore the field.
 * Node blob downloads are scoped (`mayFetch`): granted chains (boots, inspectors),
   layers the node holds, chains of sandboxes placed on it.
 * The session lives in `/run/crowdvm/channel.json` only. Channel guests run with

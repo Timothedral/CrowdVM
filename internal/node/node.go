@@ -270,7 +270,7 @@ func (n *Node) Info() proto.NodeInfo {
 		NodeID: c.NodeID, Name: c.NodeName(), Version: Version, Gen: compat.NodeGen,
 		OS: runtime.GOOS, Arch: runtime.GOARCH, Driver: n.drv.Name(),
 		Labels: c.Labels, Bench: b, Capacity: cp,
-		DirectHost: c.DirectHost, Images: imgs,
+		DirectHost: c.DirectHost, Images: imgs, LANAddrs: lanAddrs(),
 		LazyChain: ok && lz.LazyChain() && !c.NoLazyChain,
 		// Secure layer: guests fetch their config from the server over a
 		// pinned channel; this node never sees their secrets. Not for the

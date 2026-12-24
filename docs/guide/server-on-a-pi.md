@@ -71,7 +71,8 @@ in the setup above) sends it out through each sandbox's node instead. The Pi the
 none of it, but each node owner sees the traffic of the sandboxes on their machine
 (destinations, DNS lookups, anything unencrypted), and it leaves from their address. Use
 it when your node owners trust each other and the people who use the sandboxes.
-`CROWDVM_NODE_EGRESS=0` (the compose default) keeps it on the server. After a change,
+`CROWDVM_NODE_EGRESS=0` (the compose default) keeps it on the server, except for sandboxes
+on a node of their own owner in the server's local network. After a change,
 `docker compose up -d`; running sandboxes keep their old route until they start again.
 Outside Docker the same setting is `crowdvm-server serve --node-egress`.
 

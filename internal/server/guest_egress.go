@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +44,35 @@ var (
 	sixToFour  = netip.MustParsePrefix("2002::/16")
 	v4compat   = netip.MustParsePrefix("::/96")
 )
+
+// privateNets: what a sandbox may not reach through the NIC when its public
+// traffic leaves through the node (ownNodeEgress), whatever the node's owner
+// opened: these go to the server, which judges them (egressBlocked).
+var privateNets = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"}
+
+// ownNodeEgress: sb's public traffic may leave through node n instead of
+// crossing the network to this server and back. Server egress hides it from the
+// node's owner, so only when that is the sandbox's owner, or a member of the
+// organization it is shared with (who can open it anyway). And only on this
+// server's site, where websites see the same address either way. Decided at
+// each boot: a resume on another node, or after it was made private, asks again.
+func (s *Server) ownNodeEgress(sb *Sandbox, n *Node) bool {
+	if s.Cfg.NoOwnNodeEgress || n == nil || n.OwnerID == "" || n.Info.Bench.Network.Internet != "reachable" || !sameSite(n) {
+		return false
+	}
+	org := ""
+	if sb.Visibility == "shared" && !sb.HoldsCreatorLogins {
+		org = sb.OrgID
+	}
+	return slices.Contains(s.ownersFor(sb.OwnerID, org), n.OwnerID)
+}
+
+// sameSite: n connected from one of its own private addresses, so no NAT is
+// between it and this server.
+func sameSite(n *Node) bool {
+	a, err := netip.ParseAddr(n.RemoteAddr)
+	return err == nil && a.Unmap().Is4() && a.Unmap().IsPrivate() && slices.Contains(n.Info.LANAddrs, a.Unmap().String())
+}
 
 // embeddedIPv4: the IPv4 address an IPv6 address stands for.
 func embeddedIPv4(a netip.Addr) (netip.Addr, bool) {

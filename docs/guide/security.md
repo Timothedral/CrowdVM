@@ -109,7 +109,26 @@ A sandbox reaches the internet through the server, not through the node that hos
 - Direct ports (`direct-host` nodes) enter the sandbox through the node, which sees
   that traffic.
 
-The server operator can turn this off with `crowdvm-server serve --node-egress` (or `CROWDVM_NODE_EGRESS=1`; the Docker setup on a Pi turns it on by default, see [Running the server on a Raspberry Pi](server-on-a-pi.md)); the
+**On your own node** there is nobody to hide the traffic from, so public addresses are
+reached straight from there, UDP and `ping` included, when all of this holds:
+
+- The node belongs to the sandbox's owner, or, for a sandbox shared with its
+  organization, to a member of it, who could open the sandbox anyway. A private sandbox
+  on a colleague's node keeps the way through the server.
+- The node is in the server's local network (it connects from a private address of one of
+  its own network cards, so not through NAT, a VPN or Tailscale). Websites normally see
+  the same address either way.
+- The node's benchmark found the internet reachable.
+
+DNS, `--egress-allow` hosts and private addresses still go through the server, under the
+rules above; the node lets the VM reach no private address, whatever its `net.allow` says.
+The node's own policy (`net.deny`) applies to the rest. This is decided at each start: a
+resume on somebody else's node goes through the server again, and a sandbox that is made
+private while it runs on a colleague's node changes over at its next start.
+`crowdvm-server serve --own-node-egress=false` (or `CROWDVM_OWN_NODE_EGRESS=0`) sends
+everything through the server, for example to log it there.
+
+The server operator can turn server egress off with `crowdvm-server serve --node-egress` (or `CROWDVM_NODE_EGRESS=1`; the Docker setup on a Pi turns it on by default, see [Running the server on a Raspberry Pi](server-on-a-pi.md)); the
 sandboxes then reach the internet through their nodes, as described in
 [For node owners](#network).
 
@@ -206,7 +225,9 @@ can schedule on.
 By default a sandbox's internet traffic does not leave from your machine: it goes
 through an encrypted connection to the CrowdVM server and out from there (see
 [The sandbox's network](#the-sandboxs-network)). Your node lets such a VM reach only
-the server, and its DNS resolver does not answer it.
+the server, and its DNS resolver does not answer it. Only your own sandboxes, and those
+an organization you are in shares, may reach the internet straight from your node
+([when](#the-sandboxs-network)).
 
 When the server runs with `--node-egress`, or for sandboxes on older nodes, the VM uses
 a private network stack inside the node process, and outbound traffic goes through
@@ -269,7 +290,7 @@ See [Node owner guide](node-owners.md#taking-the-machine-back).
   unreachable until each is recovered (`crowdvm recover`).
 - Sandboxes reach the internet **through the server** by default: all their downloads
   use the server's uplink and show its address, and a server restart cuts their open
-  connections. `--node-egress` sends it out through the nodes again (the node then sees
+  connections. Sandboxes on their owner's node in the server's local network do not. `--node-egress` sends it out through the nodes again (the node then sees
   the sandbox's traffic). `--egress-allow` opens hosts on the server's own networks.
 - Sandboxes connect to the server with an HTTP upgrade (`Upgrade: crowdvm-guest`). A
   reverse proxy in front of the server must pass it on, as for WebSockets (Caddy and
