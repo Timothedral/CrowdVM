@@ -5,6 +5,7 @@
 # CASES: "down1 up4 both8,down1": each word gets network namespaces of its own
 # (no root needed) and runs next to the others, JOBS=5 at a time; use JOBS=1 at
 # 1000 Mbit/s. MBIT "vary" changes the link between 20 and 50 every 2 s;
+# "stalls" is a 45 Mbit/s link that stops for 60 ms every 0.4 s, like powerline;
 # "mixed" gives one peer in four 45 Mbit/s and the others 1000.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,10 +25,14 @@ lab='
 		local q="root netem delay $(awk "BEGIN{print $RTT/2}")ms limit $((${3:-50} * 42 + 100)) rate"
 		p tc qdisc replace dev p0 $q $1mbit; tc qdisc replace dev s0 $q $2mbit
 	}
-	if [ "$in" = vary ] || [ "$in" = mixed ] || [ "$in" -lt 500 ]; then ip link set s0 gso_max_segs 1; p ip link set p0 gso_max_segs 1; fi
+	if [ "$in" = vary ] || [ "$in" = stalls ] || [ "$in" = mixed ] || [ "$in" -lt 500 ]; then ip link set s0 gso_max_segs 1; p ip link set p0 gso_max_segs 1; fi
 	if [ "$in" = vary ]; then
 		shape 20 20
 		while :; do for r in 50 30 45 25 20; do sleep 2; shape $r $r; done; done & vary=$!
+		trap "kill $vary" EXIT
+	elif [ "$in" = stalls ]; then
+		shape 45 45
+		while :; do sleep 0.4; (RTT=120; shape 45 45); shape 45 45; done & vary=$!
 		trap "kill $vary" EXIT
 	elif [ "$in" = mixed ]; then
 		for d in s0:dst p0:src; do

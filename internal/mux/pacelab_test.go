@@ -50,7 +50,7 @@ func TestPaceLab(t *testing.T) {
 		return
 	}
 	if os.Getenv("CROWDVM_PACELAB_PACE") == "off" {
-		pacing.off = true
+		NoPacing()
 	}
 	secs, _ := strconv.Atoi(os.Getenv("CROWDVM_PACELAB_SECONDS"))
 	if secs == 0 {

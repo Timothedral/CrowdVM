@@ -100,7 +100,7 @@ func (l *pacedLink) add(d *pacedDir) {
 }
 
 var pacing struct {
-	off     bool // tests
+	off     bool // NoPacing
 	mu      sync.Mutex
 	conns   map[*pacedConn]struct{}
 	in, out pacedLink
@@ -123,6 +123,10 @@ func Pacing() PaceStatus {
 	defer pacing.mu.Unlock()
 	return pacing.status
 }
+
+// NoPacing turns pacing off, for connections made from then on. To be called
+// before the first one.
+func NoPacing() { pacing.off = true }
 
 // Pace starts pacing c, unless it is not TCP or stays on this machine. It ends
 // with the connection.

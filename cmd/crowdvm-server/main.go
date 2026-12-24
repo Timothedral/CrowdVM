@@ -135,6 +135,7 @@ func serve(args []string) error {
 	noChannel := fl.Bool("no-guest-channel", false, "boot sandboxes the legacy way: the node gets their whole config (secrets included) and proxies their API (default: guests fetch their config from this server over a pinned channel)")
 	nodeEgress := fl.Bool("node-egress", os.Getenv("CROWDVM_NODE_EGRESS") == "1", "let sandboxes reach the internet through their node (default: through the guest channel and out of this server; or CROWDVM_NODE_EGRESS=1)")
 	ownEgress := fl.Bool("own-node-egress", os.Getenv("CROWDVM_OWN_NODE_EGRESS") != "0", "a sandbox on a node of its own owner, in the same local network as this server, reaches the internet directly from there instead of through this server (off: =false or CROWDVM_OWN_NODE_EGRESS=0)")
+	pace := fl.Bool("pace-link", os.Getenv("CROWDVM_PACE_LINK") != "0", "slow transfers just enough that they do not fill the queue of a slow network link, so that commands stay quick (off: =false or CROWDVM_PACE_LINK=0)")
 	egressAllowUDP := fl.String("egress-allow-udp", "", "comma-separated ip:port, CIDRs or IPs sandboxes may send UDP to (e.g. a game server under load test); it leaves from the node, under the node's own LAN policy; other non-DNS UDP stays refused")
 	egressAllow := fl.String("egress-allow", "", "comma-separated CIDRs or ip:port on this server's networks that sandboxes may reach through server egress (e.g. an internal git server); LAN, loopback and tailnet addresses are refused otherwise")
 	hooksLocal := fl.Bool("webhook-allow-local", false, "let webhook and OTel export URLs point at loopback, link-local and cloud metadata addresses (LAN and Tailscale addresses are always allowed)")
@@ -190,6 +191,9 @@ func serve(args []string) error {
 	go srv.DB.KeepRoom(ctx, log.Warn)
 	errc := make(chan error, 1)
 	go func() {
+		if !*pace {
+			mux.NoPacing()
+		}
 		ln, err := mux.Listen(ctx, *listen)
 		if err != nil {
 			errc <- err

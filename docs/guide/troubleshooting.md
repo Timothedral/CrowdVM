@@ -64,7 +64,8 @@ desktop session…" for up to a minute.
 The server log then says `network link full` once a minute, with the measured rates and
 round trips; an administrator can also ask for them with `GET /api/v1/admin/link`. The server slows the
 transfers just enough that commands stay quick. It cannot do that for other programs on the
-same link, nor behind a reverse proxy on its own host.
+same link, nor behind a reverse proxy on its own host. `crowdvm-server serve --pace-link=false`
+(or `CROWDVM_PACE_LINK=0`) turns it off.
 
 ## Public URLs
 
