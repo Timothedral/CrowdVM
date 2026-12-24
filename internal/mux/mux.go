@@ -79,11 +79,16 @@ func Dial(ctx context.Context, url string, header http.Header) (*yamux.Session, 
 	return yamux.Client(OneWrite(nc), Config())
 }
 
-// Listen listens on TCP for sessions: what it accepts is Patient.
+// Listen listens on TCP for sessions: what it accepts is Patient
+// and paced (Pace).
 func Listen(ctx context.Context, addr string) (net.Listener, error) {
 	lc := net.ListenConfig{Control: Patient}
 	lc.SetMultipathTCP(false) // Go's default; Linux drops the options on accept
-	return lc.Listen(ctx, "tcp", addr)
+	l, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return pacedListener{l}, nil
 }
 
 // RefusedError: the server answered the upgrade with Status (e.g. 426 for

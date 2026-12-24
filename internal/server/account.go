@@ -143,6 +143,7 @@ func (s *Server) adminRoutes() {
 	s.API("POST /admin/invite-codes", ActionAdmin, s.handleCreateInviteCode)
 	s.API("DELETE /admin/invite-codes/{codeId}", ActionAdmin, s.handleRevokeInviteCode)
 	s.API("GET /admin/sandboxes", ActionAdmin, s.handleAdminSandboxes)
+	s.API("GET /admin/link", ActionAdmin, s.handleAdminLink)
 }
 
 // UserRow is a user summary for admin lists.

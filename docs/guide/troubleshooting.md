@@ -60,6 +60,12 @@ while the sandbox runs. Open the desktop again from the dashboard, or get a new 
 with `crowdvm desktop ID`. A desktop that is still starting shows "Starting the
 desktop session…" for up to a minute.
 
+**Everything is slow while files are copied.** The server's network link may be full.
+The server log then says `network link full` once a minute, with the measured rates and
+round trips; an administrator can also ask for them with `GET /api/v1/admin/link`. The server slows the
+transfers just enough that commands stay quick. It cannot do that for other programs on the
+same link, nor behind a reverse proxy on its own host.
+
 ## Public URLs
 
 | Symptom | Cause | Fix |

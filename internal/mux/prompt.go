@@ -16,9 +16,20 @@ import (
 // 82 ms, 44 ms of it the link's own queue; the transfer is as fast as before.
 const unsentMax = 256 << 10
 
+// unsentMaxGuest is that of PromptGuest.
+const unsentMaxGuest = 16 << 10
+
 // Prompt (for net.Dialer and net.ListenConfig) limits the unsent data in the
 // kernel. No-op outside Linux.
-func Prompt(_, _ string, c syscall.RawConn) error { return c.Control(limitUnsent) }
+func Prompt(_, _ string, c syscall.RawConn) error {
+	return c.Control(func(fd uintptr) { limitUnsent(fd, unsentMax) })
+}
+
+// PromptGuest is Prompt for the guest's end of its channel. That one shares the
+// link with other sandboxes, so the same bytes take longer to leave.
+func PromptGuest(_, _ string, c syscall.RawConn) error {
+	return c.Control(func(fd uintptr) { limitUnsent(fd, unsentMaxGuest) })
+}
 
 const yamuxHeader = 12
 
