@@ -384,8 +384,9 @@ func testAIProxy(t *testing.T, c *cluster) {
 	expect(t, strings.HasPrefix(f[1], "cvmai_"), "ANTHROPIC_API_KEY is not a placeholder: %q", f[1])
 	// The key is passed base64-encoded so the command history does not hold it.
 	k64 := base64.StdEncoding.EncodeToString([]byte(fakeVendorKey))
-	leak := c.execR(t, p, `k=$(echo `+k64+` | base64 -d); sudo grep -rIl "$k" /home/user /etc /run/crowdvm /var/lib/crowdvm 2>/dev/null | head; env | grep -c "$k"`)
-	expect(t, !strings.Contains(leak.out, "/") && strings.TrimSpace(leak.out) == "0", "real AI key reachable in the guest: %q", leak.out)
+	// It reads 1 GB from the disk, which takes over 30 s (the default limit) on a busy machine.
+	leak := c.execR(t, p, `k=$(echo `+k64+` | base64 -d); sudo grep -rIl "$k" /home/user /etc /run/crowdvm /var/lib/crowdvm 2>/dev/null | head; env | grep -c "$k"`, "--timeout", "180")
+	expect(t, !strings.Contains(leak.out, "/") && strings.TrimSpace(leak.out) == "0", "real AI key reachable in the guest, or the search did not finish: %v", leak)
 
 	call := `curl -s -m 20 "$ANTHROPIC_BASE_URL/v1/messages" -H "x-api-key: $ANTHROPIC_API_KEY" -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' -d '{"model":"claude-e2e","max_tokens":5,"messages":[{"role":"user","content":"ping"}]}'`
 	n0 := len(c.hooks.vendorReqs())
