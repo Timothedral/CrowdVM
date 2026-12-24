@@ -356,6 +356,18 @@ per-command cgroups under the delegated transient unit
   on the remote layers' future store paths. Downloads stay sha256-verified;
   on-demand reads are not (a mismatch fails the download, the VM keeps
   reading from the server).
+* **Peer transfers.** Before a node downloads a layer or image of 4 MiB or more
+  it asks `GET /node/v1/blobs/{kind}/{id}/peers`. The server (`peers.go`) checks
+  `mayFetch`, picks online holders on the same network (`sameNetwork`), sends each
+  a token (`POST /v1/peer/grant`) and answers with their private addresses, the
+  token and the pin of their TLS certificate. The node (`internal/node/peer.go`)
+  reads the first 64 KiB from the server (an import rewrites the qcow2 header) and
+  the rest from the peer, and checks the whole against the server's sha256. A
+  peer that cannot be reached, stops or sends less than 1 MiB/s is left where it
+  is: the rest comes from the server. A wrong file is downloaded again from there.
+  Lazy boots use it for the background download only, as on-demand reads are not
+  verified. Layers the server does not store yet still go through it:
+  [design](design/peer-transfers.md).
 * **Startup playbook (LIFE-018).** A guest booting from a snapshot (resume,
   fork, deploy) records the files opened in the first 2 min (or until
   `playbook/finish`) with fanotify into `~/.crowdvm/playbook.json` (this run

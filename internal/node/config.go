@@ -66,6 +66,10 @@ type Config struct {
 	// (default: boot at once and read missing layers from the server on
 	// demand while they download, when the driver can; LIFE-013).
 	NoLazyChain bool `json:"noLazyChain,omitempty"`
+	// PeerPort: the TCP port on this machine's private addresses where other
+	// nodes on the same network fetch snapshots and images the server lets
+	// them have (default 8424 on Linux, off elsewhere; -1: off).
+	PeerPort int `json:"peerPort,omitempty"`
 	// WarmPool: VMs kept booted from the default image and size (the last
 	// plain create's) so creates land on a running machine (SIZE-012).
 	// They count against the shared capacity; default 0 (off).
@@ -285,7 +289,7 @@ func (c Config) SnapshotEvery() (d time.Duration, ok bool) {
 
 // ConfigKeys lists the keys accepted by Get/Set (CLI `config get/set`).
 var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-reserve",
-	"disk-cache", "disk-aio", "disk-mbps", "disk-iops", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
+	"disk-cache", "disk-aio", "disk-mbps", "disk-iops", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "peer-port", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
 	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl"}
 
 // Get returns a config value by CLI key.
@@ -338,6 +342,11 @@ func (c Config) Get(key string) (string, error) {
 		return strconv.FormatBool(c.MemMerge), nil
 	case "lazy-chain":
 		return strconv.FormatBool(!c.NoLazyChain), nil
+	case "peer-port":
+		if p := c.PeerListen(); p != 0 {
+			return strconv.Itoa(p), nil
+		}
+		return "off", nil
 	case "warm-pool":
 		return strconv.Itoa(c.WarmPool), nil
 	case "ui-addr":
@@ -520,6 +529,12 @@ func (c *Config) Set(key, val string) error {
 		var on bool
 		on, err = strconv.ParseBool(val)
 		c.NoLazyChain = !on
+	case "peer-port":
+		if val == "off" {
+			c.PeerPort = -1
+		} else if c.PeerPort, err = atoiOrZero(val); err == nil && (c.PeerPort < 0 || c.PeerPort > 65535) {
+			err = fmt.Errorf("peer-port must be off or 1..65535")
+		}
 	case "warm-pool":
 		c.WarmPool, err = strconv.Atoi(val)
 		if err == nil && (c.WarmPool < 0 || c.WarmPool > 16) {

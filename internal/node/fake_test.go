@@ -488,7 +488,9 @@ type fakeServer struct {
 	puts     int
 	reported map[string]proto.SnapshotRef // POST /node/v1/snapshots
 	putOrder []string
-	unneeded []string // GET /node/v1/images
+	unneeded []string                              // GET /node/v1/images
+	peers    func(kind, id string) proto.PeerOffer // GET .../peers (nil: 404, an older server)
+	served   int64                                 // blob bytes sent to the node
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -577,7 +579,20 @@ func newFakeServer(t *testing.T) *fakeServer {
 		}
 		s.mu.Unlock()
 	})
+	nodeAPI.HandleFunc("GET /node/v1/blobs/{kind}/{id}/peers", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		f := s.peers
+		s.mu.Unlock()
+		if f == nil {
+			http.Error(w, "not found", 404)
+			return
+		}
+		json.NewEncoder(w).Encode(f(r.PathValue("kind"), r.PathValue("id")))
+	})
 	nodeAPI.HandleFunc("GET /node/v1/blobs/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		cw := &countWriter{ResponseWriter: w}
+		w = cw
+		defer func() { s.mu.Lock(); s.served += cw.n; s.mu.Unlock() }()
 		s.mu.Lock()
 		b, ok := s.blobs[r.PathValue("kind")+"/"+r.PathValue("id")]
 		s.mu.Unlock()
@@ -642,6 +657,17 @@ func newFakeServer(t *testing.T) *fakeServer {
 	s.srv = httptest.NewServer(m)
 	t.Cleanup(s.srv.Close)
 	return s
+}
+
+type countWriter struct {
+	http.ResponseWriter
+	n int64
+}
+
+func (c *countWriter) Write(b []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(b)
+	c.n += int64(n)
+	return n, err
 }
 
 func (s *fakeServer) putSnapshot(ref proto.SnapshotRef, data []byte) {

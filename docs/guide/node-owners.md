@@ -288,6 +288,29 @@ If the server lets sandboxes send UDP to listed destinations (`--egress-allow-ud
 that UDP leaves from your machine and your policy still decides: a LAN destination
 needs your `net.allow`.
 
+### Files between nodes on one network
+
+When a sandbox moves to your machine and another node on your network already has its
+disk or base image, your node fetches the files from that node instead of the server.
+On a server behind a slow line this is much faster. The server names the other node, says
+which file may be read and for how long (two minutes to start), and its checksum decides
+whether the file is accepted.
+
+A node that has such a file listens on **TCP port 8424**, on its private addresses only,
+and only while the server has let another node read something. The connection is
+encrypted, and whoever has no token from the server gets nothing.
+
+| Your machine | What to do |
+|---|---|
+| Linux, no firewall | nothing |
+| Linux with ufw or firewalld | let your network in: `sudo ufw allow from 192.168.1.0/24 to any port 8424 proto tcp`, or `sudo firewall-cmd --permanent --add-port=8424/tcp && sudo firewall-cmd --reload` |
+| Windows | off by default, so Windows does not ask about a new listener. To take part, `crowdvm-node config set peer-port 8424` and, as administrator, `New-NetFirewallRule -DisplayName "CrowdVM peers" -Direction Inbound -Protocol TCP -LocalPort 8424 -RemoteAddress LocalSubnet -Action Allow` |
+
+Only the machine that sends needs the open port. If it is closed, nothing breaks: the
+other node waits a second, takes the file from the server and does not try your machine
+again for ten minutes. `crowdvm-node config set peer-port off` turns sending off, another
+number moves the port. Restart the node after a change.
+
 ## GPUs
 
 The benchmark lists your GPUs, but a sandbox only gets one you pass through to it.

@@ -122,6 +122,18 @@ func (n *Node) Handler() http.Handler {
 		}
 		api.WriteJSON(w, 202, map[string]bool{"ok": true})
 	})
+	m.HandleFunc("POST /v1/peer/grant", func(w http.ResponseWriter, r *http.Request) {
+		var g proto.PeerGrant
+		if !decode(w, r, &g) {
+			return
+		}
+		pin, err := n.GrantPeer(g)
+		if err != nil { // the server lets the other node fetch from itself
+			api.WriteError(w, api.NewError(409, "peer_unavailable", err.Error(), nil))
+			return
+		}
+		api.WriteJSON(w, 200, map[string]string{"pin": pin})
+	})
 	m.HandleFunc("GET /v1/snapshots", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, 200, map[string]any{"snapshots": n.LocalSnapshots(r.URL.Query().Get("uploading") == "true")})
 	})

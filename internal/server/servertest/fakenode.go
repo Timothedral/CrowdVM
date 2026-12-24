@@ -37,6 +37,8 @@ type NodeOptions struct {
 	// PassthroughGPUs: GPUs the node can hand to VMs (VFIO).
 	PassthroughGPUs []proto.PassthroughGPU
 	Images          []string
+	LANAddrs        []string // reported private addresses
+	PeerPort        int      // reported port for peers (POST /v1/peer/grant: see Routes)
 	// BootDelay is the time from POST /v1/vms to running+guestReady (default 30 ms).
 	BootDelay time.Duration
 	// RemoveDelay is the time a DELETE /v1/vms/{id} takes; the node lists the
@@ -185,7 +187,7 @@ func StartFakeNode(serverURL string, o NodeOptions) (*FakeNode, error) {
 	if o.Gen != nil {
 		gen = *o.Gen
 	}
-	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, Paused: o.Paused, GuestChannel: o.GuestChannel, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
+	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, LANAddrs: o.LANAddrs, PeerPort: o.PeerPort, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, Paused: o.Paused, GuestChannel: o.GuestChannel, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
 	body, _ := json.Marshal(proto.RegisterRequest{JoinToken: o.JoinToken, Info: n.info})
 	resp, err := http.Post(n.server+"/node/v1/register", "application/json", bytes.NewReader(body))
 	if err != nil {

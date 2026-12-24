@@ -197,25 +197,38 @@ func (n *Node) pullSnapshot(ctx context.Context, sandboxID string, ref proto.Sna
 	})
 }
 
-// download fetches /node/v1/blobs/{kind}/{id} into <data>/tmp, verifying the
-// sha256 (wantSHA, else the response's X-Crowdvm-Sha256 header, if any).
+// errPeerFile: a file whose bytes came from a peer is not the server's.
+var errPeerFile = errors.New("a peer sent something else")
+
+// download fetches /node/v1/blobs/{kind}/{id} into <data>/tmp, from another
+// node on this network when one has it (peer.go), else from the server. It
+// verifies the sha256 (wantSHA, else the one the server names, if any).
 func (n *Node) download(ctx context.Context, sandboxID, kind, id, wantSHA string) (string, error) {
 	if _, err := n.waitConnected(ctx); err != nil {
 		return "", err
+	}
+	if b, sha := n.peerSource(ctx, kind, id); b != nil {
+		path, err := n.save(ctx, sandboxID, kind, id, firstNonEmpty(wantSHA, sha), b, b.size)
+		if !errors.Is(err, errPeerFile) {
+			return path, err
+		}
+		n.markPeerDown(b.peerID)
+		n.log.Warn("a peer's file is not the one the server has; downloading it again from the server", "peer", b.peerID, "err", err)
 	}
 	resp, err := n.serverDo(ctx, "GET", "/node/v1/blobs/"+kind+"/"+id, nil, nil)
 	if err != nil {
 		return "", fmt.Errorf("download %s %s: %w", kind, id, err)
 	}
-	defer resp.Body.Close()
-	if wantSHA == "" {
-		wantSHA = resp.Header.Get(HeaderSHA256)
-	}
+	return n.save(ctx, sandboxID, kind, id, firstNonEmpty(wantSHA, resp.Header.Get(HeaderSHA256)), resp.Body, resp.ContentLength)
+}
+
+func (n *Node) save(ctx context.Context, sandboxID, kind, id, wantSHA string, body io.ReadCloser, size int64) (string, error) {
+	defer body.Close()
 	// Restores need the chain on local disk (LIFE-016): refuse a layer that
 	// would eat into the reserve instead of failing half-way.
-	if ds := n.Disk(); resp.ContentLength > 0 && resp.ContentLength > ds.FreeBytes-int64(ds.ReserveGiB)<<30 {
+	if ds := n.Disk(); size > 0 && size > ds.FreeBytes-int64(ds.ReserveGiB)<<30 {
 		return "", fmt.Errorf("download %s %s: not enough free disk (%d MiB needed, %d MiB free, %d GiB kept free)",
-			kind, id, resp.ContentLength>>20, ds.FreeBytes>>20, ds.ReserveGiB)
+			kind, id, size>>20, ds.FreeBytes>>20, ds.ReserveGiB)
 	}
 	dir := filepath.Join(n.cfg.DataDir, "tmp")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -225,16 +238,24 @@ func (n *Node) download(ctx context.Context, sandboxID, kind, id, wantSHA string
 	if err != nil {
 		return "", err
 	}
-	tp := &proto.TransferProgress{Kind: kind, ID: id, Direction: "download", Total: resp.ContentLength}
+	tp := &proto.TransferProgress{Kind: kind, ID: id, Direction: "download", Total: size}
 	h := sha256.New()
 	pw := n.progress(sandboxID, tp)
-	_, err = io.Copy(io.MultiWriter(f, h, pw), resp.Body)
+	_, err = io.Copy(io.MultiWriter(f, h, pw), body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	var fromPeer int64
+	if b, ok := body.(*peerBody); ok {
+		fromPeer = b.fromPeer
+		n.log.Info("transfer from a peer", "kind", kind, "id", id, "peer", b.peerID, "bytes", fromPeer, "of", size)
 	}
 	if err == nil && wantSHA != "" {
 		if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA {
 			err = fmt.Errorf("sha256 mismatch for %s %s: got %s, want %s", kind, id, got, wantSHA)
+			if fromPeer > 0 {
+				err = fmt.Errorf("%w: %w", errPeerFile, err)
+			}
 		}
 	}
 	pw.finish(err)

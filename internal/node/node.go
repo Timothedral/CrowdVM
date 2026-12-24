@@ -71,6 +71,8 @@ type Node struct {
 	connected chan struct{} // closed while connected
 	connState connState
 	transfers map[string]*proto.TransferProgress
+	peers     peerServer           // blobs other nodes may read here now (peer.go)
+	peerDown  map[string]time.Time // peers not to ask before then, by node id
 	fetches   map[string]*fetchCall
 	uploads   map[string]*fetchCall
 	// uploading: snapshots taken here whose upload has not ended yet
@@ -148,6 +150,7 @@ func New(cfg *Config, drv vm.Driver, log *slog.Logger) *Node {
 		warm:      map[string]*warmVM{},
 		connected: make(chan struct{}),
 		transfers: map[string]*proto.TransferProgress{},
+		peerDown:  map[string]time.Time{},
 		fetches:   map[string]*fetchCall{},
 		uploads:   map[string]*fetchCall{},
 		uploading: map[string]string{},
@@ -270,7 +273,7 @@ func (n *Node) Info() proto.NodeInfo {
 		NodeID: c.NodeID, Name: c.NodeName(), Version: Version, Gen: compat.NodeGen,
 		OS: runtime.GOOS, Arch: runtime.GOARCH, Driver: n.drv.Name(),
 		Labels: c.Labels, Bench: b, Capacity: cp,
-		DirectHost: c.DirectHost, Images: imgs, LANAddrs: lanAddrs(),
+		DirectHost: c.DirectHost, Images: imgs, LANAddrs: lanAddrs(), PeerPort: c.PeerListen(),
 		LazyChain: ok && lz.LazyChain() && !c.NoLazyChain,
 		// Secure layer: guests fetch their config from the server over a
 		// pinned channel; this node never sees their secrets. Not for the

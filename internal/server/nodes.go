@@ -554,6 +554,7 @@ func (s *Server) buildNodeMux() http.Handler {
 	m.HandleFunc("POST /node/v1/events", s.handleNodeEvents)
 	m.HandleFunc("GET /node/v1/blobs/{kind}/{id}", s.handleBlobGet)
 	m.HandleFunc("HEAD /node/v1/blobs/{kind}/{id}", s.handleBlobGet)
+	m.HandleFunc("GET /node/v1/blobs/{kind}/{id}/peers", s.handleBlobPeers)
 	m.HandleFunc("PUT /node/v1/blobs/{kind}/{id}", s.handleBlobPut)
 	m.HandleFunc("GET /node/v1/snapshots/{id}", s.handleSnapshotMeta)
 	m.HandleFunc("POST /node/v1/snapshots", s.handleSnapshotTaken)
@@ -1123,7 +1124,7 @@ func (s *Server) nodeJSON(n *Node, detail bool) map[string]any {
 	reserved, capacity, now := s.reservedOn(n.ID), n.capacity(false), n.capacity(true)
 	info := n.Info
 	if !detail {
-		info.LANAddrs = nil
+		info.LANAddrs, info.PeerPort = nil, 0
 	}
 	m := map[string]any{
 		"id": n.ID, "name": n.Name, "ownerId": nz(n.OwnerID), "online": c != nil, "disabled": n.Disabled,

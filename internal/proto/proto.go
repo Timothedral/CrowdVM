@@ -285,6 +285,9 @@ type NodeInfo struct {
 	// (no VPN tunnels). A node that connects from one of them has no NAT to
 	// the server: both are on the same site.
 	LANAddrs []string `json:"lanAddrs,omitempty"`
+	// PeerPort: the port on LANAddrs where this node serves other nodes the
+	// blobs the server grants them (PeerGrant); 0: it does not.
+	PeerPort int `json:"peerPort,omitempty"`
 	// Paused: the owner stopped new sandboxes on this node (running ones stay).
 	Paused bool `json:"paused,omitempty"`
 	// PauseReason says why Paused is set ("owner", "schedule", "hold"), so
@@ -563,6 +566,32 @@ type SnapshotRequest struct {
 	// UploadOnRequest: it stays on the node until the server asks for it, like
 	// the layer of the stop that follows (nodes before 0.1.8 upload it at once).
 	UploadOnRequest bool `json:"uploadOnRequest,omitempty"`
+}
+
+// PeerGrant (server -> holder, POST /v1/peer/grant): for a few minutes the
+// bearer of Token may read this blob from the node. Answer: {"pin": ...}, see Peer.
+type PeerGrant struct {
+	Kind  string `json:"kind"` // "snapshot" | "image"
+	ID    string `json:"id"`
+	Size  int64  `json:"size"` // of the server's copy
+	Token string `json:"token"`
+}
+
+// PeerOffer (GET /node/v1/blobs/{kind}/{id}/peers) names nodes on the asking
+// node's network that hold a blob. SHA256 is that of the server's copy; the
+// first 64 KiB of a holder's file may differ from it (see internal/node/peer.go).
+type PeerOffer struct {
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Peers  []Peer `json:"peers"`
+}
+
+// Peer: one holder. Pin is base64(SHA-256(DER)) of its TLS certificate.
+type Peer struct {
+	NodeID string   `json:"nodeId"`
+	Addrs  []string `json:"addrs"` // host:port
+	Pin    string   `json:"pin"`
+	Token  string   `json:"token"`
 }
 
 type SnapshotRef struct {
