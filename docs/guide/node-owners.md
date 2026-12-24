@@ -107,6 +107,16 @@ and none start here while memory is short. When two boots time out on your node 
 2 hours, new sandboxes go to other nodes first for the next hour. Running sandboxes
 are not moved.
 
+Next to the sandboxes that book your `cpus`, one [spare sandbox](sandboxes.md#spare-sandboxes)
+may run. It has at most `cpus` vCPUs and gets the CPU time that nothing else on your machine
+wants, or a small part (7 to 16 % when measured) when all of it is wanted: on Linux its QEMU runs with `SCHED_IDLE`
+in a systemd scope with `CPUWeight=idle`, on Windows in the idle priority class. So your CPU
+can be fully busy with it while your programs and the other sandboxes run only a little
+slower. It does make the machine warmer and louder. Its RAM and disk count toward your
+limits, and it takes one place of `max-sandboxes`. Without systemd 252 or later only
+`SCHED_IDLE` is used: then it stays behind the other sandboxes, but can share the CPU with
+programs in other cgroups.
+
 Sandbox RAM is kept out of KSM, the Linux kernel's merging of equal memory pages
 (often turned on by a `qemu-kvm` or `ksm` service). Scanning it costs CPU and kernel
 memory, and pages merged across sandboxes let one sandbox learn about another's memory

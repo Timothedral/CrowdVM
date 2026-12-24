@@ -218,6 +218,30 @@ offers. Change the size of a stopped sandbox with `crowdvm resume ID --type larg
 larger size grows the disk; a smaller one keeps the larger disk. `df -h` in the sandbox shows
 what it can still write: less than its size when its node has little space left.
 
+## Spare sandboxes
+
+Booked vCPUs are idle most of the time. A spare sandbox runs on that idle CPU time:
+
+```sh
+crowdvm run --spare --type large --push . -- make -j8 test
+```
+
+`crowdvm new --spare` works too, and so does `"spare": true` in the API. Use it for work that
+needs CPU and can be started again: test shards, compiling, rendering, compression.
+
+- It books no vCPUs, so it also starts on a node whose vCPUs are all taken, and it never
+  keeps another sandbox waiting for them. When other sandboxes or the node's owner want the
+  whole CPU, it gets only a small part (7 to 16 % when measured), for as long as that lasts. A busy neighbour
+  notices it a little: a compile job took about 10 % longer next to a spare sandbox of the
+  same size, and more than 50 % longer next to an ordinary one.
+- Its RAM and disk count in full. When another sandbox waits for room that it takes, it
+  ends at once and its disk is erased. `crowdvm run --spare` then exits with 125 and says so:
+  start the job again. Copy results out as you go if losing them would hurt.
+- It has no snapshots, no GPU and no nested virtualization. Each node runs one at a time and
+  needs a `crowdvm-node` that knows them; a further one waits, or fails with `--fail-fast`.
+- `fitsNow` in `crowdvm limits` counts ordinary sandboxes only.
+- It costs the same credits as an ordinary one of its size.
+
 ## Watching a sandbox
 
 - `crowdvm info ID`, `crowdvm ps ID` (processes, busiest first), `crowdvm history ID`

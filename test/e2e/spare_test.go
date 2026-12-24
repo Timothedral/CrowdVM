@@ -13,7 +13,7 @@ import (
 // threads stay behind everything else on the host (also after the node
 // restarts), and it ends when an ordinary sandbox waits for its room.
 func testSpare(t *testing.T, c *cluster) {
-	n := c.nodes[0] // 8 vCPUs, 18 GiB, 2 sandboxes
+	n := c.nodes[1] // 8 vCPUs, 18 GiB, 2 sandboxes; the shared sandbox is on node 1
 	c.newSandbox(t, "--type", "4c4g", "--node", n.id, "--fail-fast")
 	done := make(chan result, 1)
 	t0 := time.Now()
@@ -23,6 +23,11 @@ func testSpare(t *testing.T, c *cluster) {
 	}()
 	id := ""
 	waitFor(t, 3*time.Minute, time.Second, "the spare sandbox works", func() (bool, string) {
+		select {
+		case r := <-done:
+			t.Fatalf("run --spare ended early: %v", r)
+		default:
+		}
 		for _, s := range list(c.api(t, "GET", "/sandboxes", nil).json(), "sandboxes") {
 			if get(s, "placement.spare") == true {
 				id = gets(s, "id")

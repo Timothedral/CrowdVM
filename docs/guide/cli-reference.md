@@ -2203,6 +2203,7 @@ Flags:
       --personal                 bill your personal account even when an org is active
       --setup-file string        local shell script to run once after the sandbox is ready (64KB)
       --snapshots                snapshot even when your account default is off (crowdvm config get snapshots)
+      --spare                    use only CPU time that other sandboxes leave idle, for work that can be started again: no vCPUs are booked, and the sandbox ends (without a snapshot) when its machine is needed
       --ttl int                  seconds until auto-stop, counted from start (default 3600)
       --type string              machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
       --visibility string        org sandboxes: private or shared
@@ -2851,6 +2852,9 @@ command and its sandbox stay for up to 30 minutes and the message says how to
 get the result. The sandbox takes no periodic snapshots (it is deleted anyway);
 with --keep it snapshots as usual.
 
+With --spare the job uses only CPU time that other sandboxes leave idle. When the
+machine is needed, the sandbox ends and run exits with 125: start the job again.
+
 Usage:
   crowdvm run [flags] [--] COMMAND...
 
@@ -2876,6 +2880,7 @@ Flags:
       --node-label stringArray   placement: node label KEY=VALUE that must match (repeatable)
       --personal                 bill your personal account
       --push string              copy this local directory in first and run there
+      --spare                    use only CPU time that other sandboxes leave idle, for work that can be started again: no vCPUs are booked, and the sandbox ends (without a snapshot) when its machine is needed
       --timeout int              stop after this many seconds and exit 124 (0 = no limit)
       --type string              machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
 ```
