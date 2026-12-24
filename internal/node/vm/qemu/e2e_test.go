@@ -566,12 +566,13 @@ func TestE2E(t *testing.T) {
 		t.Errorf("256 MiB written in %d ms: disk not throttled", ms)
 	}
 
-	// A hung guest (vCPUs paused) stops answering health probes; recover
-	// power-cycles it (LIFE-023/027).
+	// A hung guest stops answering health probes; recover power-cycles it
+	// (LIFE-023/027). Not QMP stop: guardDisk lets a paused VM go on when the
+	// drive has room.
 	e.d.mu.Lock()
-	hr, hm := e.d.vms["a"].run, e.d.vms["a"]
+	hm := e.d.vms["a"]
 	e.d.mu.Unlock()
-	if err := hr.q.cmd(ctx, "stop", nil, nil); err != nil {
+	if err := syscall.Kill(e.d.PID("a"), syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	if e.d.guest(hm).HealthyWithin(ctx, 3*time.Second) {
