@@ -336,10 +336,11 @@ helps, only the parts that differ from a copy that is there already, and a cut
 download goes on where it was. Everything else (-r, wildcards, other users and
 folders) goes through the system's scp and a crowdvm tunnel. --api always uses
 the API, --ssh never; without scp (for example on Windows without OpenSSH) it is
-always the API. With -r --api a folder travels packed too, with links as links.`,
+always the API. With -r --api a folder travels packed and in one piece, which is
+much quicker with many files; links stay links there, scp copies what they name.`,
 		Example: `  crowdvm scp bx_f7k2q9hd:/home/user/output.zip ./output.zip
   crowdvm scp ./local-file.txt bx_f7k2q9hd:
-  crowdvm scp -r ./my-project bx_f7k2q9hd:/home/user/`,
+  crowdvm scp -r --api ./my-project bx_f7k2q9hd:/home/user/`,
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var srcs []location
