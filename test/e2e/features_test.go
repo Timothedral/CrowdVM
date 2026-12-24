@@ -596,6 +596,7 @@ func credits(r result) float64 {
 }
 
 func testCredits(t *testing.T, c *cluster) {
+	testSizeHints(t, c)
 	bal0 := credits(c.cli(t, "credits").ok(t))
 	if bal0 == -1e9 {
 		t.Fatalf("credits: no balance in %v", c.cli(t, "credits").out)
@@ -799,4 +800,18 @@ func testOTel(t *testing.T, c *cluster) {
 	tl := c.cli(t, "telemetry").ok(t)
 	expectContains(t, tl.out, c.hooks.otlpURL, "telemetry show")
 	c.cli(t, "telemetry", "unset").ok(t)
+}
+
+// testSizeHints fills a sandbox's RAM for a moment, then all of it.
+func testSizeHints(t *testing.T, c *cluster) {
+	id := c.newSandbox(t, "--type", "small", "--name", "size-hint", "--no-snapshots")
+	c.sh(t, id, `python3 -c 'x = bytearray(2 << 30); import time; time.sleep(2)'`)
+	r := c.cli(t, "usage", id).ok(t).last()
+	peak, _ := get(r, "memory.peakGB").(float64)
+	expect(t, peak >= 2 && peak < 3.5 && get(r, "memory.outOfMemory") == nil, "peak of a 2 GB program: %v", r)
+	oom := c.execR(t, id, `python3 -c 'x = [bytearray(64 << 20) for _ in range(96)]'`)
+	expect(t, oom.code == 137, "a 6 GB program in 4 GB: %v", oom)
+	del := c.cli(t, "delete", id, "--yes").ok(t)
+	expectContains(t, gets(del.event("deleting"), "hint"), "ran out of RAM (4 GB)", "hint")
+	expectContains(t, gets(del.event("deleting"), "hint"), "--type 2c8g", "hint")
 }
