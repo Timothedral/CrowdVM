@@ -48,10 +48,12 @@ func openStream[T any](ctx context.Context, c *Client, req *Request) (*Stream[T]
 		req.Header = http.Header{}
 	}
 	req.Header.Set("Accept", "application/x-ndjson")
+	req.Header.Set("Accept-Encoding", "gzip")
 	resp, err := c.send(ctx, req)
 	if err != nil {
 		return nil, err
 	}
+	resp.Body = unpacked(resp)
 	return newStream[T](resp), nil
 }
 

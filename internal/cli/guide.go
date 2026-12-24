@@ -26,7 +26,7 @@ commands local. Details: the ` + "`" + `crowdvm` + "`" + ` skill (` + "`" + `cro
 - Run: ` + "`" + `crowdvm exec "$id" --push . --timeout 0 -- npm test` + "`" + ` (copies this folder to /home/user/<folder> and runs there; ` + "`" + `--timeout 0` + "`" + ` = no limit, the default cuts a command after 30 s)
 - Long job: ` + "`" + `pid=$(crowdvm exec "$id" --detach --json=false "make test")` + "`" + `, then ` + "`" + `crowdvm wait "$id" "$pid"` + "`" + ` (returns the moment it ends, with its last output lines and exit code; run it in the background if your tool can, or add ` + "`" + `--timeout 540` + "`" + `: exit 124 = still running, wait again). Waiting for something else: ` + "`" + `crowdvm wait "$id" --until 'test -e done'` + "`" + `. Never loop over ` + "`" + `sleep` + "`" + ` and a look at the log
 - Exit code 125 = an error of CrowdVM, not of your command; the message says how to go on. Do not add your own retries: commands and ` + "`" + `push` + "`" + ` survive cut connections and a restarting server for 10 minutes
-- Files: ` + "`" + `crowdvm push "$id" .` + "`" + ` sends git-tracked and new, not-ignored files one way; ` + "`" + `crowdvm scp -r "$id":/home/user/<folder>/dist ./dist` + "`" + ` copies results back
+- Files: ` + "`" + `crowdvm push "$id" .` + "`" + ` sends git-tracked and new, not-ignored files one way; ` + "`" + `crowdvm scp -r --api "$id":/home/user/<folder>/dist ./dist` + "`" + ` copies results back
 - Network: sandboxes reach the internet over TCP and DNS; other UDP is refused unless the server admin opened its destination
 - URL for a port: ` + "`" + `crowdvm host "$id" 3000` + "`" + ` (opens on the team's LAN or Tailscale)
 - Untrusted code or other people's work: add ` + "`" + `--no-env` + "`" + `; one sandbox per end user

@@ -258,6 +258,58 @@ func isWindowsDrive(s string) bool {
 	return len(s) >= 2 && s[1] == ':' && (s[0] >= 'A' && s[0] <= 'Z' || s[0] >= 'a' && s[0] <= 'z')
 }
 
+// plainCopy reports whether the files API does this copy just as scp would:
+// single files with plain names, below the folders the API serves, onto nothing
+// or another file.
+func (a *App) plainCopy(ctx context.Context, c *client.Client, srcs []location, dst location) bool {
+	regular := func(l location) (isDir, ok bool) {
+		p := path.Clean(remotePath(l.path))
+		if l.user != "" || strings.ContainsAny(l.path, "*?[]{}\\") || strings.HasPrefix(l.path, "~") && l.path != "~" && !strings.HasPrefix(l.path, "~/") ||
+			p != "/home/user" && !strings.HasPrefix(p, "/home/user/") && !strings.HasPrefix(p, "/tmp/") {
+			return false, false
+		}
+		st, err := c.StatFile(ctx, l.id, p)
+		if err != nil {
+			return false, dst.remote && client.IsCode(err, "file_not_found") // a new file
+		}
+		return st.IsDir, !st.IsDir && !st.IsSymlink
+	}
+	if !dst.remote {
+		for _, s := range srcs {
+			if _, ok := regular(s); !ok {
+				return false
+			}
+			target := dst.path
+			if isDir(target) {
+				target = filepath.Join(target, path.Base(remotePath(s.path)))
+			} else if len(srcs) > 1 || !isDir(filepath.Dir(target)) {
+				return false
+			}
+			if st, err := os.Lstat(target); err == nil && !st.Mode().IsRegular() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return false
+			}
+		}
+		return true
+	}
+	into, ok := regular(dst)
+	if !into && (!ok || len(srcs) > 1 || strings.HasSuffix(dst.path, "/")) {
+		return false
+	}
+	for _, s := range srcs {
+		if st, err := os.Stat(s.path); err != nil || !st.Mode().IsRegular() {
+			return false
+		}
+		if into {
+			l := dst
+			l.path = path.Join(remotePath(dst.path), filepath.Base(s.path))
+			if _, ok := regular(l); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // apiCopy copies with the files API (no ssh/scp needed).
 func (a *App) apiCopy(ctx context.Context, c *client.Client, srcs []location, dst location, recursive bool) error {
 	if dst.remote {
@@ -290,16 +342,17 @@ func (a *App) apiCopy(ctx context.Context, c *client.Client, srcs []location, ds
 			if dstIsDir {
 				target = path.Join(dpath, filepath.Base(s.path))
 			}
-			err = uploadFile(ctx, c, dst.id, target, f)
+			there, _ := c.StatFile(ctx, dst.id, target)
+			same, err := a.uploadFile(ctx, c, dst.id, target, f, there)
 			f.Close()
 			if err != nil {
 				return err
 			}
-			// Windows has no modes to pass on.
-			if st, err := os.Stat(s.path); err == nil && st.Mode().IsRegular() && st.Mode().Perm() != 0o644 && runtime.GOOS != "windows" {
+			// A file that was there keeps its mode, as with scp. Windows has no modes to pass on.
+			if st, err := os.Stat(s.path); there == nil && err == nil && st.Mode().IsRegular() && st.Mode().Perm() != 0o644 && runtime.GOOS != "windows" {
 				_ = c.SetFilePermissions(ctx, dst.id, target, fmt.Sprintf("%o", st.Mode().Perm()))
 			}
-			a.info("%s → %s:%s\n", s.path, dst.id, target)
+			a.info("%s → %s:%s%s\n", s.path, dst.id, target, map[bool]string{true: " (unchanged)"}[same])
 		}
 		return nil
 	}
@@ -325,37 +378,90 @@ func (a *App) apiCopy(ctx context.Context, c *client.Client, srcs []location, ds
 		if isDir(target) || strings.HasSuffix(target, "/") || strings.HasSuffix(target, string(os.PathSeparator)) || len(srcs) > 1 {
 			target = filepath.Join(target, path.Base(spath))
 		}
-		rc, err := c.Download(ctx, s.id, spath)
+		rc, reused, err := a.downloadFile(ctx, c, s.id, spath, target)
 		if err != nil {
 			return err
 		}
 		mode := os.FileMode(0o644)
 		if m, err := strconv.ParseUint(strings.TrimPrefix(st.Mode, "0"), 8, 32); err == nil {
-			mode = os.FileMode(m).Perm() &^ 0o022
+			mode = os.FileMode(m).Perm() &^ umask()
 		}
-		err = writeFile(target, rc, mode)
+		if old, err := os.Stat(target); err == nil && old.Mode().IsRegular() {
+			mode = old.Mode().Perm()
+		}
+		p := a.progress(st.Size - reused)
+		err = writeFile(target, p.reader(rc), mode)
+		p.end()
 		rc.Close()
 		if err != nil {
 			return err
 		}
-		a.info("%s:%s → %s\n", s.id, spath, target)
+		note := ""
+		if reused > 0 {
+			note = fmt.Sprintf(" (%s of it unchanged)", humanBytes(reused))
+		}
+		a.info("%s:%s → %s%s\n", s.id, spath, target, note)
 	}
 	return nil
 }
 
-func uploadFile(ctx context.Context, c *client.Client, id, target string, f *os.File) error {
+// uploadFile sends f unless there, what the sandbox has at target (nil:
+// nothing known), is the same already.
+func (a *App) uploadFile(ctx context.Context, c *client.Client, id, target string, f *os.File, there *client.FileEntry) (same bool, err error) {
 	st, err := f.Stat()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if st.Mode().IsRegular() {
-		return c.Upload(ctx, id, target, io.NewSectionReader(f, 0, st.Size()), 0)
+		b := io.NewSectionReader(f, 0, st.Size())
+		if there != nil && there.Size == st.Size() && c.SameFile(ctx, id, target, b) {
+			return true, nil
+		}
+		p := a.progress(st.Size())
+		defer p.end()
+		return false, c.Upload(ctx, id, target, progressBlob{b, p}, 0)
 	}
 	b, err := io.ReadAll(f) // a pipe says that it is empty
 	if err != nil {
-		return err
+		return false, err
 	}
-	return c.Upload(ctx, id, target, bytes.NewReader(b), 0)
+	return false, c.Upload(ctx, id, target, bytes.NewReader(b), 0)
+}
+
+// downloadFile opens a sandbox's file. What the file at target has of it
+// already does not travel again (reused).
+func (a *App) downloadFile(ctx context.Context, c *client.Client, id, rpath, target string) (rc io.ReadCloser, reused int64, err error) {
+	if st, err := os.Stat(target); err == nil && st.Mode().IsRegular() {
+		if f, err := os.Open(target); err == nil {
+			rc, reused, err := c.DownloadOver(ctx, id, rpath, io.NewSectionReader(f, 0, st.Size()))
+			if err != nil {
+				f.Close()
+				return nil, 0, err
+			}
+			return &overOld{rc, f}, reused, nil
+		}
+	}
+	rc, err = c.Download(ctx, id, rpath)
+	return rc, 0, err
+}
+
+// overOld closes the old file with the last byte: Windows replaces no open file.
+type overOld struct {
+	io.ReadCloser
+	old *os.File
+}
+
+func (o *overOld) Read(b []byte) (int, error) {
+	n, err := o.ReadCloser.Read(b)
+	if err != nil {
+		o.old.Close()
+	}
+	return n, err
+}
+
+func (o *overOld) Close() error {
+	o.old.Close()
+	return o.ReadCloser.Close()
 }
 
 // uploadTreeDir uploads a local directory with scp -r semantics.

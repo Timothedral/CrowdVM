@@ -64,7 +64,7 @@ snapshots, so parallel `run` jobs upload no disk backups.
 id=$(crowdvm new --type large --json=false)               # prints only the id, once ready
 crowdvm exec "$id" --push . --timeout 0 -- make -j8 test  # copy this folder, run in the copy
 crowdvm exec "$id" --cwd <folder> "ls dist"               # --cwd is relative to /home/user
-crowdvm scp -r "$id":/home/user/<folder>/dist ./dist      # copy results back
+crowdvm scp -r --api "$id":/home/user/<folder>/dist ./dist # copy results back, packed in one piece
 crowdvm stop "$id"                                        # or: crowdvm delete "$id" --yes
 ```
 

@@ -3,11 +3,13 @@ package client
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // --- commands ---
@@ -128,11 +130,6 @@ func (c *Client) ListFiles(ctx context.Context, id, path string) (*FileList, err
 	return call[FileList](ctx, c, get(p("sandboxes", id, "files", "list"), url.Values{"path": {path}}))
 }
 
-// StatFile returns one entry; a missing path is a not_found error.
-func (c *Client) StatFile(ctx context.Context, id, path string) (*FileEntry, error) {
-	return call[FileEntry](ctx, c, get(p("sandboxes", id, "files", "info"), url.Values{"path": {path}}))
-}
-
 func (c *Client) SearchFiles(ctx context.Context, id, path, pattern string) (*FileSearchResult, error) {
 	return call[FileSearchResult](ctx, c, get(p("sandboxes", id, "files", "search"), url.Values{"path": {path}, "pattern": {pattern}}))
 }
@@ -164,24 +161,6 @@ func (c *Client) ReplaceInFiles(ctx context.Context, id string, paths []string, 
 // Artifact streams one file (up to 50 MiB) as raw bytes; the caller closes it.
 func (c *Client) Artifact(ctx context.Context, id, path string) (io.ReadCloser, error) {
 	resp, err := c.send(ctx, get(p("sandboxes", id, "artifacts"), url.Values{"path": {path}}))
-	if err != nil {
-		return nil, err
-	}
-	return resp.Body, nil
-}
-
-// Upload writes b to path in the sandbox (no size limit). It replaces the
-// file only once all of it arrived, so a cut upload is simply sent again,
-// for as long as patience (0: the client's).
-func (c *Client) Upload(ctx context.Context, id, path string, b Blob, patience time.Duration) error {
-	r := put(p("sandboxes", id, "files", "raw"), b)
-	r.Query, r.Patience = url.Values{"path": {path}}, patience
-	return c.Do(ctx, r, nil)
-}
-
-// Download streams the file at path; the caller closes the reader.
-func (c *Client) Download(ctx context.Context, id, path string) (io.ReadCloser, error) {
-	resp, err := c.send(ctx, get(p("sandboxes", id, "files", "raw"), url.Values{"path": {path}}))
 	if err != nil {
 		return nil, err
 	}
@@ -226,8 +205,24 @@ func (c *Client) Events(ctx context.Context, id string, o *EventsOptions) (*Even
 			q.Add("conversation", cv)
 		}
 	}
-	return call[EventList](ctx, c, get(p("sandboxes", id, "events"), q))
+	r := get(p("sandboxes", id, "events"), q)
+	if o != nil && o.ETag != "" {
+		r.Header = http.Header{"If-None-Match": {o.ETag}}
+	}
+	resp, err := c.send(ctx, r)
+	if err != nil {
+		if e, ok := AsError(err); ok && e.Status == http.StatusNotModified {
+			err = ErrNotModified
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	l := &EventList{ETag: resp.Header.Get("ETag")}
+	return l, json.NewDecoder(resp.Body).Decode(l)
 }
+
+// ErrNotModified: the answer is the one that EventsOptions.ETag names.
+var ErrNotModified = errors.New("not modified")
 
 func (c *Client) Conversations(ctx context.Context, id string) ([]Conversation, error) {
 	r, err := call[struct {

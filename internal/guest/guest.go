@@ -29,6 +29,7 @@ import (
 
 	"github.com/crowdvm/crowdvm/internal/api"
 	"github.com/crowdvm/crowdvm/internal/guest/agents"
+	"github.com/crowdvm/crowdvm/internal/gz"
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
@@ -240,7 +241,7 @@ func (a *Agent) Handler() http.Handler {
 			writeErr(w, http.StatusUnauthorized, "unauthorized", "missing or invalid bearer token")
 			return
 		}
-		a.mux.ServeHTTP(w, r)
+		gz.Handler(a.mux).ServeHTTP(w, r)
 	})
 }
 
@@ -251,7 +252,7 @@ func (a *Agent) channelHandler() http.Handler {
 		if id := r.Header.Get("X-Request-Id"); id != "" {
 			w.Header().Set("X-Request-Id", id)
 		}
-		a.mux.ServeHTTP(w, r)
+		gz.Handler(a.mux).ServeHTTP(w, r)
 	})
 }
 

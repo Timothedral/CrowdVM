@@ -2859,9 +2859,15 @@ Flags:
 ## crowdvm scp
 
 ```text
-Copy files with the system scp through a crowdvm tunnel. Without scp (for
-example on Windows without OpenSSH), or with --api, files go through the
-API instead. Relative remote paths start in /home/user.
+Copy files to or from a sandbox. Relative remote paths start in /home/user.
+
+Single files below /home/user and /tmp go through the API: packed where that
+helps, only the parts that differ from a copy that is there already, and a cut
+download goes on where it was. Everything else (-r, wildcards, other users and
+folders) goes through the system's scp and a crowdvm tunnel. --api always uses
+the API, --ssh never; without scp (for example on Windows without OpenSSH) it is
+always the API. With -r --api a folder travels packed and in one piece, which is
+much quicker with many files; links stay links there, scp copies what they name.
 
 Usage:
   crowdvm scp [-r] SRC... DST [flags]
@@ -2869,12 +2875,13 @@ Usage:
 Examples:
   crowdvm scp bx_f7k2q9hd:/home/user/output.zip ./output.zip
   crowdvm scp ./local-file.txt bx_f7k2q9hd:
-  crowdvm scp -r ./my-project bx_f7k2q9hd:/home/user/
+  crowdvm scp -r --api ./my-project bx_f7k2q9hd:/home/user/
 
 Flags:
-      --api         copy through the API instead of scp
+      --api         always copy through the API
   -h, --help        help for scp
   -r, --recursive   copy directories recursively
+      --ssh         always copy with the system's scp
 ```
 
 ## crowdvm self-update

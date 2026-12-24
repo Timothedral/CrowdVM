@@ -46,6 +46,7 @@ func (a *Agent) routes() {
 	m.HandleFunc("POST /v1/files/replace", a.handleReplace)
 	m.HandleFunc("GET /v1/files/raw", a.handleRawGet)
 	m.HandleFunc("PUT /v1/files/raw", a.handleRawPut)
+	m.HandleFunc("GET /v1/files/blocks", a.handleBlocks)
 	m.HandleFunc("GET /v1/artifacts", a.handleArtifact)
 	m.HandleFunc("POST /v1/sshkey", a.handleSSHKey)
 	// guest-internal endpoints (node only)

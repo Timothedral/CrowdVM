@@ -130,7 +130,7 @@ placement flags.
 
 ```sh
 crowdvm push ID DIR [--to PATH]     # one-way git-aware copy; default /home/user/<dir name>
-crowdvm scp [-r] [--api] SRC... DST # ID:/path is the remote side; relative = /home/user
+crowdvm scp [-r] [--api|--ssh] SRC... DST # ID:/path is the remote side; relative = /home/user; -r --api packs a folder
 crowdvm ssh-config ID [--print]     # writes ~/.ssh/crowdvm/<id>.conf
 crowdvm tunnel ID PORT              # stdin/stdout to 127.0.0.1:PORT (ssh ProxyCommand)
 ```

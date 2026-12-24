@@ -7,6 +7,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -257,11 +258,19 @@ func (s *Server) envGuestDo(ctx context.Context, sb *Sandbox, method, rest strin
 	if body != nil {
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
+	req.Header.Set("Accept-Encoding", "gzip")
 	resp, err := (&http.Client{Transport: node.Transport()}).Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.Header.Get("Content-Encoding") == "gzip" { // the limits below count what it unpacks to
+		zr, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return err
+		}
+		resp.Body = zr
+	}
 	if resp.StatusCode == 404 && out != nil {
 		return errNotFoundGuest
 	}

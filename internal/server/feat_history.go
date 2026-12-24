@@ -6,8 +6,8 @@ package server
 //   - command history records + stdout/stderr logs and 30 s process / CPU /
 //     RAM / disk samples are pulled from the guest
 //     (GET /v1/internal/history/export, then POST /v1/internal/history/ack)
-//     about every 2 s while it runs and once more (flush=1) right before a
-//     stop;
+//     about every 2 s while it runs (10 s while nothing happens in it) and once
+//     more (flush=1) right before a stop;
 //   - agent events (prompt.event) arrive on the guest event stream.
 //
 // While the sandbox runs, the guest answers these routes itself. Otherwise
@@ -37,6 +37,8 @@ import (
 
 const (
 	histPollEvery   = 2 * time.Second
+	histQuiet       = 30 * time.Second // without commands or calls: polled every histIdleTicks only
+	histIdleTicks   = 5
 	histKeepCmds    = 90 * 24 * time.Hour
 	histKeepProcs   = 72 * time.Hour
 	histKeepSamples = 7 * 24 * time.Hour
@@ -122,6 +124,14 @@ type histState struct {
 	s           *Server
 	busy        sync.Map // sandbox id -> struct{} while a pull runs
 	unsupported sync.Map // sandbox id -> time.Time of the last 404
+	active      sync.Map // sandbox id -> time.Time of the last call to it or output of it
+}
+
+// due reports whether to ask a sandbox in this tick. Half of what an idle one
+// sent over the node's link were empty answers.
+func (h *histState) due(id string, tick int) bool {
+	t, known := h.active.LoadOrStore(id, time.Now())
+	return !known || tick%histIdleTicks == 0 || time.Since(t.(time.Time)) < histQuiet
 }
 
 // ---------------------------------------------------------------------------
@@ -129,7 +139,9 @@ type histState struct {
 // ---------------------------------------------------------------------------
 
 func (h *histState) loop(ctx context.Context) {
+	tick := 0
 	every(ctx, histPollEvery, func() {
+		tick++
 		rows, err := h.s.DB.Query(`SELECT id FROM sandboxes WHERE deleted_at IS NULL AND monitoring=1 AND state IN ('ready','idle','running')`)
 		if err != nil {
 			return
@@ -144,6 +156,9 @@ func (h *histState) loop(ctx context.Context) {
 		rows.Close()
 		for _, id := range ids {
 			if t, ok := h.unsupported.Load(id); ok && time.Since(t.(time.Time)) < time.Minute {
+				continue
+			}
+			if !h.due(id, tick) {
 				continue
 			}
 			id := id
@@ -193,6 +208,9 @@ func (h *histState) pull(ctx context.Context, sb *Sandbox, flush bool) error {
 		}
 		h.unsupported.Delete(sb.ID)
 		h.store(sb.ID, &ex)
+		if len(ex.Records)+len(ex.Chunks) > 0 {
+			h.active.Store(sb.ID, time.Now())
+		}
 		if ex.Batch != "" {
 			b, _ := json.Marshal(map[string]string{"batch": ex.Batch})
 			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)

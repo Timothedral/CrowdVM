@@ -573,9 +573,11 @@ type EventsOptions struct {
 	Sort          string // asc or desc
 	Type          string
 	Conversations []string
+	ETag          string // of the last answer: the same one again is ErrNotModified
 }
 
 type EventList struct {
+	ETag     string   `json:"-"`
 	Events   []Event  `json:"events"`
 	PageInfo PageInfo `json:"pageInfo"`
 }
