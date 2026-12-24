@@ -263,6 +263,9 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 			map[string]any{"retryable": true, "message": "sandbox_restoring", "retryAfterSeconds": 2}))
 		return
 	}
+	if s.hist != nil {
+		s.hist.active.Store(sb.ID, time.Now())
+	}
 	// Sent just before the server heard that the node paused the sandbox, a call
 	// would hang until its connection times out. One that runs already may wait.
 	ctx, giveUp := context.WithCancelCause(r.Context())

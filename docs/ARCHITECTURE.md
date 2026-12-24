@@ -93,8 +93,8 @@ the API listens), `POST /v1/internal/apply-config` (`proto.ApplyConfig`: live
 environment upgrade of env, secret files (stale ones deleted), repos, registry
 logins, AI proxy), `GET /v1/internal/history/export` + `POST
 /v1/internal/history/ack` (pull of command history, output chunks and 30 s
-CPU/RAM/process samples as `proto.HistoryExport`; the server polls ~2 s and
-flushes before a non-forced stop), `POST /v1/internal/browser/start` (Xvnc :2 +
+CPU/RAM/process samples as `proto.HistoryExport`; the server polls ~2 s (10 s
+while a sandbox is quiet) and flushes before a non-forced stop), `POST /v1/internal/browser/start` (Xvnc :2 +
 Chrome as `crowdvm-browser` in a mount namespace without `/home/user`; port
 5902), `POST /v1/internal/playbook/finish` (end this boot's startup playbook
 recording, LIFE-018; the node calls it when a lazy chain is hydrated),
