@@ -95,6 +95,7 @@ func (s *Server) serveBoxAlias(w http.ResponseWriter, r *http.Request) {
 	r2.URL.Path = "/api/v1/" + rest
 	r2.URL.RawPath = ""
 	r2.RequestURI = r2.URL.RequestURI()
+	r2.Header.Del("Accept-Encoding") // boxWriter reads the answer
 	if v := r.Header.Get("X-Box-Org"); v != "" && r.Header.Get("X-Boat-Org") == "" {
 		r2.Header.Set("X-Boat-Org", v)
 	}

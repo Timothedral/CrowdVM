@@ -26,10 +26,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/compat"
+	"github.com/crowdvm/crowdvm/internal/gz"
 )
 
 // Version is sent in the User-Agent. The CLI sets it at build time.
@@ -59,6 +61,7 @@ type Client struct {
 	// calls fail with) and once when it is over (err is nil).
 	OnOutage func(err error, d time.Duration)
 	link     link
+	packs    sync.Map // sandbox id -> whether its guest unpacks uploads
 	// tunnelHTTP carries tunnels, which cannot be resumed.
 	tunnelHTTP *http.Client
 	// sleep is replaced in tests.
@@ -247,6 +250,7 @@ type Request struct {
 	// sentBefore: an attempt whose answer was lost may have taken effect.
 	sentBefore bool
 	reread     bool
+	pack       bool // send a Blob as gzip
 }
 
 func (r *Request) idempotent() bool {
@@ -330,6 +334,9 @@ func (c *Client) send(ctx context.Context, req *Request) (*http.Response, error)
 			// A reader of its own per attempt: the transport may still read
 			// the last one's body.
 			rd = io.NewSectionReader(blob, 0, blob.Size())
+			if req.pack {
+				rd = packed(rd)
+			}
 		}
 		var sent atomic.Bool
 		tctx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
@@ -337,7 +344,7 @@ func (c *Client) send(ctx context.Context, req *Request) (*http.Response, error)
 		if err != nil {
 			return nil, err
 		}
-		if blob != nil {
+		if blob != nil && !req.pack {
 			hr.ContentLength = blob.Size()
 		}
 		c.setHeaders(hr.Header)
@@ -415,6 +422,16 @@ func (c *Client) send(ctx context.Context, req *Request) (*http.Response, error)
 			return nil, err
 		}
 	}
+}
+
+// packed is r as gzip. The transport closes it, which ends the packing.
+func packed(r io.Reader) io.Reader {
+	pr, pw := io.Pipe()
+	go func() {
+		_, err := gz.Copy(pw, r)
+		pw.CloseWithError(err)
+	}()
+	return pr
 }
 
 func orGET(m string) string {

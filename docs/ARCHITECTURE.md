@@ -499,7 +499,19 @@ Design and threat model: `docs/design/secure-layer.md`.
 * The guest agent port is forwarded to the node's loopback only. Everything else
   (ssh, exposed ports, VNC) goes through guest `/v1/tunnel`.
 * `crowdvm ssh` = `ssh -o ProxyCommand="crowdvm tunnel %h 22"`; `crowdvm scp`
-  likewise. Public URLs: the server reverse-proxies
+  likewise for what the files API does not do as scp does (`plainCopy`): folders,
+  wildcards, paths outside `/home/user` and `/tmp`. ssh's bytes are encrypted end
+  to end, so nothing on the way can pack them.
+* **Packing** (`internal/gz`): the guest and the client pack, the server and the
+  node only pass `Accept-Encoding`/`Content-Encoding: gzip` on. `GET /files/raw`,
+  JSON answers from 1 KiB and NDJSON streams (exec, attach; flushed per frame) are
+  packed for whoever accepts gzip. Uploads are packed when their start shrinks and
+  the guest's `GET /files/info` says `Accept-Encoding: gzip` (RFC 7694). `gz.Copy`
+  packs blocks side by side, harder while the link is the limit, and sends them
+  unpacked where a fast link beats packing. After a cut `GET /files/raw` goes on
+  with `etag`, `from`, `to`; `GET /files/blocks` (SHA-256 per MiB) lets a client
+  with an older copy fetch only what differs.
+* Public URLs: the server reverse-proxies
   `http://<sandboxId>-<port>.<public-domain>` (host routing, default domain
   `<server-ip>.nip.io` or `localhost`) and `http://server/p/<sandboxId>/<port>/`.
 * Optional **direct ports**: a node with `direct-host` publishes per-sandbox

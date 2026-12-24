@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/crowdvm/crowdvm/internal/gz"
 )
 
 const (
@@ -389,6 +391,7 @@ func (a *Agent) handleFileInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := entryOf(virt, fi)
+	w.Header().Set("Accept-Encoding", "gzip") // of PUT /v1/files/raw (RFC 7694); older guests store the body as it comes
 	ok(w, "file.info", infoFields(e))
 }
 
@@ -894,7 +897,9 @@ func writeTarGz(w io.Writer, dir, prefix string) error {
 }
 
 // GET /v1/files/raw?path= : raw bytes, no size limit, Range support. Used by
-// the server behind signed files/download-url links.
+// the server behind signed files/download-url links. Packed for those who read
+// gzip. The CLI goes on after a cut, or fetches a part, with &etag= and the
+// plain offsets &from= and &to=, which unlike Range go with packing.
 func (a *Agent) handleRawGet(w http.ResponseWriter, r *http.Request) {
 	real, virt, okk := a.resolveQ(w, r, "", true)
 	if !okk {
@@ -910,8 +915,75 @@ func (a *Agent) handleRawGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "is_directory", virt+" is a directory")
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeContent(w, r, filepath.Base(virt), fi.ModTime(), f)
+	tag := fileTag(fi)
+	from, ok1 := qInt(r, "from", 0)
+	to, ok2 := qInt(r, "to", fi.Size())
+	if want := r.URL.Query().Get("etag"); want != "" && want != tag {
+		writeErr(w, 409, "file_changed", virt+" changed during the download")
+		return
+	}
+	if !ok1 || !ok2 || from < 0 || from > to || to > fi.Size() {
+		writeErr(w, 400, "invalid_range", "from and to must lie within the file")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Vary", "Accept-Encoding")
+	h.Set(gz.SizeHeader, strconv.FormatInt(to-from, 10))
+	h.Set(gz.TagHeader, tag)
+	part := io.NewSectionReader(f, from, to-from)
+	if r.Method != http.MethodGet || r.Header.Get("Range") != "" || to-from < gz.MinSize || !gz.Accepted(r.Header) {
+		http.ServeContent(w, r, filepath.Base(virt), fi.ModTime(), part)
+		return
+	}
+	h.Set("Content-Encoding", "gzip")
+	h.Set("Last-Modified", fi.ModTime().UTC().Format(http.TimeFormat))
+	if n, err := gz.Copy(w, part); err != nil || n != to-from {
+		panic(http.ErrAbortHandler) // cut or shrunk: the client must see it
+	}
+}
+
+// fileTag changes whenever the file's content may have.
+func fileTag(fi fs.FileInfo) string {
+	tag := fmt.Sprintf("%x-%x", fi.Size(), fi.ModTime().UnixNano())
+	if s, ok := fi.Sys().(*syscall.Stat_t); ok {
+		tag += fmt.Sprintf("-%x-%x", s.Ino, s.Ctim.Nano())
+	}
+	return tag
+}
+
+// GET /v1/files/blocks?path=&size=&first= : the SHA-256 of each block of a file
+// (gz.Sums), so that a client with an older copy fetches only what differs. It
+// reads the whole file only if the client's copy starts with the same block;
+// for an upload (size) also only if the size is the same.
+func (a *Agent) handleBlocks(w http.ResponseWriter, r *http.Request) {
+	real, _, okk := a.resolveQ(w, r, "", true)
+	if !okk {
+		return
+	}
+	f, fi, err := openFileNB(real)
+	if err != nil {
+		a.fsErr(w, err)
+		return
+	}
+	defer f.Close()
+	size, good := qInt(r, "size", fi.Size())
+	if !good || fi.IsDir() {
+		writeErr(w, 400, "invalid_request", "a file and a number as size are needed")
+		return
+	}
+	var sums []byte
+	if size == fi.Size() {
+		sums, err = gz.Sums(f, min(size, gz.SumBlock))
+		if err == nil && base64.StdEncoding.EncodeToString(sums) == r.URL.Query().Get("first") {
+			sums, err = gz.Sums(f, size)
+		}
+		if err != nil {
+			a.fsErr(w, err)
+			return
+		}
+	}
+	ok(w, "file.blocks", map[string]any{"success": true, "size": fi.Size(), "etag": fileTag(fi), "sums": sums})
 }
 
 // PUT /v1/files/raw?path= : body is the file, no size limit; parents created;
@@ -921,7 +993,18 @@ func (a *Agent) handleRawPut(w http.ResponseWriter, r *http.Request) {
 	if !okk {
 		return
 	}
-	if err := a.writeUserFile(real, r.Body); err != nil {
+	var body io.Reader = r.Body
+	switch enc := strings.ToLower(r.Header.Get("Content-Encoding")); enc {
+	case "", "identity":
+	case "gzip":
+		zr := gz.Reader(r.Body)
+		defer zr.Close()
+		body = zr
+	default:
+		writeErr(w, 415, "unsupported_encoding", "Content-Encoding must be gzip or absent")
+		return
+	}
+	if err := a.writeUserFile(real, body); err != nil {
 		a.fsErr(w, err)
 		return
 	}
