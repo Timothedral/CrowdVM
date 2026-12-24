@@ -81,6 +81,7 @@ func (a *Agent) Boot(ctx context.Context) {
 	cfg := a.config()
 	a.runScrub(cfg.Scrub)
 	if !a.unpriv && fresh {
+		hugePages("/sys/kernel/mm/transparent_hugepage/enabled")
 		a.setHostname()
 		acceptAptLabels("/etc/apt/apt.conf.d")
 		if a.cfg.Boot == proto.BootCreate || a.cfg.Boot == proto.BootFork {
@@ -219,6 +220,15 @@ func (a *Agent) run(name string, args ...string) error {
 		a.log.Printf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(lastLines(string(out), 3)))
 	}
 	return err
+}
+
+// hugePages gives all programs huge pages, not only those that ask for them
+// (Ubuntu's default). In a VM a TLB miss walks two page tables, and a page
+// fault costs more too. Another setting than the default is the user's: it stays.
+func hugePages(path string) {
+	if b, err := os.ReadFile(path); err == nil && strings.Contains(string(b), "[madvise]") {
+		_ = os.WriteFile(path, []byte("always"), 0o644)
+	}
 }
 
 func (a *Agent) setHostname() {

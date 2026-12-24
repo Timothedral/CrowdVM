@@ -245,6 +245,11 @@ per-command cgroups under the delegated transient unit
    QEMU pauses at a write that fails all the same (`werror=stop` on Windows,
    where a full drive is no ENOSPC) and repeats it when the VM goes on.
 
+* **Huge pages.** QEMU asks the kernel for huge pages for all guest RAM (nearly all
+  of it gets them, also after free-page reporting). The guest agent turns
+  them on for all programs in the guest (Ubuntu: only those that ask), at every
+  boot, unless the user chose another setting (`guest/boot.go` `hugePages`).
+
 ### Disks, snapshots, forks
 
 * Base image (`ubuntu-24.04-crowdvm-<ver>`) = Ubuntu 24.04 cloud image +

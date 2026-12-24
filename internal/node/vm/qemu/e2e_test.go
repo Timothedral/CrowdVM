@@ -464,6 +464,9 @@ func TestE2E(t *testing.T) {
 	e.timed("create: start -> guest healthy", func() { e.start(e.spec("a", "", proto.BootCreate)) })
 	e.want("a", "echo one > one.txt && cat one.txt", "one")
 	e.want("a", "test -e /dev/kvm && echo kvm", "kvm")
+	if kind == "real" { // the agent turned huge pages on for all programs
+		e.want("a", "cat /sys/kernel/mm/transparent_hugepage/enabled", "[always] madvise never")
+	}
 	if e.opt.CLIBinary != "" { // in-sandbox CLI on the config drive (TOOL-007)
 		e.want("a", "test -x /run/crowdvm/cfg/crowdvm && echo cli", "cli")
 	}
