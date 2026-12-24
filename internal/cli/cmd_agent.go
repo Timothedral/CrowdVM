@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -132,7 +133,7 @@ CROWDVM_LOCAL_LOGIN=1 (or subscription, api-key) turns it on for a session.`,
 			// Remember what the conversation already holds so we print only new events.
 			seen := map[string]bool{}
 			if req.ConversationID != "" && !noWait {
-				_ = a.eachEvent(ctx, c, id, []string{req.ConversationID}, false, func(e client.Event) { seen[e.ID] = true })
+				_ = a.eachEvent(ctx, c, id, &client.EventsOptions{Conversations: []string{req.ConversationID}}, func(e client.Event) { seen[e.ID] = true })
 			}
 			res, err := c.Prompt(ctx, id, &req)
 			if err != nil {
@@ -239,12 +240,12 @@ func (a *App) printCatalog() {
 
 // followPrompt prints new events of the conversation until the prompt is done.
 func (a *App) followPrompt(ctx context.Context, c *client.Client, id, promptID, conv string, seen map[string]bool) error {
-	var convs []string
+	o := &client.EventsOptions{}
 	if conv != "" {
-		convs = []string{conv}
+		o.Conversations = []string{conv}
 	}
 	for {
-		err := a.eachEvent(ctx, c, id, convs, false, func(e client.Event) {
+		err := a.eachEvent(ctx, c, id, o, func(e client.Event) {
 			if seen[e.ID] && e.ID != "" {
 				return
 			}
@@ -258,7 +259,7 @@ func (a *App) followPrompt(ctx context.Context, c *client.Client, id, promptID, 
 			run, err := c.PromptRunStatus(ctx, id, promptID)
 			if err == nil && run.Done {
 				// One more pass for events written just before done.
-				_ = a.eachEvent(ctx, c, id, convs, false, func(e client.Event) {
+				_ = a.eachEvent(ctx, c, id, o, func(e client.Event) {
 					if !seen[e.ID] {
 						seen[e.ID] = true
 						a.printEvent(e)
@@ -282,11 +283,15 @@ func (a *App) followPrompt(ctx context.Context, c *client.Client, id, promptID, 
 	}
 }
 
-// eachEvent pages through events (oldest first) and calls fn for each.
-func (a *App) eachEvent(ctx context.Context, c *client.Client, id string, convs []string, _ bool, fn func(client.Event)) error {
-	o := &client.EventsOptions{Sort: "asc", Limit: 100, Conversations: convs}
-	for i := 0; i < 1000; i++ {
+// eachEvent calls fn for each event after o, oldest first. The next call with
+// the same o starts at the last page, which does not travel again unchanged.
+func (a *App) eachEvent(ctx context.Context, c *client.Client, id string, o *client.EventsOptions, fn func(client.Event)) error {
+	o.Sort, o.Limit = "asc", 100
+	for range 1000 {
 		page, err := c.Events(ctx, id, o)
+		if errors.Is(err, client.ErrNotModified) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -294,9 +299,10 @@ func (a *App) eachEvent(ctx context.Context, c *client.Client, id string, convs 
 			fn(e)
 		}
 		if !page.PageInfo.HasMore || page.PageInfo.NextCursor == "" || page.PageInfo.NextCursor == o.Cursor {
+			o.ETag = page.ETag
 			return nil
 		}
-		o.Cursor = page.PageInfo.NextCursor
+		o.Cursor, o.ETag = page.PageInfo.NextCursor, ""
 	}
 	return nil
 }
@@ -361,10 +367,10 @@ func (a *App) eventsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var cs []string
+			o := &client.EventsOptions{}
 			for _, v := range convos {
 				if r := a.conversation(id, v); r != "" {
-					cs = append(cs, r)
+					o.Conversations = append(o.Conversations, r)
 				}
 			}
 			seen := map[string]bool{}
@@ -376,7 +382,7 @@ func (a *App) eventsCmd() *cobra.Command {
 				a.printEvent(e)
 			}
 			for {
-				if err := a.eachEvent(cmd.Context(), c, id, cs, false, print); err != nil {
+				if err := a.eachEvent(cmd.Context(), c, id, o, print); err != nil {
 					return err
 				}
 				if !follow {

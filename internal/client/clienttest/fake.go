@@ -617,7 +617,19 @@ func (f *Fake) routes() {
 		f.mu.Lock()
 		evs := append([]map[string]any(nil), f.Events...)
 		f.mu.Unlock()
-		OK(w, "events.list", map[string]any{"events": evs, "pageInfo": map[string]any{"hasMore": false, "limit": 100}})
+		from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+		to := min(len(evs), from+100)
+		etag := fmt.Sprintf(`"%d-%d"`, from, to)
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		info := map[string]any{"hasMore": to < len(evs), "limit": 100}
+		if to < len(evs) {
+			info["nextCursor"] = strconv.Itoa(to)
+		}
+		OK(w, "events.list", map[string]any{"events": evs[from:to], "pageInfo": info})
 	})
 	m.HandleFunc("GET "+v+"/sandboxes/{id}/conversations", func(w http.ResponseWriter, r *http.Request) {
 		OK(w, "conversations", map[string]any{"conversations": []any{map[string]any{"id": "conv_1", "prompts": 1, "running": false, "current": true, "lastPromptPreview": "hi"}}})

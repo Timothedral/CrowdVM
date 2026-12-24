@@ -3,7 +3,10 @@ package client
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -202,8 +205,24 @@ func (c *Client) Events(ctx context.Context, id string, o *EventsOptions) (*Even
 			q.Add("conversation", cv)
 		}
 	}
-	return call[EventList](ctx, c, get(p("sandboxes", id, "events"), q))
+	r := get(p("sandboxes", id, "events"), q)
+	if o != nil && o.ETag != "" {
+		r.Header = http.Header{"If-None-Match": {o.ETag}}
+	}
+	resp, err := c.send(ctx, r)
+	if err != nil {
+		if e, ok := AsError(err); ok && e.Status == http.StatusNotModified {
+			err = ErrNotModified
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	l := &EventList{ETag: resp.Header.Get("ETag")}
+	return l, json.NewDecoder(resp.Body).Decode(l)
 }
+
+// ErrNotModified: the answer is the one that EventsOptions.ETag names.
+var ErrNotModified = errors.New("not modified")
 
 func (c *Client) Conversations(ctx context.Context, id string) ([]Conversation, error) {
 	r, err := call[struct {

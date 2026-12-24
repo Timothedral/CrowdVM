@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/crowdvm/crowdvm/internal/client"
 	"github.com/crowdvm/crowdvm/internal/client/clienttest"
 	"github.com/spf13/cobra"
 )
@@ -795,6 +796,31 @@ func TestPromptFlow(t *testing.T) {
 	if q := e.f.Last("POST /api/v1/sandboxes/" + id + "/interrupt").Query; q != "conversation=conv_1" {
 		t.Fatalf("interrupt query %q", q)
 	}
+}
+
+// A follower does not fetch again what it has.
+func TestEventsOnlyOnce(t *testing.T) {
+	e := newEnv(t)
+	id := e.f.AddSandbox("ready")
+	add := func(n int) {
+		for range n {
+			e.f.Events = append(e.f.Events, map[string]any{"id": fmt.Sprint("ev_", len(e.f.Events)), "type": "prompt"})
+		}
+	}
+	c, o := client.New(e.f.URL, clienttest.Key), &client.EventsOptions{}
+	poll := func(want int) {
+		t.Helper()
+		got := 0
+		if err := (&App{}).eachEvent(t.Context(), c, id, o, func(client.Event) { got++ }); err != nil || got != want {
+			t.Fatalf("%d events, want %d (%v)", got, want, err)
+		}
+	}
+	add(250)
+	poll(250)
+	poll(0)
+	add(1)
+	poll(51) // the last page
+	poll(0)
 }
 
 func TestSnapshotsCommands(t *testing.T) {
