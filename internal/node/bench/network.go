@@ -73,6 +73,14 @@ func Network(ctx context.Context, c *http.Client, serverURL string, hdr http.Hea
 	n, _ := copyFor(resp.Body, d)
 	r.DownMbps = float64(n) * 8 / time.Since(start).Seconds() / 1e6
 	resp.Body.Close()
+	// Over the node's session megabytes of the download are still on their way,
+	// and the answers the upload needs to get going come behind them: at 50 Mbit/s
+	// that took half of its time. A small answer comes last.
+	if resp, err = do(ctx, "GET", serverURL+"/node/v1/bench/download?bytes=1", nil); err != nil {
+		return r, err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
 
 	// Upload: stream for d.
 	uctx, cancel2 := context.WithTimeout(ctx, d+10*time.Second)

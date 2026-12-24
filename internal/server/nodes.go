@@ -958,7 +958,7 @@ func (s *Server) handleBenchDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
 	buf := make([]byte, 256<<10)
 	_, _ = rand.Read(buf)
-	for n > 0 {
+	for n > 0 && r.Context().Err() == nil { // the node reads for 2 s and closes: do not fill its window first
 		k := int64(len(buf))
 		if n < k {
 			k = n
