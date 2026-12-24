@@ -17,7 +17,7 @@ func (a *App) adminCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "admin",
-		Short: "Server administration: users, credits, invite codes, sandboxes, nodes",
+		Short: "Server administration: users, credits, invite codes, sandboxes, nodes, diagnostics",
 		Long:  "Commands for administrators of the CrowdVM server (other accounts get 403 admin_required).",
 	}
 	objOut := func(text func(client.Object)) func(client.Object, error) error {
@@ -324,7 +324,7 @@ creditCapMonthly, lowCreditAlert.`,
 			return nil
 		}),
 	}
-	cmd.AddCommand(users, suspend, unsuspend, setAdmin, resetPw, merge, svc, creditsCmd, policy, feedback, invites, sandboxes, a.nodesCmd())
+	cmd.AddCommand(users, suspend, unsuspend, setAdmin, resetPw, merge, svc, creditsCmd, policy, feedback, invites, sandboxes, a.nodesCmd(), a.diagnosticsCmd())
 	return cmd
 }
 

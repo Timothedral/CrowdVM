@@ -305,7 +305,7 @@ func (s *Server) guestStreams(g *GuestConn, egress bool) http.Handler {
 			out.Close()
 			conn.Close()
 		})()
-		mux.Join(&readerConn{Conn: conn, r: rw.Reader}, out)
+		mux.Join(s.diag.meter(flowEgress, true).conn(&readerConn{Conn: conn, r: rw.Reader}), out)
 	})
 	m.HandleFunc("POST /v1/rebooting", func(w http.ResponseWriter, r *http.Request) {
 		s.guests.expectReboot(g.SandboxID) // see handleGuestReboot

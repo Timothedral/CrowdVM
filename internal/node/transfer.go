@@ -248,6 +248,9 @@ func (n *Node) save(ctx context.Context, sandboxID, kind, id, wantSHA string, bo
 	var fromPeer int64
 	if b, ok := body.(*peerBody); ok {
 		fromPeer = b.fromPeer
+		n.mu.Lock()
+		tp.PeerBytes = fromPeer
+		n.mu.Unlock()
 		n.log.Info("transfer from a peer", "kind", kind, "id", id, "peer", b.peerID, "bytes", fromPeer, "of", size)
 	}
 	if err == nil && wantSHA != "" {
@@ -693,6 +696,7 @@ type progressWriter struct {
 	key       string
 	mu        sync.Mutex
 	tp        *proto.TransferProgress
+	start     time.Time
 	last      time.Time
 }
 
@@ -701,7 +705,7 @@ func (n *Node) progress(sandboxID string, tp *proto.TransferProgress) *progressW
 	n.mu.Lock()
 	n.transfers[key] = tp
 	n.mu.Unlock()
-	pw := &progressWriter{n: n, sandboxID: sandboxID, key: key, tp: tp, last: time.Now()}
+	pw := &progressWriter{n: n, sandboxID: sandboxID, key: key, tp: tp, start: time.Now(), last: time.Now()}
 	n.log.Info("transfer started", "dir", tp.Direction, "kind", tp.Kind, "id", tp.ID, "bytes", tp.Total)
 	n.emit(sandboxID, proto.EvTransfer, *tp)
 	return pw
@@ -721,12 +725,12 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 
 func (p *progressWriter) finish(err error) {
 	p.n.mu.Lock()
-	p.tp.Done = true
+	p.tp.Done, p.tp.Ms = true, time.Since(p.start).Milliseconds()
 	p.tp.Error = errString(err)
 	snap := *p.tp
 	delete(p.n.transfers, p.key)
 	p.n.mu.Unlock()
-	p.n.log.Info("transfer finished", "dir", snap.Direction, "kind", snap.Kind, "id", snap.ID, "bytes", snap.Bytes, "err", snap.Error)
+	p.n.log.Info("transfer finished", "dir", snap.Direction, "kind", snap.Kind, "id", snap.ID, "bytes", snap.Bytes, "ms", snap.Ms, "fromPeer", snap.PeerBytes, "err", snap.Error)
 	p.n.emit(p.sandboxID, proto.EvTransfer, snap)
 }
 

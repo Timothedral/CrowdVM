@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -130,6 +131,7 @@ type NodeConn struct {
 	load        nodeLoad    // live host load (scheduler.go)
 	dbUsage     proto.Usage // usage last written to the nodes row
 	dbAt        time.Time   // when the row was last written
+	pinging     atomic.Bool // diag.go
 }
 
 func newNodeConn(id string, sess *yamux.Session) *NodeConn {
@@ -639,6 +641,7 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	for _, vm := range hb.VMs {
 		s.reconcileVM(c.ID, vm, false)
 	}
+	s.diagSandboxes(c.ID, hb.Pressure)
 	resp := proto.HeartbeatResponse{}
 	_ = s.DB.QueryRow(`SELECT disabled FROM nodes WHERE id=?`, c.ID).Scan(&resp.Drained)
 	resp.EarnedCredits, resp.Earned24h = s.nodeEarned(c.ID)
@@ -731,7 +734,13 @@ func (s *Server) handleNodeEvent(nodeID string, ev proto.Event) {
 		}
 	case proto.EvTransfer:
 		var tp proto.TransferProgress
-		if json.Unmarshal(ev.Data, &tp) == nil && ev.SandboxID != "" && tp.Direction == "download" {
+		if json.Unmarshal(ev.Data, &tp) != nil {
+			return
+		}
+		if tp.Done {
+			s.diagTransfer(nodeID, ev.SandboxID, tp)
+		}
+		if ev.SandboxID != "" && tp.Direction == "download" {
 			// Only the node the sandbox boots on reports its hydration
 			// (bugs-r9-sonnet).
 			if sb, err := s.SandboxByID(ev.SandboxID); err == nil && sb.NodeID == nodeID {
@@ -833,7 +842,9 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer room.Close()
-	bi, err := s.Blobs.Put(kind, id, r.Body, blobSHA(r), room)
+	m := s.diag.meter(blobFlow(kind), false)
+	m.f.n.Add(1)
+	bi, err := s.Blobs.Put(kind, id, &meteredBody{r.Body, m.up}, blobSHA(r), room)
 	if err != nil {
 		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -908,7 +919,14 @@ func (s *Server) handleBlobGet(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	w.Header().Set("X-Crowdvm-Sha256", bi.SHA256)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeContent(w, r, "", time.Time{}, f)
+	http.ServeContent(s.diag.meter(blobFlow(kind), false).writer(w), r, "", time.Time{}, f)
+}
+
+func blobFlow(kind string) int {
+	if kind == store.BlobImage {
+		return flowImage
+	}
+	return flowSnapshot
 }
 
 func (s *Server) handleSnapshotMeta(w http.ResponseWriter, r *http.Request) {

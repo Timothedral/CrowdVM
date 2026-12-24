@@ -1,6 +1,7 @@
 package node
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,6 +47,9 @@ func TestPressureLines(t *testing.T) {
 		}
 	}
 
+	to.mem = 3 << 30
+	expect(line(), map[string]string{"mem_MiB": "3072"})
+
 	// The worker ended and took 50 s of waiting along, another one began.
 	to.threads = map[string]threadTime{"vcpu": {145 * s, 20 * s}, "worker2": {3 * s, 2 * s}}
 	to.disk = &vm.DiskCounters{Reads: 1600, ReadBytes: 600e6, ReadNs: 600 * 180e6, Writes: 70, WriteBytes: 60e6, WriteNs: 60 * 5514e6}
@@ -74,7 +78,7 @@ func TestHostColumns(t *testing.T) {
 	line := strings.Repeat("\t", 11)
 	f := func(v float64) *float64 { return &v }
 	c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond, 610 * time.Microsecond, 620 * time.Microsecond}, []float64{2400, 2700.4},
-		[]*proto.HostLoad{{CPUBusy: 0.2, MemAvailMiB: 100, IOPressure: f(10)}, {CPUBusy: 0.8, MemAvailMiB: 300, IOPressure: f(30)}}))
+		[]*proto.HostLoad{{CPUBusy: 0.2, MemAvailMiB: 100, IOPressure: f(10)}, {CPUBusy: 0.8, MemAvailMiB: 300, IOPressure: f(30)}})+"\t")
 	want := map[string]string{"probe_us": "620", "node_mhz": "2550", "node_cpu_pct": "50.0", "node_mem_avail_MiB": "200.0", "node_io_some": "20.0", "node_io_full": ""}
 	for k, v := range want {
 		if c[k] != v {
@@ -83,7 +87,7 @@ func TestHostColumns(t *testing.T) {
 	}
 	// After a restart under load the only probes are slow ones: the value
 	// stays what was measured.
-	if c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond}, nil, nil)); c["probe_us"] != "900" || c["node_mhz"] != "" || c["node_cpu_pct"] != "" {
+	if c := columns(t, line+hostColumns([]time.Duration{900 * time.Microsecond}, nil, nil)+"\t"); c["probe_us"] != "900" || c["node_mhz"] != "" || c["node_cpu_pct"] != "" {
 		t.Errorf("one slow probe, nothing else known: %v", c)
 	}
 }
@@ -102,6 +106,46 @@ func TestAppendPressure(t *testing.T) {
 		if int64(len(b)) > limit || !strings.HasPrefix(string(b), "#time") || strings.Count(string(b), "xxx\n") != lines {
 			t.Errorf("%s: %d bytes, %d lines", f, len(b), strings.Count(string(b), "xxx\n"))
 		}
+	}
+}
+
+// A file from before an update keeps its own header, as the older file.
+func TestPressureNewColumns(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "pressure.tsv")
+	os.WriteFile(p, []byte("#time\tsandbox\nold line\n"), 0o600)
+	add, stop := pressureFile(p, 1<<20, slog.New(slog.DiscardHandler))
+	add("new line\n")
+	stop()
+	for f, want := range map[string]string{p: pressureHeader + "new line\n", p + ".old": "#time\tsandbox\nold line\n"} {
+		var b []byte
+		for t0 := time.Now(); string(b) != want && time.Since(t0) < 5*time.Second; time.Sleep(5 * time.Millisecond) {
+			b, _ = os.ReadFile(f)
+		}
+		if string(b) != want {
+			t.Errorf("%s: %q", f, b)
+		}
+	}
+	if otherColumns(p) {
+		t.Error("the new file would be moved away at the next start")
+	}
+}
+
+// The server gets each line once, and no pile of them after a long outage.
+func TestTakePressure(t *testing.T) {
+	n := &Node{}
+	if s := n.takePressure(); s != "" {
+		t.Errorf("nothing to report: %q", s)
+	}
+	n.reportPressure("a\n")
+	n.reportPressure("b\n")
+	if s := n.takePressure(); s != pressureHeader+"a\nb\n" || n.takePressure() != "" {
+		t.Errorf("%q", s)
+	}
+	for range 40 {
+		n.reportPressure(strings.Repeat("x", 9999) + "\n")
+	}
+	if s := n.takePressure(); len(s) > 300<<10 || len(s) < 10000 {
+		t.Errorf("%d bytes after an outage", len(s))
 	}
 }
 

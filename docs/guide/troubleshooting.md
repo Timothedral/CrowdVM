@@ -67,6 +67,23 @@ transfers just enough that commands stay quick. It cannot do that for other prog
 same link, nor behind a reverse proxy on its own host. `crowdvm-server serve --pace-link=false`
 (or `CROWDVM_PACE_LINK=0`) turns it off.
 
+**Something is slow and you want to know what.** An administrator runs
+
+```sh
+crowdvm admin diagnostics --since 24h                          # a summary
+crowdvm admin diagnostics --since 7d --json > diagnostics.jsonl  # the records
+```
+
+It shows how full the server's network link was and what filled it (`exec`, `files`,
+`tunnel` for ssh and scp, `web` for public URLs, `egress` for sandboxes' internet traffic,
+`snapshot`, `image`, `download`), how long small messages took to each node, how much of
+the booked CPU and memory sandboxes used, how long each step of a boot took and why boots
+failed, and how fast nodes moved snapshots. The network card's figures include all programs
+on that machine: where they are far above CrowdVM's own traffic, something else fills the
+link. The records are in `<data dir>/diagnostics`, one file a day, 30 days and 256 MB at most.
+They hold no commands, paths, addresses or sandbox names. `--diagnostics=false` (or
+`CROWDVM_DIAGNOSTICS=0`) turns them off.
+
 ## Public URLs
 
 | Symptom | Cause | Fix |

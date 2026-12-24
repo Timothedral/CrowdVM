@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -33,12 +34,13 @@ const (
 	pressureMax  = 16 << 20         // bytes of pressure.tsv; one older file is kept
 )
 
-const pressureHeader = "#time\tsandbox\tvcpu\tcpus_used\tcpu_wait_pct\tread_MBps\twrite_MBps\treads_ps\twrites_ps\tread_ms\twrite_ms\tprobe_us\tnode_mhz\tnode_cpu_pct\tnode_mem_avail_MiB\tnode_cpu_some\tnode_mem_some\tnode_io_some\tnode_io_full\n"
+const pressureHeader = "#time\tsandbox\tvcpu\tcpus_used\tcpu_wait_pct\tread_MBps\twrite_MBps\treads_ps\twrites_ps\tread_ms\twrite_ms\tprobe_us\tnode_mhz\tnode_cpu_pct\tnode_mem_avail_MiB\tnode_cpu_some\tnode_mem_some\tnode_io_some\tnode_io_full\tmem_MiB\n"
 
 // vmCounters are a VM's counters at one time.
 type vmCounters struct {
 	at        time.Time
 	pid, vcpu int
+	mem       int64                 // bytes the VM holds on the host (0: not known)
 	threads   map[string]threadTime // by thread id
 	disk      *vm.DiskCounters      // nil: qemu did not answer
 }
@@ -65,6 +67,7 @@ func (n *Node) readCounters(ctx context.Context) map[string]vmCounters {
 			if pids != nil {
 				c.pid = pids.PID(id)
 				c.threads = threadTimes(c.pid)
+				c.mem = residentBytes(c.pid)
 			}
 			if meter != nil {
 				if d, err := meter.DiskCounters(ctx, id); err == nil {
@@ -107,7 +110,11 @@ func pressureLines(from, to map[string]vmCounters, host string) string {
 			disk = fmt.Sprintf("%.1f\t%.1f\t%.0f\t%.0f\t%.1f\t%.1f", float64(y.ReadBytes-x.ReadBytes)/1e6/s, float64(y.WriteBytes-x.WriteBytes)/1e6/s,
 				rd/s, wr/s, float64(y.ReadNs-x.ReadNs)/1e6/max(rd, 1), float64(y.WriteNs-x.WriteNs)/1e6/max(wr, 1))
 		}
-		fmt.Fprintf(&b, "%s\t%s\t%d\t%s\t%s\t%s\n", c.at.UTC().Format("2006-01-02T15:04Z"), id, c.vcpu, cpu, disk, host)
+		mem := ""
+		if c.mem > 0 {
+			mem = fmt.Sprint(c.mem >> 20)
+		}
+		fmt.Fprintf(&b, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", c.at.UTC().Format("2006-01-02T15:04Z"), id, c.vcpu, cpu, disk, host, mem)
 	}
 	return b.String()
 }
@@ -169,7 +176,9 @@ func (n *Node) pressureLoop(ctx context.Context) {
 		}
 		if i%pressureLine == 0 {
 			now := n.readCounters(ctx)
-			add(pressureLines(last, now, hostColumns(probes, mhz, load)))
+			lines := pressureLines(last, now, hostColumns(probes, mhz, load))
+			add(lines)
+			n.reportPressure(lines)
 			last, probes, mhz, load = now, probes[:0], mhz[:0], load[:0]
 		}
 		select {
@@ -180,12 +189,36 @@ func (n *Node) pressureLoop(ctx context.Context) {
 	}
 }
 
+// reportPressure keeps lines for the next heartbeat.
+func (n *Node) reportPressure(lines string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.pressure)+len(lines) > 256<<10 { // the server was away for long
+		n.pressure = ""
+	}
+	n.pressure += lines
+}
+
+func (n *Node) takePressure() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	s := n.pressure
+	n.pressure = ""
+	if s != "" {
+		s = pressureHeader + s
+	}
+	return s
+}
+
 // pressureFile adds lines to the file from a goroutine of its own: a drive
 // that stalls holds up neither the readings nor, for an hour, their lines.
 // Over limit bytes the file becomes the older one, replacing that.
 func pressureFile(path string, limit int64, log *slog.Logger) (add func(string), stop func()) {
 	ch := make(chan string, 60)
 	go func() {
+		if otherColumns(path) {
+			_ = os.Rename(path, path+".old")
+		}
 		for s := range ch {
 			if err := appendPressure(path, s, limit); err != nil {
 				log.Warn("pressure.tsv", "err", err)
@@ -200,6 +233,21 @@ func pressureFile(path string, limit int64, log *slog.Logger) (add func(string),
 			}
 		}
 	}, func() { close(ch) }
+}
+
+// otherColumns: the file was written by a version with other columns.
+func otherColumns(path string) bool {
+	if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, len(pressureHeader))
+	_, _ = io.ReadFull(f, b)
+	return string(b) != pressureHeader
 }
 
 func appendPressure(path, s string, limit int64) error {

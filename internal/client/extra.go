@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 )
@@ -268,6 +269,18 @@ func (c *Client) Feedback(ctx context.Context, text, sandboxID string) (Object, 
 // AdminFeedback lists the feedback users sent.
 func (c *Client) AdminFeedback(ctx context.Context) (Object, error) {
 	return obj(ctx, c, get("/admin/feedback", nil))
+}
+
+// AdminDiagnostics streams the server's diagnostics of the last while ("6h",
+// "7d"), one JSON object per line.
+func (c *Client) AdminDiagnostics(ctx context.Context, since string) (io.ReadCloser, error) {
+	r := get("/admin/diagnostics", url.Values{"since": {since}})
+	r.Header = http.Header{"Accept-Encoding": {"gzip"}}
+	resp, err := c.send(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	return unpacked(resp), nil
 }
 
 // LoginLink returns a one-time 15-minute dashboard sign-in URL.

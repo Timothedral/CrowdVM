@@ -122,6 +122,8 @@ type Config struct {
 	// NoOwnNodeEgress: also a sandbox on its owner's own node, on the same
 	// site as this server, reaches the internet through this server.
 	NoOwnNodeEgress bool
+	// NoDiagnostics: write no <data dir>/diagnostics (diag.go).
+	NoDiagnostics bool
 	// EgressAllow: addresses on this server's networks that sandboxes may
 	// reach through server egress anyway: CIDRs ("10.0.5.0/24") or exact
 	// "ip:port" (an internal git server). Cloud metadata stays refused.
@@ -299,6 +301,7 @@ type Server struct {
 	ipLim    *ipLimiter
 	codeMiss codeMisses // wrong device codes per user
 	usage    *keyUsage
+	diag     *diag
 	waiters  *stateWaiters
 
 	activityMu sync.Mutex
@@ -348,6 +351,7 @@ func New(cfg Config) (*Server, error) {
 		nodes:    newNodeRegistry(),
 		ipLim:    newIPLimiter(cfg.IPRateLimit, time.Minute),
 		usage:    newKeyUsage(),
+		diag:     newDiag(cfg),
 		waiters:  newStateWaiters(),
 		activity: map[string]map[string]bool{},
 		ctx:      ctx,
@@ -427,6 +431,7 @@ func (s *Server) Start() {
 		s.Go(s.billingLoop)
 		s.Go(s.maintenanceLoop)
 		s.Go(s.linkLoop)
+		s.Go(s.diagLoop)
 	})
 }
 

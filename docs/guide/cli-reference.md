@@ -81,7 +81,7 @@ Integrated AI agents:
   steer              Add a message to the agent's running turn without stopping it
 
 Settings and administration:
-  admin              Server administration: users, credits, invite codes, sandboxes, nodes
+  admin              Server administration: users, credits, invite codes, sandboxes, nodes, diagnostics
   agent-instructions Print the AGENTS.md rule that tells a coding agent when and how to use crowdvm
   api-key            Create and manage API keys (cvm_...)
   ci                 GitHub Actions on CrowdVM: setup, problems, stats and last jobs
@@ -120,6 +120,7 @@ Usage:
 
 Available Commands:
   credits         Grant or remove credits
+  diagnostics     What the network link, nodes, boots and transfers did
   feedback        Read the feedback users sent with `crowdvm feedback`
   invite-codes    List signup invite codes
   merge           Move everything of USER (sandboxes, keys, credits...) into TARGET
@@ -169,6 +170,29 @@ Flags:
       --org string      organization id or name
       --reason string   ledger note
       --user string     user id or login
+```
+
+### crowdvm admin diagnostics
+
+```text
+Summarize what the server recorded: how full its network link was and with what,
+how long small messages took to each node, what sandboxes used of what they
+booked, and how long boots and snapshot transfers took. With --json (or piped)
+it prints the records themselves, one JSON object per line.
+
+Usage:
+  crowdvm admin diagnostics [flags]
+
+Aliases:
+  diagnostics, diag
+
+Examples:
+  crowdvm admin diagnostics --since 7d
+  crowdvm admin diagnostics --since 24h --json > diagnostics.jsonl
+
+Flags:
+  -h, --help           help for diagnostics
+      --since string   how far back, e.g. 6h or 7d (30 days are kept) (default "24h")
 ```
 
 ### crowdvm admin feedback

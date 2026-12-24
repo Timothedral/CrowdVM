@@ -71,6 +71,7 @@ type Node struct {
 	connected chan struct{} // closed while connected
 	connState connState
 	transfers map[string]*proto.TransferProgress
+	pressure  string               // lines for the next heartbeat (pressure.go)
 	peers     peerServer           // blobs other nodes may read here now (peer.go)
 	peerDown  map[string]time.Time // peers not to ask before then, by node id
 	fetches   map[string]*fetchCall
@@ -589,7 +590,7 @@ func (n *Node) heartbeatLoop(ctx context.Context) {
 
 // Heartbeat payload for the current state.
 func (n *Node) heartbeatPayload(withInfo bool) proto.Heartbeat {
-	hb := proto.Heartbeat{Usage: n.reportedUsage(), VMs: n.Statuses(), Load: n.load.Sample()}
+	hb := proto.Heartbeat{Usage: n.reportedUsage(), VMs: n.Statuses(), Load: n.load.Sample(), Pressure: n.takePressure()}
 	cp, _ := n.capacity()
 	ps := n.config().EffectivePause(time.Now())
 	ps.Until = time.Time{}

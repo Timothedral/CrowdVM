@@ -753,7 +753,7 @@ func (h *hosting) serve(w http.ResponseWriter, r *http.Request, sb *Sandbox, por
 			stripCookies(pr.Out.Header, portAuthCookie, SessionCookie)
 			pr.Out.Header.Del(CSRFHeader)
 		},
-		Transport:     h.tr,
+		Transport:     h.s.diag.meter(flowWeb, farClient(r)).transport(h.tr),
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
 			if prefix != "" {

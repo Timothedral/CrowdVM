@@ -204,6 +204,11 @@ per-command cgroups under the delegated transient unit
    What the server sends is only paced on Linux 5.14 or later, and up to about
    100 Mbit/s per connection: a larger send buffer needs root. `scripts/pacebench.sh`
    measures it.
+   **Diagnostics** (`internal/server/diag.go`): the server writes JSON lines to
+   `<data dir>/diagnostics/<day>.jsonl`: each minute one for itself (network card, pacing,
+   traffic by purpose), one per node (booked, load, delay of yamux pings) and one per
+   sandbox (the node's `pressure.tsv` lines, `Heartbeat.pressure`), and one per boot and
+   per transfer. `GET /api/v1/admin/diagnostics?since=24h` streams them.
 4. Node disconnect → server marks its VMs `error` (webhooks `degraded` and
    `error`, reason `node_offline`), and `ready` + `recovered` when they come back.
 5. Guest health (node): while a VM runs the node probes guest `/v1/health`

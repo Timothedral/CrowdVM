@@ -153,6 +153,7 @@ func (s *Server) failSandbox(id, msg string) bool {
 		// It does not go on by itself any more.
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET health='ok', health_reason=NULL, degraded_since=NULL WHERE id=? AND health_reason=?`, id, proto.PausedDiskFull)
 		s.Log.Warn("sandbox failed", "sandbox", id, "err", msg)
+		s.bootEnd(id, msg)
 	}
 	return ok
 }
@@ -278,10 +279,12 @@ type bootOpts struct {
 	Tried     []string     // nodes that refused this boot for capacity
 	Deadline  int64        // of the capacity wait this boot came from (0: none)
 	Evacuated bool         // an evacuation moves the sandbox
+	Since     int64        // when the wait for a node began (0: none)
 }
 
 func (s *Server) startBoot(sb *Sandbox, o bootOpts) {
 	_ = s.SetSandboxExtra(sb.ID, "boot", pendingBoot{Run: s.startedAt, Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: o.Parent, LiveFrom: o.LiveFrom, State: sb.State, Reason: map[bool]string{true: "evacuated"}[o.Evacuated]})
+	s.diag.bootBegin(sb.ID, string(o.Kind), sb.NodeID, o.Since)
 	s.Go(func(ctx context.Context) {
 		if err := s.boot(ctx, sb.ID, o); err != nil {
 			if ctx.Err() != nil {
@@ -410,6 +413,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 	defer func() {
 		if errors.Is(err, errAborted) {
 			err = nil
+			s.diag.bootDrop(id)
 		}
 	}()
 	sb, err := s.stillStarting(id)
@@ -460,6 +464,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 		return fmt.Errorf("node_offline: the node picked for this sandbox went offline")
 	}
 	n, _ := s.NodeByID(node.ID)
+	s.diag.bootStep(id, "source") // a fork's live snapshot
 	// Base image.
 	if sb.ImageID != "" && n != nil && !slices.Contains(n.Info.Images, sb.ImageID) {
 		if _, err := s.Blobs.Stat(store.BlobImage, sb.ImageID); err == nil {
@@ -471,6 +476,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 			}
 		}
 	}
+	s.diag.bootStep(id, "image")
 	// Snapshot chain: the sandbox is not hydrated until its data is on the
 	// node (ready sets hydrated again).
 	if parent != "" {
@@ -483,6 +489,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 			return err
 		}
 	}
+	s.diag.bootStep(id, "snapshot")
 	if sb, err = s.stillStarting(id); err != nil {
 		return err
 	}
@@ -561,6 +568,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 	if _, err := s.DB.Exec(`UPDATE sandboxes SET guest_token=?, boot_kind=?, head_snapshot_id=COALESCE(head_snapshot_id, NULLIF(?,'')) WHERE id=?`, token, string(o.Kind), parent, id); err != nil {
 		return err
 	}
+	s.diag.bootStep(id, "prepare")
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	var st proto.VMStatus
 	err = node.Do(cctx, "POST", "/v1/vms", vs, &st)
@@ -585,6 +593,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 		}
 		return fmt.Errorf("start_failed: %v", err)
 	}
+	s.diag.bootStep(id, "node")
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET started_at=? WHERE id=?`, store.Now(), id)
 	_ = s.SetSandboxExtra(id, "bootParent", parent) // the disk this machine runs on (afterSnapshotStored)
 	if st.State != "" {

@@ -253,9 +253,11 @@ on top.
 
 Once a minute the node writes what each sandbox got to `pressure.tsv` in its data
 directory (at most 16 MB, plus one older file): CPUs, CPU wait, disk MB/s, requests and
-their times, and the machine's own CPU, clock, memory and I/O pressure. `probe_us` is how
+their times, the memory it holds, and the machine's own CPU, clock, memory and I/O pressure. `probe_us` is how
 long a core takes for a small fixed piece of work. It grows when two busy threads share a
 core or the clock drops, which `cpu_wait_pct` does not show. An empty column is not known.
+The server gets the same lines with the heartbeat (not of sandboxes with monitoring off) and keeps
+them for its administrator: `crowdvm admin diagnostics`.
 
 Check what one vCPU gets (budget ÷ `cpus`) before you set a low budget on a node with
 many cpus. A `small` sandbox (2 vCPUs) needs about 15 seconds to boot at 25 MB/s and

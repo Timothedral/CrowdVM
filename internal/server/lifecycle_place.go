@@ -218,7 +218,7 @@ func (s *Server) tryPlace(id string) bool {
 	if err != nil {
 		return false
 	}
-	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup, Tried: pb.Tried, Evacuated: pb.Reason == "evacuated"}
+	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup, Tried: pb.Tried, Evacuated: pb.Reason == "evacuated", Since: pb.Since}
 	if s.hasLocation(pb.Parent, sb.NodeID) { // boots at once: a node that keeps refusing does not extend the wait
 		o.Deadline = pb.Deadline
 	}
@@ -273,6 +273,7 @@ const cutBoot = `state IN ('provisioning','provisioned','cloning') AND COALESCE(
 // abortBoot ends a boot that found no node: an aborted create or fork never
 // had a disk, so it is cancelled (LIFE-025); a resume keeps its saved disk stopped.
 func (s *Server) abortBoot(sb *Sandbox, kind proto.BootKind, parent, msg string) {
+	s.bootNeverPlaced(sb, kind, msg)
 	if !sb.FirstBootDone && (kind == proto.BootCreate || kind == proto.BootFork) {
 		sets := map[string]any{"error": msg, "stopped_at": store.Now()}
 		if kind == proto.BootFork && parent != "" {

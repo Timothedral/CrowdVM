@@ -292,7 +292,7 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 			}
 			pr.Out.Header.Set("X-Request-Id", w.Header().Get("X-Request-Id"))
 		},
-		Transport:     node.Transport(),
+		Transport:     s.diag.meter(flowOf(rest), farClient(r)).transport(node.Transport()),
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
 			paused.Stop()
@@ -496,6 +496,7 @@ func (s *Server) handleTunnel(c *Ctx) error {
 	if err != nil {
 		return err
 	}
+	tc = s.diag.meter(flowTunnel, farClient(c.R)).conn(tc)
 	upgrade := strings.ToLower(c.R.Header.Get("Upgrade"))
 	switch {
 	case upgrade == "websocket":

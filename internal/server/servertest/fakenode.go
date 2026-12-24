@@ -481,6 +481,13 @@ func (n *FakeNode) FinishHydration(id string) error {
 	return nil
 }
 
+// SendDiagnostics reports pressure.tsv lines (with their header) and a
+// finished transfer.
+func (n *FakeNode) SendDiagnostics(pressure, sandboxID string, tp proto.TransferProgress) error {
+	n.sendEvent(proto.Event{Type: proto.EvTransfer, SandboxID: sandboxID, Data: mustRaw(tp)})
+	return n.do("POST", "/node/v1/heartbeat", proto.Heartbeat{Pressure: pressure}, nil)
+}
+
 // SendGuestEvent relays a guest event as the node would.
 func (n *FakeNode) SendGuestEvent(sandboxID, typ string, data any) {
 	ge := proto.GuestEvent{Time: time.Now().UTC(), Type: typ, Data: mustRaw(data)}

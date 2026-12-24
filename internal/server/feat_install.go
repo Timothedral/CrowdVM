@@ -103,7 +103,7 @@ func (s *Server) serveDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown download "+goos+"/"+arch+"/"+name, http.StatusNotFound)
 		return
 	}
-	s.sendBinary(w, r, p, name)
+	s.sendBinary(s.diag.meter(flowDownload, false).writer(w), r, p, name)
 }
 
 // serveDownloadList lists the binaries this server can serve. version is

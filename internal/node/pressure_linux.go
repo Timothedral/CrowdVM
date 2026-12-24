@@ -44,6 +44,16 @@ func threadTimes(pid int) map[string]threadTime {
 	return out
 }
 
+// residentBytes is what a VM holds of the host's memory (0: not known).
+func residentBytes(pid int) int64 {
+	b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/statm", pid))
+	if f := strings.Fields(string(b)); len(f) > 1 {
+		pages, _ := strconv.ParseInt(f[1], 10, 64)
+		return pages * int64(os.Getpagesize())
+	}
+	return 0
+}
+
 // cpuMHz is the mean clock of all cores now, 0 where /proc/cpuinfo has none.
 func cpuMHz() float64 {
 	b, _ := os.ReadFile("/proc/cpuinfo")

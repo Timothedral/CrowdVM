@@ -703,6 +703,8 @@ type TransferProgress struct {
 	Total     int64  `json:"total"` // -1 if unknown
 	Done      bool   `json:"done,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Ms        int64  `json:"ms,omitempty"`        // how long it took (Done)
+	PeerBytes int64  `json:"peerBytes,omitempty"` // of Bytes, from another node instead of the server
 }
 
 // Heartbeat: node -> server every 10s, POST /node/v1/heartbeat.
@@ -713,6 +715,9 @@ type Heartbeat struct {
 	// Load: the host's live load; nil from older nodes or where it cannot
 	// be measured (the scheduler then goes by reservations only).
 	Load *HostLoad `json:"load,omitempty"`
+	// Pressure: the lines the node added to its pressure.tsv since the last
+	// heartbeat, below the header, for the server's diagnostics.
+	Pressure string `json:"pressure,omitempty"`
 }
 
 // HostLoad is the live load of the whole node machine: its sandboxes and

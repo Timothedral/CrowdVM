@@ -294,6 +294,7 @@ func (s *Server) markReady(sb *Sandbox) {
 	if _, ok := s.transitionIf(sb.ID, startingOn(sb.NodeID), readyState(sb), sets, evs...); ok {
 		s.resumeBilling(sb.ID, pauseNotAnswering) // answers again after a recover
 		s.ensureRun(sb.ID)
+		s.bootEnd(sb.ID, "")
 	}
 }
 
