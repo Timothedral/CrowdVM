@@ -78,6 +78,14 @@ scheduler also places by `--gpu` (a GPU you pass through, see below), `--nested`
 inside the sandbox), `--node` and `--node-label`. Set labels with `crowdvm nodes update <node> --label room=2 --label
 gpu=a100` (this replaces all labels; `--label ""` removes them all).
 
+## Statistics
+
+Open **Statistics** in the dashboard sidebar (`/stats`) and select a machine.
+CPU and memory use include everything running on the machine. Booked amounts are sandbox reservations.
+Look for idle CPU threads and free memory. Spare sandboxes and tasks can use both even when all vCPUs are booked.
+After **Now**, the dashed lines show what stays booked or running if sandboxes stop on schedule and nothing new starts.
+The page refreshes every 5 seconds. Starting with version 0.1.11, the server keeps one sample per minute for 7 days.
+
 ## Capacity
 
 By default a node shares half its logical CPUs, half its RAM and half of the free disk

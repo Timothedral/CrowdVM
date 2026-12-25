@@ -18,9 +18,9 @@ export default async function (ctx) {
   const stale = h('span.small.faint', { role: 'status' });
   ctx.root.append(head, h('div.toolbar', machines), h('div.toolbar', segmented(RANGES, minutes, (v) => { minutes = v; load(); }, 'Time range'), h('span.grow'), stale), cards, below);
 
-  const cpu = timeline('CPU', '--stat-cpu', { used: 'In use', booked: 'Booked', ahead: 'Booked if nothing new starts', unit: 'threads', bookedUnit: 'vCPU', dp: 1 });
-  const mem = timeline('Memory', '--stat-memory', { used: 'In use', booked: 'Booked', ahead: 'Booked if nothing new starts', unit: 'GiB', dp: 1 });
-  const boxes = timeline('Sandboxes', '--stat-sandboxes', { used: 'Running', ahead: 'Still running if nothing new starts', unit: '', dp: 0 });
+  const cpu = timeline('CPU', '--stat-cpu', { used: 'Threads in use', booked: 'vCPU booked', ahead: 'Booked if nothing new starts', unit: 'threads', bookedUnit: 'vCPU', dp: 1 });
+  const mem = timeline('Memory', '--stat-memory', { used: 'Total in use', booked: 'Booked by sandboxes', ahead: 'Booked if nothing new starts', unit: 'GiB', dp: 1 });
+  const boxes = timeline('Sandboxes', '--stat-sandboxes', { used: 'Running', ahead: 'Running if nothing new starts', unit: '', dp: 0 });
 
   async function load() {
     const asked = minutes + node;
@@ -46,7 +46,7 @@ export default async function (ctx) {
 
   function draw() {
     const all = data.nodes, on = node ? all.filter((n) => n.id === node) : all, sum = (k) => on.reduce((s, n) => s + n[k], 0);
-    patch(head, all.length, () => pageHead({ title: 'Statistics', meta: [`${plural(all.length, 'machine')} online`, 'live'] }));
+    patch(head, all.length, () => pageHead({ title: 'Statistics', meta: [`${plural(all.length, 'machine')} online`, 'Updates every 5 seconds'] }));
     patch(machines, [all.map((n) => [n.id, n.name, n.sandboxes]), node], () => segmented(
       [['', 'All', all.reduce((s, n) => s + n.sandboxes, 0)], ...all.map((n) => [n.id, n.name, n.sandboxes]),
         ...(node && !on.length ? [[node, 'Offline machine']] : [])], node, pick, 'Machine'));
@@ -63,18 +63,18 @@ export default async function (ctx) {
     cpu.set({ ...series('cpu', 'vcpuBooked'), max: sum('threads'), sub: who, hero: num(now.cpu, 1), of: `of ${num(sum('threads'))} threads`, facts: [
       ['Booked', `${num(now.vcpuBooked)} of ${num(sum('vcpuLent'))} vCPU`],
       ['Idle now', `${num(Math.max(sum('threads') - now.cpu, 0), 1)} threads`],
-      ['Used by spare work', `${num(sum('cpuSpare'), 1)} threads`],
+      ['Spare work', `${num(sum('cpuSpare'), 1)} threads`],
       [`Peak, ${last}`, `${num(peak('cpu'), 1)} threads`]] });
     mem.set({ ...series('memoryMiB', 'memoryBookedMiB', gib), max: gib(sum('memoryTotalMiB')), sub: who, hero: num(gib(now.memoryMiB), 1), of: `of ${num(gib(sum('memoryTotalMiB')))} GiB`, facts: [
       ['Booked', `${num(gib(now.memoryBookedMiB))} of ${num(gib(sum('memoryLentMiB')))} GiB`],
       ['Free now', `${num(gib(sum('memoryTotalMiB') - now.memoryMiB), 1)} GiB`],
-      ['Next to free up', next ? `${num(gib(ahead[0].memoryBookedMiB - next.memoryBookedMiB))} GiB at ${clock(next.t, far)}` : 'Not known'],
+      ['Next to free up', next ? `${num(gib(ahead[0].memoryBookedMiB - next.memoryBookedMiB))} GiB at ${clock(next.t, far)}` : 'None in range'],
       [`Peak, ${last}`, `${num(gib(peak('memoryMiB')), 1)} GiB`]] });
     boxes.set({ ...series('sandboxes'), max: 4, whole: true, sub: who, hero: num(now.sandboxes), of: 'running', facts: [
-      ['Waiting for room', num(data.waiting)],
-      ['Tasks now', num(now.tasks)],
+      ['Waiting (all machines)', num(data.waiting)],
+      ['Tasks running', num(now.tasks)],
       [`Started, ${last}`, num(data.started)],
-      [`Tasks, ${last}`, num(data.tasksStarted)]] });
+      [`Task starts, ${last}`, num(data.tasksStarted)]] });
 
     const open = !!below.querySelector('details[open]');
     patch(below, [all, data.points.at(-1)?.at, minutes, node], () => [
@@ -85,13 +85,13 @@ export default async function (ctx) {
         { label: 'vCPU booked', render: (n) => usage(n.vcpuBooked, n.vcpuLent, '', 'vCPU booked') },
         { label: 'Sandboxes', cls: 'num', render: (n) => num(n.sandboxes) },
         { label: 'Tasks', cls: 'num', render: (n) => num(n.tasks) },
-      ] }) }) : empty({ title: 'No machine is online', text: 'New numbers appear as soon as one connects.' }),
-      h('details.more', { open, style: { marginTop: '24px' } }, h('summary', icon('chevron', 'sm'), 'Show the history as a table'), table({ rows: [...pts].reverse(), cols: [
+      ] }) }) : empty({ title: 'No machines online', text: 'Usage appears when a machine connects.' }),
+      h('details.more', { open, style: { marginTop: '24px' } }, h('summary', icon('chevron', 'sm'), 'History table'), table({ rows: [...pts].reverse(), cols: [
         { label: 'Time', render: (p) => dateTime(p.t) },
-        { label: 'CPU, threads', cls: 'num', render: (p) => num(p.cpu, 1) },
+        { label: 'Threads in use', cls: 'num', render: (p) => num(p.cpu, 1) },
         { label: 'vCPU booked', cls: 'num', render: (p) => num(p.vcpuBooked) },
-        { label: 'Memory, GiB', cls: 'num', render: (p) => num(gib(p.memoryMiB), 1) },
-        { label: 'Memory booked, GiB', cls: 'num', render: (p) => num(gib(p.memoryBookedMiB)) },
+        { label: 'Memory in use (GiB)', cls: 'num', render: (p) => num(gib(p.memoryMiB), 1) },
+        { label: 'Memory booked (GiB)', cls: 'num', render: (p) => num(gib(p.memoryBookedMiB)) },
         { label: 'Sandboxes', cls: 'num', render: (p) => num(p.sandboxes, 1) },
         { label: 'Tasks', cls: 'num', render: (p) => num(p.tasks, 1) },
       ] }))]);
@@ -157,7 +157,7 @@ function timeline(title, color, { used, booked, ahead, unit, bookedUnit = unit, 
       let v, text;
       if (t > now) {
         v = d.ahead.findLast((p) => p[0] <= t)?.[1] ?? 0;
-        text = [h('b', `${val(v, bookedUnit)} ${booked ? 'booked' : 'running'}`), h('div.faint', `${clock(t, true)}, if nothing new starts`)];
+        text = [h('b', `${val(v, bookedUnit)} ${booked ? 'booked' : 'running'}`), h('div.faint', `${clock(t, true)} if nothing new starts`)];
       } else {
         const i = d.used.reduce((b, p, j) => (Math.abs(p[0] - t) < Math.abs(d.used[b][0] - t) ? j : b), 0);
         [t, v] = d.used[i];
@@ -169,7 +169,7 @@ function timeline(title, color, { used, booked, ahead, unit, bookedUnit = unit, 
     };
     svg.addEventListener('pointermove', (e) => { const b = svg.getBoundingClientRect(); show(x0 + ((e.clientX - b.left) * (W / b.width) - left) / (W - left - right) * (x1 - x0)); });
     svg.addEventListener('pointerleave', () => show(null));
-    plot.setAttribute('aria-label', `${title} over time: ${val(end[1])} now. Use the arrow keys to read other times.`);
+    plot.setAttribute('aria-label', `${title} over time: ${val(end[1])} now. Use the left and right arrows to check other times.`);
     plot.replaceChildren(svg, tip);
     if (mark != null) show(mark);
   }

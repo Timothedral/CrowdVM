@@ -240,7 +240,8 @@ crowdvm task --push . -- go test ./...
 crowdvm task --push . --memory 4 --cwd web -- "npm ci && npm test"
 ```
 
-Your tasks share one spare sandbox per Linux machine. The first task starts it.
+Your tasks share one spare sandbox per machine. The first task starts it.
+Tasks run on Linux and Windows machines. Windows requires `crowdvm-node` 0.1.11 or later.
 In our tests the first task took 4 to 13 seconds to start and later ones about
 0.1 seconds. `crowdvm list` shows it with the name "crowdvm tasks", and it ends
 about five minutes after the last task. While it exists, it costs the same
@@ -286,8 +287,9 @@ needs CPU and can be started again: test shards, compiling, rendering, compressi
 - Its RAM and disk count in full. When another sandbox waits for room that it takes, it
   ends at once and its disk is erased. `crowdvm run --spare` then exits with 125 and says so:
   start the job again. Copy results out as you go if losing them would hurt.
-- It has no snapshots, no GPU and no nested virtualization. Each Linux node runs one at a
-  time (Windows nodes none yet); a further one waits, or fails with `--fail-fast`.
+- It has no snapshots, no GPU and no nested virtualization. Each machine runs one spare
+  sandbox at a time. The next one waits or fails with `--fail-fast`.
+  On Windows, spare sandboxes require `crowdvm-node` 0.1.11 or later.
 - An ordinary sandbox gets its room with `--fail-fast` too, and `fitsNow` in `crowdvm limits`
   counts that room as free.
 - It costs the same credits as an ordinary one of its size.
