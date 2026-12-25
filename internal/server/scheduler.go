@@ -337,6 +337,10 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 				reasons = append(reasons, n.Name+": already runs a spare sandbox")
 				continue
 			}
+			if ll != nil && ll.CPU > spareMaxCPU {
+				reasons = append(reasons, n.Name+": no idle CPU for a spare sandbox")
+				continue
+			}
 			used.VCPU = 0 // it takes what the booked ones leave idle
 		}
 		if w := req.Without; w != nil && w.NodeID == id {

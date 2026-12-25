@@ -116,3 +116,28 @@ func TestSpareNeedsANodeThatKnowsIt(t *testing.T) {
 		t.Fatalf("spare sandbox on an old node: %s", r)
 	}
 }
+
+// A machine whose CPU is all in use gets no spare sandbox: it would not boot.
+func TestSpareNeedsIdleCPU(t *testing.T) {
+	env, n, create := spareEnv(t, servertest.NodeOptions{Spare: true})
+	load := func(cpu float64) {
+		n.SetLoad(&proto.HostLoad{CPUBusy: cpu, MemTotalMiB: 32768, MemAvailMiB: 30000})
+	}
+	load(1)
+	env.Eventually("no room for a spare sandbox", func() bool {
+		r := create("2c2g", map[string]any{"spare": true, "failFast": true})
+		if r.Status == 202 {
+			env.Do(env.AdminKey, "DELETE", "/api/v1/sandboxes/"+r.Str("sandbox.id"), nil, "X-Ascii-Confirm-Delete", r.Str("sandbox.id"))
+		}
+		return r.Status == 503
+	})
+	if r := putTask(env, env.AdminKey, 1, 1, nil); r.Status != 503 {
+		t.Fatalf("a task: %s", r)
+	}
+	if r := create("2c2g", map[string]any{"failFast": true}); r.Status != 202 {
+		t.Fatalf("an ordinary sandbox: %s", r)
+	}
+	waits := create("2c2g", map[string]any{"spare": true}).Str("sandbox.id")
+	load(0.1)
+	env.WaitState(env.AdminKey, waits, "ready")
+}

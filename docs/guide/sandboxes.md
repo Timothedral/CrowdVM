@@ -281,6 +281,8 @@ needs CPU and can be started again: test shards, compiling, rendering, compressi
   whole CPU, it gets only a small part (7 to 16 % when measured), for as long as that lasts. A busy neighbour
   notices it a little: a compile job took about 10 % longer next to a spare sandbox of the
   same size, and more than 50 % longer next to an ordinary one.
+- It starts only on a node with at least a fifth of its CPU idle. Until there is one it
+  waits, or fails with `--fail-fast`.
 - Its RAM and disk count in full. When another sandbox waits for room that it takes, it
   ends at once and its disk is erased. `crowdvm run --spare` then exits with 125 and says so:
   start the job again. Copy results out as you go if losing them would hurt.

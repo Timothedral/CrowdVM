@@ -16,6 +16,10 @@ import (
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
+// spareMaxCPU: with less idle CPU than this leaves, a spare sandbox gets too
+// little to boot in time. What spare sandboxes use themselves does not count.
+const spareMaxCPU = 0.8
+
 const (
 	spareEndedReason = "spare_ended"
 	spareEndedMsg    = "The machine was needed for another sandbox, so this spare sandbox ended. Its disk is gone; the job can be started again."
