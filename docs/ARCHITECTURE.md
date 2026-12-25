@@ -278,6 +278,13 @@ per-command cgroups under the delegated transient unit
   CPU time out of the load it reports, and the CPU pressure too, or it would look hot
   (`node/spare.go`).
 
+* **Tasks** (`server/tasks.go`, `cli/task.go`): `crowdvm task` gets a place, some RAM and a
+  folder, in a spare sandbox of its user (`extra.tasks`), made when none has room. The CLI
+  keeps the place, runs the command with the RAM as its cgroup's `memory.max`
+  (`memoryMiB` of `POST /commands`), and starts over when the place is lost or the RAM was
+  too little. A place is free again once the guest confirmed that the command, started
+  under the task's id, is dead. Places are in memory; after a restart the clients name theirs.
+
 * **Huge pages.** QEMU asks the kernel for huge pages for all guest RAM (nearly all
   of it gets them, also after free-page reporting). The guest agent turns
   them on for all programs in the guest (Ubuntu: only those that ask), at every
