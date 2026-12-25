@@ -10,11 +10,16 @@ package server
 //	PUT    /tasks/{taskId}   get a place; again: keep it
 //	DELETE /tasks/{taskId}   give it back
 //
+// A place stays taken until the sandbox confirms that its command is dead, so
+// that no two tasks get the same folder or RAM.
+//
 // Places are kept in memory only. After a restart of the server the clients
-// name theirs when they next keep it; until then its RAM looks free.
+// name theirs when they next keep it; the sandboxes from before get no new
+// tasks until then (taskLearn).
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -26,8 +31,9 @@ import (
 )
 
 const (
-	taskReserveGiB = 1 // of the sandbox's RAM, for its system
-	maxTaskGiB     = 7 // what the largest of taskSizes leaves
+	taskLearn      = time.Minute // twice what clients take to keep their place (cli: taskKeep)
+	taskReserveGiB = 1           // of the sandbox's RAM, for its system
+	maxTaskGiB     = 7           // what the largest of taskSizes leaves
 	tasksDir       = "/home/user/tasks/"
 )
 
@@ -47,19 +53,21 @@ var (
 type taskPlace struct {
 	owner, sandbox, dir string
 	gib                 int
-	until               time.Time
+	until               time.Time // then it ends, or its command is stopped again
+	ending              bool      // over; its command may still run
 }
 
 type taskPlaces struct {
 	giving sync.Mutex // one at a time: the next one sees the sandbox made for this one
 	mu     sync.Mutex
 	m      map[string]taskPlace // by task id
+	gone   map[string]time.Time // ids that ended: a late request must not bring them back
 	since  time.Time            // when this server started
 }
 
 func init() {
 	RegisterFeature("tasks", func(s *Server) error {
-		s.places.m, s.places.since = map[string]taskPlace{}, time.Now()
+		s.places.m, s.places.gone, s.places.since = map[string]taskPlace{}, map[string]time.Time{}, time.Now()
 		s.API("PUT /tasks/{taskId}", "sandbox.create", s.handlePutTask)
 		s.API("DELETE /tasks/{taskId}", "sandbox.create", s.handleDeleteTask)
 		return nil
@@ -67,6 +75,8 @@ func init() {
 }
 
 var errTaskLost = Err(410, "task_lost", "The task lost its place: the machine was needed for another sandbox, or it is gone. Start the task again.")
+
+var errTaskKey = Err(403, "api_key_action_forbidden", "This key is limited to some sandboxes, and tasks share one.")
 
 func (s *Server) handlePutTask(c *Ctx) error {
 	id := c.Param("taskId")
@@ -87,72 +97,135 @@ func (s *Server) handlePutTask(c *Ctx) error {
 	case req.MemoryGB < 1 || req.MemoryGB > maxTaskGiB:
 		return Err(400, "invalid_memory", fmt.Sprintf("memoryGB must be 1 to %d.", maxTaskGiB))
 	case c.P.Key != nil && c.P.Key.Restricted():
-		return Err(403, "api_key_action_forbidden", "This key is limited to some sandboxes, and tasks share one.")
+		return errTaskKey
 	}
 	org, err := c.Scope(req.Org)
 	if err != nil {
 		return err
 	}
+	c.R.Header.Del("Idempotency-Key") // the task id is one; createSandbox would take it for its own
 	u, t := c.P.User, &s.places
 	t.mu.Lock()
 	p, ok := t.m[id]
+	_, gone := t.gone[id]
 	t.mu.Unlock()
 	switch {
 	case ok && p.owner != u.ID:
 		return errNotFound("Task")
+	case gone:
+		return errTaskLost
 	case !ok && req.SandboxID != "":
-		// Known only if it is from before a restart of this server. Else its
-		// time was over, and its command was ended.
-		if _, dirs := s.tasksIn(req.SandboxID); time.Since(t.since) > taskKeep || slices.Contains(dirs, req.Directory) {
+		// Known only if it is from before a restart of this server.
+		if p, ok = s.relearnTask(u, id, taskPlace{owner: u.ID, sandbox: req.SandboxID, dir: req.Directory, gib: req.MemoryGB}); !ok {
 			return errTaskLost
 		}
-		p = taskPlace{owner: u.ID, sandbox: req.SandboxID, dir: req.Directory, gib: req.MemoryGB}
 	case !ok:
 		if p, err = s.giveTaskPlace(c, u, org, id, req.Key, req.MemoryGB); err != nil {
 			return err
 		}
 	}
 	sb, err := s.SandboxByID(p.sandbox)
-	if err != nil || sb.OwnerID != u.ID || !takesTasks(sb) {
+	if err != nil || !takesTasks(sb) {
 		return errTaskLost
 	}
-	p.until = time.Now().Add(taskKeep)
+	if err := s.authorizeSandbox(c.P, sb, "sandbox.create", true); err != nil {
+		return err
+	}
 	t.mu.Lock()
-	t.m[id] = p
+	p, ok = t.m[id] // it may have ended meanwhile
+	if ok = ok && !p.ending; ok {
+		p.until = time.Now().Add(taskKeep)
+		t.m[id] = p
+	}
 	t.mu.Unlock()
+	if !ok {
+		return errTaskLost
+	}
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET archive_after=? WHERE id=? AND archive_after IS NOT NULL`, p.until.UnixMilli(), sb.ID)
 	return c.OK(200, "task", map[string]any{"task": map[string]any{"id": id, "sandboxId": sb.ID, "directory": p.dir, "memoryGB": p.gib}})
 }
 
 func (s *Server) handleDeleteTask(c *Ctx) error {
 	id := c.Param("taskId")
-	s.places.mu.Lock()
-	p, ok := s.places.m[id]
-	ok = ok && p.owner == c.P.User.ID
-	if ok {
-		delete(s.places.m, id)
+	if !taskIDRe.MatchString(id) {
+		return Err(400, "invalid_task", "A task id is 16 to 64 hex digits.")
 	}
-	s.places.mu.Unlock()
-	if ok {
-		s.Go(func(ctx context.Context) { s.killTask(ctx, id, p) })
+	if c.P.Key != nil && c.P.Key.Restricted() {
+		return errTaskKey
 	}
+	t := &s.places
+	t.mu.Lock()
+	p, ok := t.m[id]
+	t.mu.Unlock()
+	if ok {
+		if p.owner != c.P.User.ID {
+			return errNotFound("Task")
+		}
+		if sb, err := s.SandboxByID(p.sandbox); err == nil {
+			if err := s.authorizeSandbox(c.P, sb, "sandbox.create", true); err != nil {
+				return err
+			}
+		}
+	}
+	t.mu.Lock()
+	t.gone[id] = time.Now()
+	t.mu.Unlock()
+	// Done before the answer, so that the next task gets the same folder.
+	s.endTask(context.WithoutCancel(c.R.Context()), id)
 	return c.OK(200, "task.deleted", map[string]any{"id": id})
 }
 
-// killTask ends what a task left running: its client is gone, or it started
-// something in the background.
-func (s *Server) killTask(ctx context.Context, id string, p taskPlace) {
+// endTask stops what a task left running (its client is gone, or it started
+// something in the background) and frees its place. While that fails the place
+// stays taken, and reapTasks tries again.
+func (s *Server) endTask(ctx context.Context, id string) {
+	const limit = 10 * time.Second
+	t := &s.places
+	t.mu.Lock()
+	p, ok := t.m[id]
+	if ok {
+		p.ending, p.until = true, time.Now().Add(2*limit)
+		t.m[id] = p
+		t.gone[id] = time.Now()
+	}
+	t.mu.Unlock()
+	if !ok {
+		return
+	}
+	if sb, err := s.SandboxByID(p.sandbox); err == nil && takesTasks(sb) {
+		conn, err := s.NodeForSandbox(sb)
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		err = conn.Do(ctx, "DELETE", "/v1/vms/"+sb.ID+"/guest/commands/start-"+id, nil, nil)
+		if ne := (*NodeError)(nil); err != nil && !(errors.As(err, &ne) && ne.Status == 404) { // 404: it never started
+			return
+		}
+	}
+	t.mu.Lock()
+	delete(t.m, id)
+	t.mu.Unlock()
+}
+
+// relearnTask takes a place back that a client had before this server started.
+func (s *Server) relearnTask(u *User, id string, p taskPlace) (taskPlace, bool) {
+	s.places.giving.Lock()
+	defer s.places.giving.Unlock()
 	sb, err := s.SandboxByID(p.sandbox)
-	if err != nil || !sb.Usable() {
-		return
+	if err != nil || sb.OwnerID != u.ID || !takesTasks(sb) || time.Since(s.places.since) > taskKeep {
+		return p, false // its time was over, and its command was stopped
 	}
-	conn, err := s.NodeForSandbox(sb)
-	if err != nil {
-		return
+	free, dirs := s.taskRoom(sb)
+	p.until = time.Now().Add(taskKeep)
+	s.places.mu.Lock()
+	defer s.places.mu.Unlock()
+	if _, gone := s.places.gone[id]; gone || p.dir == "" || free < p.gib || slices.Contains(dirs, p.dir) {
+		return p, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	_ = conn.Do(ctx, "DELETE", "/v1/vms/"+sb.ID+"/guest/commands/start-"+id, nil, nil)
+	s.places.m[id] = p
+	return p, true
 }
 
 func isTaskSandbox(sb *Sandbox) bool { return sb.Extra["tasks"] == true }
@@ -161,23 +234,33 @@ func takesTasks(sb *Sandbox) bool {
 	return isTaskSandbox(sb) && sb.DeletedAt == nil && slices.Contains([]string{api.StateProvisioning, api.StateProvisioned, api.StateReady, api.StateIdle, api.StateRunning}, sb.State)
 }
 
-// tasksIn is the RAM of the tasks in a sandbox and their folders.
-func (s *Server) tasksIn(sandbox string) (gib int, dirs []string) {
+// taskRoom is the RAM that a sandbox has left for tasks, and the folders in use.
+func (s *Server) taskRoom(sb *Sandbox) (gib int, dirs []string) {
+	spec, _ := api.SizeByName(sb.Size)
+	gib = spec.MemoryMiB/1024 - taskReserveGiB
 	s.places.mu.Lock()
 	defer s.places.mu.Unlock()
 	for _, p := range s.places.m {
-		if p.sandbox == sandbox {
-			gib += p.gib
+		if p.sandbox == sb.ID {
+			gib -= p.gib
 			dirs = append(dirs, p.dir)
 		}
 	}
 	return gib, dirs
 }
 
+// tasksKnown: after a restart it takes a moment to learn what runs in sb.
+func (s *Server) tasksKnown(sb *Sandbox) bool {
+	return time.Since(s.places.since) > taskLearn || sb.CreatedAt.After(s.places.since)
+}
+
 // withoutTasks: sb is there for tasks and has none.
 func (s *Server) withoutTasks(sb *Sandbox) bool {
-	gib, _ := s.tasksIn(sb.ID)
-	return isTaskSandbox(sb) && gib == 0
+	if !isTaskSandbox(sb) || !s.tasksKnown(sb) {
+		return false
+	}
+	_, dirs := s.taskRoom(sb)
+	return len(dirs) == 0
 }
 
 func (s *Server) giveTaskPlace(c *Ctx, u *User, org *Org, id, key string, gib int) (taskPlace, error) {
@@ -191,13 +274,14 @@ func (s *Server) giveTaskPlace(c *Ctx, u *User, org *Org, id, key string, gib in
 	}
 	sandbox, most, dirs := "", 0, []string(nil)
 	for _, sb := range s.taskSandboxes(`owner_id=? AND COALESCE(org_id,'')=? AND `+liveStates, u.ID, orgID(org)) {
-		spec, _ := api.SizeByName(sb.Size)
-		used, in := s.tasksIn(sb.ID)
-		if free := spec.MemoryMiB/1024 - taskReserveGiB - used; takesTasks(sb) && free >= gib && free > most {
+		if free, in := s.taskRoom(sb); takesTasks(sb) && s.tasksKnown(sb) && free >= gib && free > most {
 			sandbox, most, dirs = sb.ID, free, in
 		}
 	}
 	if sandbox == "" {
+		if err := s.mayStart(u, org); err != nil {
+			return p, err // before another sandbox ends for it
+		}
 		size, err := s.taskSize(u, org, gib)
 		if err != nil {
 			return p, err
@@ -225,9 +309,24 @@ func (s *Server) giveTaskPlace(c *Ctx, u *User, org *Org, id, key string, gib in
 		}
 	}
 	s.places.mu.Lock()
+	defer s.places.mu.Unlock()
+	if _, gone := s.places.gone[id]; gone {
+		return p, errTaskLost // its client gave up
+	}
 	s.places.m[id] = p
-	s.places.mu.Unlock()
 	return p, nil
+}
+
+// mayStart: the limits of u and org allow one more sandbox.
+func (s *Server) mayStart(u *User, org *Org) error {
+	defer s.lockLimits()()
+	if err := s.checkCredits(u, org); err != nil {
+		return err
+	}
+	if err := s.checkConcurrent(u, org, 1); err != nil {
+		return err
+	}
+	return s.checkStarts(walletOf(u, org), 1)
 }
 
 // taskSize is the size of a new sandbox for a task that needs gib of RAM. If
@@ -286,17 +385,22 @@ func (s *Server) taskSandboxes(where string, args ...any) (out []*Sandbox) {
 // reapTasks takes the places of clients that are gone, and removes the
 // sandboxes that ended: they hold nothing.
 func (s *Server) reapTasks() {
-	now, late := time.Now(), map[string]taskPlace{}
+	now := time.Now()
+	var late []string
 	s.places.mu.Lock()
 	for id, p := range s.places.m {
 		if now.After(p.until) {
-			late[id] = p
-			delete(s.places.m, id)
+			late = append(late, id)
+		}
+	}
+	for id, at := range s.places.gone {
+		if _, ending := s.places.m[id]; !ending && now.Sub(at) > taskKeep {
+			delete(s.places.gone, id)
 		}
 	}
 	s.places.mu.Unlock()
-	for id, p := range late {
-		s.Go(func(ctx context.Context) { s.killTask(ctx, id, p) })
+	for _, id := range late {
+		s.Go(func(ctx context.Context) { s.endTask(ctx, id) })
 	}
 	for _, sb := range s.taskSandboxes(`state IN ('archived','cancelled','error') AND updated_at>?`, store.Now()-24*time.Hour.Milliseconds()) {
 		if _, err := s.DeleteSandbox(sb, "tasks_ended"); err != nil {

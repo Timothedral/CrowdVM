@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,8 +97,14 @@ func TestTasksOfTwoUsers(t *testing.T) {
 	if r := putTask(env, other, 1, 1, nil); r.Status != 404 {
 		t.Fatalf("another user's task id: %s", r)
 	}
-	if r := env.Do(other, "DELETE", "/api/v1/tasks/"+taskID(1), nil); r.Status != 200 {
-		t.Fatal(r)
+	if r := env.Do(other, "DELETE", "/api/v1/tasks/"+taskID(1), nil); r.Status != 404 {
+		t.Fatalf("ended another user's task: %s", r)
+	}
+	limited := env.Do(env.Session(env.Admin), "POST", "/api/v1/api-keys/scoped", map[string]any{"name": "limited", "actions": []string{"sandbox.create"}, "sandboxIds": []string{a}, "ttl": "1d"}).Str("secret")
+	for _, m := range []string{"PUT", "DELETE"} {
+		if r := env.Do(limited, m, "/api/v1/tasks/"+taskID(1), map[string]any{"memoryGB": 1}); r.Status != 403 {
+			t.Fatalf("%s with a key limited to a sandbox: %s", m, r)
+		}
 	}
 	if r := putTask(env, other, 2, 1, nil); r.Status != 503 {
 		t.Fatalf("another user freed the place: %s", r)
@@ -142,5 +149,105 @@ func TestTaskPlacesEnd(t *testing.T) {
 	env.S.Reap()
 	if r := putTask(env, env.AdminKey, 1, 1, again); r.Status != 410 {
 		t.Fatalf("its time was over: %s", r)
+	}
+}
+
+// A place stays taken until its command is dead, and never comes back after.
+func TestTaskPlaceIsFreeOnceItsCommandIsDead(t *testing.T) {
+	var kills atomic.Int32
+	var broken atomic.Bool
+	broken.Store(true)
+	env, _, _ := spareEnv(t, servertest.NodeOptions{Spare: true, Guest: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/commands/start-") {
+			kills.Add(1)
+			if broken.Load() {
+				w.WriteHeader(500)
+			}
+		}
+		w.Write([]byte(`{"ok":true}`))
+	})})
+	r := putTask(env, env.AdminKey, 1, 7, nil)
+	id := r.Str("task.sandboxId")
+	env.WaitState(env.AdminKey, id, "ready")
+	env.Do(env.AdminKey, "DELETE", "/api/v1/tasks/"+taskID(1), nil)
+	if r := putTask(env, env.AdminKey, 2, 1, nil); r.Status != 503 || kills.Load() == 0 {
+		t.Fatalf("got the RAM of a command that may still run (%d kills): %s", kills.Load(), r)
+	}
+	for _, more := range []map[string]any{nil, {"sandboxId": id, "directory": r.Str("task.directory")}} {
+		if r := putTask(env, env.AdminKey, 1, 7, more); r.Status != 410 {
+			t.Fatalf("a late request brought the place back: %s", r)
+		}
+	}
+	broken.Store(false)
+	env.S.ExpireTasks()
+	env.S.Reap()
+	env.Eventually("the place is free", func() bool { return putTask(env, env.AdminKey, 2, 7, nil).Status == 200 })
+	if r := putTask(env, env.AdminKey, 1, 7, nil); r.Status != 410 {
+		t.Fatalf("a late request after the end: %s", r)
+	}
+}
+
+// A restarted server gives no RAM away that tasks from before may use.
+func TestTasksAfterARestart(t *testing.T) {
+	env, _, _ := spareEnv(t, servertest.NodeOptions{Spare: true})
+	_, other := env.NewUser("other", false)
+	r := putTask(env, env.AdminKey, 1, 5, nil)
+	id := r.Str("task.sandboxId")
+	env.WaitState(env.AdminKey, id, "ready")
+	env.S.ForgetTasks(0)
+	for _, key := range []string{env.AdminKey, other} {
+		if r := putTask(env, key, 2, 5, nil); r.Status != 503 {
+			t.Fatalf("a new task before the old ones are known: %s", r)
+		}
+	}
+	at := func(n int) map[string]any {
+		return map[string]any{"sandboxId": id, "directory": "/home/user/tasks/" + taskID(n)}
+	}
+	if r := putTask(env, env.AdminKey, 1, 5, at(1)); r.Status != 200 {
+		t.Fatalf("keep after the restart: %s", r)
+	}
+	if r := putTask(env, env.AdminKey, 3, 5, at(3)); r.Status != 410 {
+		t.Fatalf("more RAM than the sandbox has: %s", r)
+	}
+	if r := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.state") != "ready" {
+		t.Fatalf("ended although it may have tasks: %s", r)
+	}
+	env.S.ForgetTasks(2 * time.Minute)
+	if r := putTask(env, env.AdminKey, 2, 5, nil); r.Str("task.sandboxId") != id {
+		t.Fatalf("nobody came back for it: %s", r)
+	}
+}
+
+// Who may not start a sandbox ends nobody else's.
+func TestTasksKeepTheLimits(t *testing.T) {
+	env := servertest.New(t, func(c *server.Config) { c.EnforceCredits = true })
+	env.StartNode(servertest.NodeOptions{Spare: true})
+	_, other := env.NewUser("other", false)
+	a := putTask(env, env.AdminKey, 1, 1, nil).Str("task.sandboxId")
+	env.WaitState(env.AdminKey, a, "ready")
+	env.Do(env.AdminKey, "DELETE", "/api/v1/tasks/"+taskID(1), nil)
+	if r := env.Do(env.AdminKey, "POST", "/api/v1/admin/credits", map[string]any{"user": "other", "amount": -100000}); r.Status/100 != 2 {
+		t.Fatal(r)
+	}
+	if r := putTask(env, other, 2, 1, nil); r.Status != 402 {
+		t.Fatalf("a task without credits: %s", r)
+	}
+	if r := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+a, nil); r.Str("sandbox.state") != "ready" {
+		t.Fatalf("ended for a user without credits: %s", r)
+	}
+}
+
+// Idempotency-Key is for POST /sandboxes; a task has its id.
+func TestTaskIgnoresIdempotencyKey(t *testing.T) {
+	env := servertest.New(t)
+	for i := range 2 {
+		env.StartNode(servertest.NodeOptions{Name: fmt.Sprint("n", i), Spare: true})
+	}
+	body := map[string]any{"memoryGB": 7}
+	a := env.Do(env.AdminKey, "PUT", "/api/v1/tasks/"+taskID(1), body, "Idempotency-Key", "k")
+	b := env.Do(env.AdminKey, "PUT", "/api/v1/tasks/"+taskID(2), body, "Idempotency-Key", "k")
+	if a.Status != 200 || b.Status != 200 || a.Str("task.sandboxId") == b.Str("task.sandboxId") {
+		t.Fatalf("two tasks with one key: %s\n%s", a, b)
 	}
 }

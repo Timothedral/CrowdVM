@@ -233,6 +233,9 @@ func (a *App) taskPlace(ctx context.Context, c *client.Client, id string, req cl
 		if e, ok := client.AsError(err); ok && e.Status == 404 {
 			return nil, &client.Error{Code: "not_supported", Message: "this server is too old for tasks; update it or use crowdvm run --spare"}
 		}
+		if client.IsCode(err, "task_lost") {
+			return nil, errTaskLost // the sandbox ended just now
+		}
 		if !client.IsCode(err, "no_ready_machine") || failFast || time.Since(start) > taskWait {
 			return p, err
 		}
