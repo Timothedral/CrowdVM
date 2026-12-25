@@ -119,7 +119,7 @@ func TestR7aAuthzEveryRoute(t *testing.T) {
 	// Join tokens and nodes are the (admin) operator's; the attackers must
 	// not reach those either.
 	tokenID := must(env.Do(env.AdminKey, "POST", "/api/v1/join-tokens", map[string]any{"name": "r7a"}), "join token").Str("id")
-	node := env.StartNode(servertest.NodeOptions{})
+	node := env.StartNode(servertest.NodeOptions{Spare: true})
 	orgID := must(env.Do(vk, "POST", "/api/v1/orgs", map[string]any{"name": "r7avorg"}), "org").Str("org.id")
 	inviteID := must(env.Do(vk, "POST", "/api/v1/orgs/r7avorg/invites", map[string]any{"email": "x@example.test"}), "invite").Str("invite.id")
 	sb := createSandbox(t, env, vk, nil)
@@ -154,7 +154,9 @@ func TestR7aAuthzEveryRoute(t *testing.T) {
 	code := must(env.Do(vk, "POST", "/api/v1/orgs/r7avorg/invites", map[string]any{"role": "member"}), "invite m").Str("code")
 	must(env.Do(atkM, "POST", "/api/v1/org-invites/accept", map[string]any{"code": code}), "accept")
 
+	must(putTask(env, vk, 1, 1, nil), "task")
 	params := map[string]string{
+		"taskId":    taskID(1),
 		"sandboxId": sb, "snapshotId": snapID, "name": "r7avimg", "shareId": shareID, "environmentId": envID,
 		"key": "R7AKEY", "webhookId": whID, "apiKeyId": keyID, "tokenId": tokenID, "nodeId": node.ID, "org": orgID,
 		"inviteId": inviteID, "userId": vic.ID, "wallet": vic.ID, "processId": procID, "port": "8080",
