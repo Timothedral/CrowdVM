@@ -241,7 +241,7 @@ crowdvm task --push . --memory 4 --cwd web -- "npm ci && npm test"
 ```
 
 Your tasks share one spare sandbox per Linux machine. The first task starts it.
-In our test the first task took about 13 seconds to start and later ones about
+In our tests the first task took 4 to 13 seconds to start and later ones about
 0.1 seconds. `crowdvm list` shows it with the name "crowdvm tasks", and it ends
 about five minutes after the last task. While it exists, it costs the same
 credits as an ordinary sandbox of its size.
