@@ -271,6 +271,9 @@ type CommandRequest struct {
 	// StartKey (detached) names this start: a second request with the same
 	// key gets the command of the first. Guests up to 0.1.4 ignore it.
 	StartKey string `json:"startKey,omitempty"`
+	// MemoryMiB: the command and its children are killed when they use more
+	// RAM (0: no limit but the sandbox's). Guests before 0.1.10 ignore it.
+	MemoryMiB int `json:"memoryMiB,omitempty"`
 	// StartWithin is how long StartCommand tries (default: a minute).
 	StartWithin time.Duration `json:"-"`
 }

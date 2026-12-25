@@ -7,6 +7,7 @@ package server
 // starts one must be able to start it again. One per node.
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -43,20 +44,29 @@ func (s *Server) sparesOn(nodeID string) []*Sandbox {
 
 // endSpareFor ends the spare sandbox that keeps req from starting, if there is
 // one, and reports whether that makes room. The one that ends already comes
-// first, else the newest: it loses least.
+// first, then one that waits for tasks, else the newest: it loses least. For
+// another spare sandbox only one that waits for tasks ends.
 func (s *Server) endSpareFor(req schedReq) bool {
-	if req.Placement.Spare {
-		return false
-	}
 	var spares []*Sandbox
 	for id := range s.nodes.online() {
 		spares = append(spares, s.sparesOn(id)...)
 	}
-	slices.SortFunc(spares, func(a, b *Sandbox) int {
-		if x, y := a.State == api.StateArchiving, b.State == api.StateArchiving; x != y {
-			return map[bool]int{true: -1, false: 1}[x]
+	rank := map[string]int{}
+	spares = slices.DeleteFunc(spares, func(sb *Sandbox) bool {
+		unused := s.withoutTasks(sb)
+		switch {
+		case req.Placement.Spare && !unused:
+			return true
+		case sb.State == api.StateArchiving:
+		case unused:
+			rank[sb.ID] = 1
+		default:
+			rank[sb.ID] = 2
 		}
-		return b.CreatedAt.Compare(a.CreatedAt)
+		return false
+	})
+	slices.SortFunc(spares, func(a, b *Sandbox) int {
+		return cmp.Or(rank[a.ID]-rank[b.ID], b.CreatedAt.Compare(a.CreatedAt))
 	})
 	for _, sb := range spares {
 		req.Without, req.Only = sb, sb.NodeID
@@ -71,7 +81,9 @@ func (s *Server) endSpareFor(req schedReq) bool {
 				s.Log.Warn("end spare sandbox", "sandbox", sb.ID, "err", err)
 				return false
 			}
-			s.notifySandbox(sb, "spare_ended", "info", 0, "Spare sandbox ended", spareEndedMsg)
+			if !isTaskSandbox(sb) { // tasks start again by themselves
+				s.notifySandbox(sb, "spare_ended", "info", 0, "Spare sandbox ended", spareEndedMsg)
+			}
 		}
 		return true
 	}

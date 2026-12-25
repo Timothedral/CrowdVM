@@ -821,103 +821,113 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 			return Err(400, "invalid_json", "Request body must be valid JSON: "+err.Error())
 		}
 	}
+	resp, err := s.createSandbox(c, &req, raw)
+	if resp == nil || err != nil {
+		return err
+	}
+	return c.OK(202, "sandbox.created", resp)
+}
+
+// createSandbox makes the sandboxes of req and returns the answer (nil: it
+// was sent already). raw is req as it came, for the idempotency key.
+func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (map[string]any, error) {
 	orgRef := req.Org
 	if orgRef == "" {
 		orgRef = req.TeamID
 	}
 	org, err := c.Scope(orgRef)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	u := c.P.User
 	// Validation.
 	if err := validateTTL(&req.TTLSeconds); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateLabels(req.Labels); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateEnv(req.Env); err != nil {
-		return err
+		return nil, err
 	}
 	if err := req.Placement.validate(); err != nil {
-		return err
+		return nil, err
 	}
 	if req.Spare {
 		if req.Placement.GPU || req.Nested || req.Placement.Nested || req.Snapshots.Value {
-			return Err(400, "invalid_spare", "A spare sandbox has no GPU, no nested virtualization and no snapshots.")
+			return nil, Err(400, "invalid_spare", "A spare sandbox has no GPU, no nested virtualization and no snapshots.")
 		}
 		req.Placement.Spare, req.Snapshots = true, OptBool{Set: true}
 	}
 	files, err := validateFiles(req.Files)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if req.SetupScript != nil && len(*req.SetupScript) > 65536 {
-		return Err(400, "invalid_setup_script", "setupScript can be at most 64KB.")
+		return nil, Err(400, "invalid_setup_script", "setupScript can be at most 64KB.")
 	}
 	if req.Type != "" {
 		if _, ok := api.SizeByName(req.Type); !ok {
-			return Err(400, "invalid_type", api.InvalidTypeMsg)
+			return nil, Err(400, "invalid_type", api.InvalidTypeMsg)
 		}
 	}
 	if req.Visibility != "" && req.Visibility != "shared" && req.Visibility != "private" {
-		return Err(400, "invalid_visibility", "visibility must be shared or private.")
+		return nil, Err(400, "invalid_visibility", "visibility must be shared or private.")
 	}
 	if req.Visibility == "shared" && org == nil {
-		return Err(400, "not_org_sandbox", "A personal sandbox is always private.")
+		return nil, Err(400, "not_org_sandbox", "A personal sandbox is always private.")
 	}
 	if req.Count == 0 {
 		req.Count = 1
 	}
 	if req.Count < 1 || req.Count > 1000 {
-		return Err(400, "invalid_count", "count must be 1 to 1000.")
+		return nil, Err(400, "invalid_count", "count must be 1 to 1000.")
 	}
 	if req.Count > 1 && req.From == "" {
-		return Err(400, "count_requires_from", "count needs from (a saved snapshot).")
+		return nil, Err(400, "count_requires_from", "count needs from (a saved snapshot).")
 	}
 	if req.Count > 1 && req.FailFast {
-		return Err(400, "count_with_fail_fast", "count and failFast cannot be combined.")
+		return nil, Err(400, "count_with_fail_fast", "count and failFast cannot be combined.")
 	}
 	if len(req.HostedPorts) > 0 && req.Count > 1 {
-		return Err(400, "count_with_hosted_ports", "count and hostedPorts cannot be combined.")
+		return nil, Err(400, "count_with_hosted_ports", "count and hostedPorts cannot be combined.")
 	}
 	if len(req.HostedPorts) > 0 && req.FailFast {
-		return Err(400, "fail_fast_with_hosted_ports", "failFast and hostedPorts cannot be combined.")
+		return nil, Err(400, "fail_fast_with_hosted_ports", "failFast and hostedPorts cannot be combined.")
 	}
 	if len(req.HostedPorts) > 50 {
-		return Err(400, "invalid_hosted_ports", "At most 50 hosted ports.")
+		return nil, Err(400, "invalid_hosted_ports", "At most 50 hosted ports.")
 	}
 	if err := checkHostedPorts(req.HostedPorts); err != nil {
-		return err
+		return nil, err
 	}
 	if req.Name != "" {
 		if req.Name, err = validName(req.Name); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	var fleet *FleetScope
 	if len(req.Fleet) > 0 && string(req.Fleet) != "null" {
 		if !canManageKeys(c.P) {
-			return Err(403, "api_key_action_forbidden", "Giving a sandbox a fleet key needs a browser/CLI session or an admin key.")
+			return nil, Err(403, "api_key_action_forbidden", "Giving a sandbox a fleet key needs a browser/CLI session or an admin key.")
 		}
 		if !s.scopedKeysEnabled() {
-			return Err(503, "api_key_creation_disabled", "An administrator turned API key creation off on this server.")
+			return nil, Err(503, "api_key_creation_disabled", "An administrator turned API key creation off on this server.")
 		}
 		var fr fleetRequest
 		dec := json.NewDecoder(bytes.NewReader(req.Fleet))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&fr); err != nil {
 			if strings.Contains(err.Error(), "unknown field") {
-				return Err(400, "unknown_field", "Request has an unknown field in fleet: "+strings.TrimPrefix(err.Error(), "json: "))
+				return nil, Err(400, "unknown_field", "Request has an unknown field in fleet: "+strings.TrimPrefix(err.Error(), "json: "))
 			}
-			return Err(400, "invalid_json", "Request body must be valid JSON: "+err.Error())
+			return nil, Err(400, "invalid_json", "Request body must be valid JSON: "+err.Error())
 		}
 		if fleet, err = fr.scope(); err != nil {
-			return err
+			return nil, err
 		}
 		if !covers(c.P, fleetKeyActions(), nil, nil, fleet.ExpiresAt) {
-			return Err(403, "api_key_scope_exceeded", "A fleet key cannot have more actions or a later expiry than the key that creates it.")
+			return nil, Err(403, "api_key_scope_exceeded", "A fleet key cannot have more actions or a later expiry than the key that creates it.")
 		}
 	}
 
@@ -925,17 +935,17 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	var src *sourceSnap
 	if req.From != "" {
 		if c.P.Key != nil && !c.P.Key.Allows("snapshot.read") {
-			return Err(403, "api_key_action_forbidden", "Creating from a saved snapshot needs snapshot.read.")
+			return nil, Err(403, "api_key_action_forbidden", "Creating from a saved snapshot needs snapshot.read.")
 		}
 		src, err = s.resolveFrom(u, req.From, org)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// A restricted key deploys only saved snapshots of sandboxes it may
 		// reach (a share code is its own grant).
 		if src.Kind == "saved" && c.P.Key != nil && c.P.Key.Restricted() {
 			if sb, err := s.SandboxByID(src.SourceSandboxID); err != nil || !c.P.Key.AllowsSandbox(sb, "snapshot.read") {
-				return Err(404, "snapshot_not_found", "No saved snapshot or share code "+req.From+".")
+				return nil, Err(404, "snapshot_not_found", "No saved snapshot or share code "+req.From+".")
 			}
 		}
 	}
@@ -955,30 +965,30 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	if k := c.P.Key; k != nil && k.Fleet != nil {
 		// Its sandboxes get no environment: no secrets, logins or key.
 		if req.Environment != "" {
-			return Err(403, "fleet_environment_forbidden", "A fleet key cannot pick an environment: its sandboxes start without one.")
+			return nil, Err(403, "fleet_environment_forbidden", "A fleet key cannot pick an environment: its sandboxes start without one.")
 		}
 		noEnv = true
 	}
 	if fleet != nil && noEnv {
-		return Err(400, "fleet_without_key", "A sandbox without its environment gets no CROWDVM_API_KEY, so it cannot carry a fleet key.")
+		return nil, Err(400, "fleet_without_key", "A sandbox without its environment gets no CROWDVM_API_KEY, so it cannot carry a fleet key.")
 	}
 	renv, err := s.resolveEnv(c, EnvRequest{User: u, Org: org, Name: req.Environment, NoEnv: noEnv, Op: "create"})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if fleet != nil && s.envWithholdsKey(&Sandbox{OwnerID: u.ID, OrgID: orgID(org), EnvironmentID: renv.ID, EnvironmentVersion: renv.Version, HoldsCreatorLogins: renv.HoldsLogins}) {
-		return Err(400, "fleet_without_key", "This environment does not pass CROWDVM_API_KEY into the sandbox, so it cannot carry a fleet key. Pick an environment that passes sandbox credentials.")
+		return nil, Err(400, "fleet_without_key", "This environment does not pass CROWDVM_API_KEY into the sandbox, so it cannot carry a fleet key. Pick an environment that passes sandbox credentials.")
 	}
 
 	// Idempotency.
 	idemKey := strings.TrimSpace(c.R.Header.Get("Idempotency-Key"))
 	if len(idemKey) > 255 {
-		return Err(400, "invalid_idempotency_key", "Idempotency-Key can be at most 255 characters.")
+		return nil, Err(400, "invalid_idempotency_key", "Idempotency-Key can be at most 255 characters.")
 	}
 	if idemKey != "" {
 		done, err := s.idemBegin(c, idemKey, "POST /sandboxes", raw)
 		if done || err != nil {
-			return err
+			return nil, err
 		}
 	}
 	fail := func(err error) error {
@@ -992,14 +1002,14 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	unlock := s.lockLimits()
 	defer unlock()
 	if err := s.checkCredits(u, org); err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	if err := s.checkConcurrent(u, org, req.Count); err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	wallet := walletOf(u, org)
 	if err := s.checkStarts(wallet, req.Count); err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 
 	visibility := ""
@@ -1027,11 +1037,11 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	labels := req.Labels
 	if k := c.P.Key; k != nil && k.Fleet != nil {
 		if name, labels, err = fleetName(k.Fleet, name, req.Name != "", labels); err != nil {
-			return fail(err)
+			return nil, fail(err)
 		}
 	}
 	if err := s.checkFleetCaps(c.P.Key, "", req.Count, spec.VCPU*req.Count); err != nil {
-		return fail(err)
+		return nil, fail(err)
 	}
 	setup := ""
 	if req.SetupScript != nil {
@@ -1043,7 +1053,7 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	if src != nil {
 		parent = src.SnapshotID
 		if err := s.copyRekeyErr(parent); err != nil {
-			return fail(err)
+			return nil, fail(err)
 		}
 		chain = s.snapshotChain(parent)
 		if sn, err := s.SnapshotByID(parent); err == nil && sn.ImageID != "" {
@@ -1055,7 +1065,7 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	pol := &SandboxPolicy{Op: "create", Owner: u, SnapshotsReq: req.Snapshots, MonitorReq: req.Monitoring, Snapshots: snapsOn, Monitoring: monOn}
 	for _, fn := range s.Hooks.NewSandbox {
 		if err := fn(c, pol); err != nil {
-			return fail(err) // bugs-r11-sonnet 5
+			return nil, fail(err) // bugs-r11-sonnet 5
 		}
 	}
 	snapsOn, monOn = pol.Snapshots, pol.Monitoring
@@ -1089,7 +1099,7 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 		}
 		if err := s.insertSandbox(sb); err != nil {
 			s.rollbackCreated(created)
-			return fail(err)
+			return nil, fail(err)
 		}
 		if src != nil && req.NewDiskKey {
 			_ = s.SetSandboxExtra(sb.ID, "newDiskKey", true) // see ensureDiskKey
@@ -1112,22 +1122,14 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 				s.rollbackCreated(created)
 				if req.FailFast {
 					msg, d := "No machine of this type is ready right now.", map[string]any{"retryAfterSeconds": 5}
-					allowed := func(sz api.SizeSpec) bool { // by the admin's size policy
-						for _, w := range []string{u.ID, orgID(org)} {
-							if p := s.walletPolicy(w); len(p.AllowedSizes) > 0 && !sizeAllowed(p.AllowedSizes, sz) {
-								return false
-							}
-						}
-						return true
-					}
-					if fit := s.fitsInstead(sreq, allowed); fit != "" {
+					if fit := s.fitsInstead(sreq, func(sz api.SizeSpec) bool { return s.mayUseSize(u, org, sz) }); fit != "" {
 						msg, d["fitsNow"] = msg+" "+fit+" would start now (--type "+fit+").", fit
 					}
 					err = ErrD(503, "no_ready_machine", msg, d)
 				} else {
 					err = s.neverFitsErr(sreq, err)
 				}
-				return fail(err)
+				return nil, fail(err)
 			}
 			waiting[sb.ID] = true // SIZE-011: wait for capacity
 		}
@@ -1139,7 +1141,7 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 			if _, _, err := s.createKey(u, keySpec{Name: "sandbox " + sb.ID, SandboxID: sb.ID, OrgID: sb.OrgID,
 				CreatedByKey: keyID(c.P), Fleet: fleet}); err != nil {
 				s.rollbackCreated(created)
-				return fail(err)
+				return nil, fail(err)
 			}
 		}
 	}
@@ -1184,7 +1186,17 @@ func (s *Server) handleCreateSandbox(c *Ctx) error {
 	if idemKey != "" {
 		s.idemResponse(u.ID, idemKey, resp)
 	}
-	return c.OK(202, "sandbox.created", resp)
+	return resp, nil
+}
+
+// mayUseSize: the admin's size policy for u and org allows sz.
+func (s *Server) mayUseSize(u *User, org *Org, sz api.SizeSpec) bool {
+	for _, w := range []string{u.ID, orgID(org)} {
+		if p := s.walletPolicy(w); len(p.AllowedSizes) > 0 && !sizeAllowed(p.AllowedSizes, sz) {
+			return false
+		}
+	}
+	return true
 }
 
 func ttlOut(t *int) any {

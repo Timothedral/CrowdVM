@@ -102,6 +102,9 @@ func (s *Server) auditGuard(c *Ctx) error {
 	if !ok {
 		path = pat
 	}
+	if path == "/api/v1/tasks/{}" {
+		return nil // many, every half minute; their sandbox has its own record
+	}
 	if rest, ok := strings.CutPrefix(path, "/api/v1/sandboxes/{}/"); ok {
 		first, _, _ := strings.Cut(rest, "/")
 		for _, g := range guestPrefixes {

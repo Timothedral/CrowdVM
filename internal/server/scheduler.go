@@ -333,7 +333,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		}
 		used, ll := reserved[id], conn.liveLoad(now)
 		if req.Placement.Spare {
-			if len(s.sparesOn(id)) > 0 {
+			if slices.ContainsFunc(s.sparesOn(id), func(sb *Sandbox) bool { return req.Without == nil || sb.ID != req.Without.ID }) {
 				reasons = append(reasons, n.Name+": already runs a spare sandbox")
 				continue
 			}

@@ -62,6 +62,9 @@ type commandRequest struct {
 	// command of the first. The CLI sends one, so that it can ask again when
 	// the answer was lost. "start-<key>" also works in place of the process id.
 	StartKey string `json:"startKey"`
+	// MemoryMiB is the most RAM the command may use (0: no limit of its own).
+	// When it needs more, all its processes are killed (oomKilled).
+	MemoryMiB int `json:"memoryMiB"`
 }
 
 // shellCmd builds `bash -lc command` running as the sandbox user with the
@@ -125,6 +128,9 @@ func (a *Agent) startCommand(req commandRequest, cwdReal, cwdVirt, mode string) 
 	defer stderr.Close()
 	cmd := a.shellCmd(req.Command, cwdReal, req.Env)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if req.MemoryMiB > 0 {
+		a.limitMemory(m.CommandID, req.MemoryMiB)
+	}
 	if err := a.spawn(cmd, m.CommandID); err != nil {
 		return fail(err)
 	}

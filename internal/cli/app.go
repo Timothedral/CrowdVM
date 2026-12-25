@@ -64,7 +64,7 @@ type App struct {
 
 // patientCommands hold work that an outage would lose, so they wait it out.
 // The others answer a question: they say soon that nobody answers.
-var patientCommands = map[string]bool{"new": true, "fork": true, "resume": true, "run": true, "exec": true,
+var patientCommands = map[string]bool{"new": true, "fork": true, "resume": true, "run": true, "task": true, "exec": true,
 	"wait": true, "push": true, "scp": true, "stop": true, "delete": true, "extend": true}
 
 // exitError ends the process with a code and no message.
@@ -423,7 +423,7 @@ Run 'crowdvm agent-instructions' for a guide aimed at coding agents.`,
 		a.creditsCmd(), a.billingCmd(), a.noticesCmd(), a.feedbackCmd())
 	add("life", a.newCmd(), a.listCmd(), a.infoCmd(), a.renameCmd(), a.subdomainCmd(), a.extendCmd(), a.stopCmd(), a.resumeCmd(),
 		a.forkCmd(), a.recoverCmd(), a.deleteCmd(), a.deletionCmd(), a.shareCmd(true), a.shareCmd(false))
-	add("access", a.execCmd(), a.waitCmd(), a.runCmd(), a.sshCmd(), a.sshConfigCmd(), a.scpCmd(), a.pushCmd(), a.historyCmd(), a.psCmd(),
+	add("access", a.execCmd(), a.waitCmd(), a.runCmd(), a.taskCmd(), a.sshCmd(), a.sshConfigCmd(), a.scpCmd(), a.pushCmd(), a.historyCmd(), a.psCmd(),
 		a.hostCmd(), a.directPortsCmd(), a.forwardCmd(), a.tunnelCmd(), a.desktopCmd(), a.browserCmd())
 	add("snap", a.snapshotsCmd(), a.snapshotCmd())
 	add("agents", a.promptCmd(), a.eventsCmd(), a.conversationsCmd(), a.steerCmd(), a.interruptCmd(), a.aiCmd())

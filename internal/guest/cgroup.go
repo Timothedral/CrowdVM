@@ -191,6 +191,33 @@ func (a *Agent) groupDir(group string) string {
 	return filepath.Join(root, group)
 }
 
+// makeGroup creates a workload cgroup.
+func (a *Agent) makeGroup(dir string) error {
+	err := os.Mkdir(dir, 0o755)
+	if err == nil {
+		a.wl.mu.Lock()
+		taskCap := a.wl.taskCap
+		a.wl.mu.Unlock()
+		if taskCap > 0 {
+			_ = os.WriteFile(filepath.Join(dir, "pids.max"), []byte(strconv.FormatInt(taskCap, 10)), 0o644)
+		}
+	}
+	return err
+}
+
+// limitMemory creates a command's cgroup with a limit of its own.
+func (a *Agent) limitMemory(group string, mib int) {
+	dir := a.groupDir(group)
+	if dir == "" || a.makeGroup(dir) != nil {
+		return
+	}
+	for file, v := range map[string]string{"memory.max": strconv.Itoa(mib) + "M", "memory.swap.max": "0", "memory.oom.group": "1"} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(v), 0o644); err != nil {
+			a.log.Printf("workloads: %s of %s: %v", file, group, err)
+		}
+	}
+}
+
 // spawn starts cmd in the workload cgroup named group (created if missing)
 // and resets the child's OOM score adjustment, so the OOM killer can pick
 // it even when crowdvm-guest itself is protected. Without workload cgroups
@@ -198,15 +225,7 @@ func (a *Agent) groupDir(group string) string {
 // cmd.Start(). cmd.SysProcAttr is kept (Setsid, Credential, ...).
 func (a *Agent) spawn(cmd *exec.Cmd, group string) error {
 	if dir := a.groupDir(group); dir != "" {
-		err := os.Mkdir(dir, 0o755)
-		if err == nil {
-			a.wl.mu.Lock()
-			taskCap := a.wl.taskCap
-			a.wl.mu.Unlock()
-			if taskCap > 0 {
-				_ = os.WriteFile(filepath.Join(dir, "pids.max"), []byte(strconv.FormatInt(taskCap, 10)), 0o644)
-			}
-		}
+		err := a.makeGroup(dir)
 		if err == nil || errors.Is(err, os.ErrExist) {
 			if fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0); err == nil {
 				attr := cmd.SysProcAttr

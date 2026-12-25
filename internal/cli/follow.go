@@ -67,27 +67,33 @@ func (a *App) runCommand(ctx context.Context, c *client.Client, id string, req c
 			a.info("started process %d; this returns when it ends, with its exit code: crowdvm wait %s %d\n", st.ProcessID, id, st.ProcessID)
 		})
 	}
+	_, code, err := a.runFollowed(ctx, c, id, req, stream)
+	return code, err
+}
+
+// runFollowed is runCommand for a command that is not detached.
+func (a *App) runFollowed(ctx context.Context, c *client.Client, id string, req client.CommandRequest, stream bool) (*remoteResult, int, error) {
 	defer catchPipe()()
 	if !a.jsonOut {
 		res, err := a.runRemote(ctx, c, id, req, a.textFrames)
 		if err != nil {
-			return 0, err
+			return nil, 0, err
 		}
 		if res.TimedOut {
 			fmt.Fprintf(a.Err, "crowdvm: command timed out after %ds (exit 124); --timeout 0 removes the limit\n", req.TimeoutSeconds)
 		}
-		return resultCode(res), nil
+		return res, resultCode(res), nil
 	}
 	switch {
 	case req.TimeoutSeconds <= 0 || req.TimeoutSeconds > 600: // the attach frames
 		res, err := a.runRemote(ctx, c, id, req, func(f client.AttachFrame) error { return a.emit(f) })
 		if err != nil {
-			return 0, err
+			return nil, 0, err
 		}
 		if res.TimedOut {
-			return 124, a.emit(map[string]any{"type": "exit", "processId": res.pid, "timedOut": true, "exitCode": 124})
+			return res, 124, a.emit(map[string]any{"type": "exit", "processId": res.pid, "timedOut": true, "exitCode": 124})
 		}
-		return resultCode(res), a.emit(res.exit)
+		return res, resultCode(res), a.emit(res.exit)
 	case stream: // the frames of the API's stream mode
 		res, err := a.runRemote(ctx, c, id, req, func(f client.AttachFrame) error {
 			switch f.Type {
@@ -99,17 +105,17 @@ func (a *App) runCommand(ctx context.Context, c *client.Client, id string, req c
 			return nil
 		})
 		if err != nil {
-			return 0, err
+			return nil, 0, err
 		}
-		return resultCode(res), a.emit(client.CommandFrame{Type: "exit", CommandID: res.CommandID, ExitCode: res.ExitCode, Signal: res.Signal,
+		return res, resultCode(res), a.emit(client.CommandFrame{Type: "exit", CommandID: res.CommandID, ExitCode: res.ExitCode, Signal: res.Signal,
 			TimedOut: res.TimedOut, Success: client.ExitCode(res.ExitCode) == 0})
 	}
 	// --json: one object with everything, each stream cut at 8 MiB.
 	res, err := a.collect(ctx, c, id, req)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	return resultCode(res), a.emit(res.CommandResult)
+	return res, resultCode(res), a.emit(res.CommandResult)
 }
 
 // maxCollect is the API's limit per stream of a command result.
