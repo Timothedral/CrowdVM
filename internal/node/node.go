@@ -282,9 +282,8 @@ func (n *Node) Info() proto.NodeInfo {
 		// process driver: its "guests" are host processes (tests only).
 		GuestChannel: n.guestChannel(),
 		DiskRekey:    n.guestChannel(), // this node's guest re-keys copies
-		// Windows: written (sys_windows.go), not measured yet.
-		Spare: n.drv.Name() == "qemu" && runtime.GOOS == "linux",
-		GPUs:  gpus, VirGL: vg != nil && vg.VirGL(),
+		Spare:        n.drv.Name() == "qemu" && (runtime.GOOS == "linux" || runtime.GOOS == "windows"),
+		GPUs:         gpus, VirGL: vg != nil && vg.VirGL(),
 		Paused: ps.Paused, PauseReason: ps.Reason,
 	}
 }
