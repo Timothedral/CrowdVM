@@ -13,7 +13,7 @@ let minutes = '360'; // kept while the user looks at other pages
 
 export default async function (ctx) {
   ctx.title('Statistics');
-  let node = ctx.query.get('node') || '', data = null;
+  let node = ctx.query.get('node') || '', data = null, asked = 0;
   const head = h('div'), machines = h('div'), cards = h('div', loading()), below = h('div', { style: { marginTop: '32px' } });
   const stale = h('span.small.faint', { role: 'status' });
   ctx.root.append(head, h('div.toolbar', machines), h('div.toolbar', segmented(RANGES, minutes, (v) => { minutes = v; load(); }, 'Time range'), h('span.grow'), stale), cards, below);
@@ -23,15 +23,15 @@ export default async function (ctx) {
   const boxes = timeline('Sandboxes', '--stat-sandboxes', { used: 'Running', ahead: 'Running if nothing new starts', unit: '', dp: 0 });
 
   async function load() {
-    const asked = minutes + node;
+    const mine = ++asked; // a later choice makes this answer, or its error, old
     let r;
     try { r = await api.get('/stats', { minutes, node: node || undefined }, { signal: ctx.signal }); } catch (e) {
-      if (e.name === 'AbortError') return;
+      if (e.name === 'AbortError' || mine !== asked) return;
       if (e.status === 404 && node) return pick('');
       if (!data) cards.replaceChildren(errorBox(e, load)); else stale.textContent = `Could not refresh: ${errText(e)}`;
       return;
     }
-    if (asked !== minutes + node) return; // another choice was made meanwhile
+    if (mine !== asked) return;
     const first = !data;
     data = r;
     stale.textContent = '';
@@ -45,7 +45,9 @@ export default async function (ctx) {
   }
 
   function draw() {
-    const all = data.nodes, on = node ? all.filter((n) => n.id === node) : all, sum = (k) => on.reduce((s, n) => s + n[k], 0);
+    const all = data.nodes, on = node ? all.filter((n) => n.id === node) : all, sum = (k, of = on) => of.reduce((s, n) => s + n[k], 0);
+    // A machine that does not report its load has bookings, but no known use and no known idle rest.
+    const known = on.filter((n) => n.known), silent = on.length - known.length, threads = sum('threads', known), memory = gib(sum('memoryTotalMiB', known));
     patch(head, all.length, () => pageHead({ title: 'Statistics', meta: [`${plural(all.length, 'machine')} online`, 'Updates every 5 seconds'] }));
     patch(machines, [all.map((n) => [n.id, n.name, n.sandboxes]), node], () => segmented(
       [['', 'All', all.reduce((s, n) => s + n.sandboxes, 0)], ...all.map((n) => [n.id, n.name, n.sandboxes]),
@@ -57,17 +59,18 @@ export default async function (ctx) {
     const now = pts.at(-1), ahead = data.ahead.map((p) => ({ ...p, t: Date.parse(p.at) }));
     const next = ahead.find((p, i) => i && p.sandboxes < ahead[i - 1].sandboxes), far = x[2] - x[0] > 20 * 3600e3;
     const peak = (k) => Math.max(...pts.map((p) => p[k])), last = LAST[minutes], who = on.length === 1 ? on[0].name : plural(on.length, 'machine');
+    const from = silent ? `${who}, ${silent === on.length ? 'load' : num(silent)} not reported` : who, use = (v) => (known.length ? v : '—');
     const series = (used, booked, f = (v) => v) => ({ x, gap, far, used: pts.map((p) => [p.t, f(p[used])]),
       booked: booked && pts.map((p) => [p.t, f(p[booked])]), ahead: ahead.map((p) => [p.t, f(p[booked || used])]) });
 
-    cpu.set({ ...series('cpu', 'vcpuBooked'), max: sum('threads'), sub: who, hero: num(now.cpu, 1), of: `of ${num(sum('threads'))} threads`, facts: [
+    cpu.set({ ...series('cpu', 'vcpuBooked'), max: threads, sub: from, hero: use(num(now.cpu, 1)), of: `of ${num(threads)} threads`, facts: [
       ['Booked', `${num(now.vcpuBooked)} of ${num(sum('vcpuLent'))} vCPU`],
-      ['Idle now', `${num(Math.max(sum('threads') - now.cpu, 0), 1)} threads`],
+      ['Idle now', use(`${num(Math.max(threads - now.cpu, 0), 1)} threads`)],
       ['Spare work', `${num(sum('cpuSpare'), 1)} threads`],
       [`Peak, ${last}`, `${num(peak('cpu'), 1)} threads`]] });
-    mem.set({ ...series('memoryMiB', 'memoryBookedMiB', gib), max: gib(sum('memoryTotalMiB')), sub: who, hero: num(gib(now.memoryMiB), 1), of: `of ${num(gib(sum('memoryTotalMiB')))} GiB`, facts: [
+    mem.set({ ...series('memoryMiB', 'memoryBookedMiB', gib), max: memory, sub: from, hero: use(num(gib(now.memoryMiB), 1)), of: `of ${num(memory)} GiB`, facts: [
       ['Booked', `${num(gib(now.memoryBookedMiB))} of ${num(gib(sum('memoryLentMiB')))} GiB`],
-      ['Free now', `${num(gib(sum('memoryTotalMiB') - now.memoryMiB), 1)} GiB`],
+      ['Free now', use(`${num(memory - gib(now.memoryMiB), 1)} GiB`)],
       ['Next to free up', next ? `${num(gib(ahead[0].memoryBookedMiB - next.memoryBookedMiB))} GiB at ${clock(next.t, far)}` : 'None in range'],
       [`Peak, ${last}`, `${num(gib(peak('memoryMiB')), 1)} GiB`]] });
     boxes.set({ ...series('sandboxes'), max: 4, whole: true, sub: who, hero: num(now.sandboxes), of: 'running', facts: [

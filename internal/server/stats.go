@@ -113,18 +113,21 @@ func (s *Server) sampleStats(now time.Time) {
 		return
 	}
 	s.stats.at = at
-	s.places.mu.Lock()
-	started := s.places.started
-	s.places.started = map[string]int{}
-	s.places.mu.Unlock()
 	for _, n := range nodes {
 		if !n.Known {
 			continue
 		}
+		s.places.mu.Lock()
+		started := s.places.started[n.ID]
+		s.places.mu.Unlock()
 		if _, err := s.DB.Exec(`INSERT OR REPLACE INTO node_samples VALUES(?,?,?,?,?,?,?,?,?,?)`, at, n.ID, n.CPU, n.CPUSpare, n.VCPU,
-			n.MemMiB, n.MemBookedMiB, n.Sandboxes, n.Tasks, started[n.ID]); err != nil {
+			n.MemMiB, n.MemBookedMiB, n.Sandboxes, n.Tasks, started); err != nil {
 			s.Log.Warn("node_samples", "err", err)
+			continue
 		}
+		s.places.mu.Lock()
+		s.places.started[n.ID] -= started // others may have started meanwhile
+		s.places.mu.Unlock()
 	}
 	_, _ = s.DB.Exec(`DELETE FROM node_samples WHERE at<?`, at-statsKeep.Milliseconds())
 }
@@ -175,9 +178,11 @@ func (s *Server) handleStats(c *Ctx) error {
 	step := max((time.Duration(minutes)*time.Minute/statsPoints + statsStep - 1).Truncate(statsStep), statsStep)
 
 	points := []statsPoint{}
-	rows, err := s.DB.Query(`SELECT b, SUM(cpu), SUM(spare), SUM(vcpu), SUM(mem), SUM(booked), SUM(vms), SUM(tasks) FROM (
-		SELECT at/?1*?1 AS b, AVG(cpu) AS cpu, AVG(cpu_spare) AS spare, AVG(vcpu) AS vcpu, AVG(mem_mib) AS mem, AVG(mem_booked_mib) AS booked, AVG(sandboxes) AS vms, AVG(tasks) AS tasks
-		FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3) GROUP BY b, node_id) GROUP BY b ORDER BY b`, step.Milliseconds(), from.UnixMilli(), node)
+	// The nodes of a minute together, then the mean of the step's minutes: a
+	// node that was there for a part of it counts for that part.
+	rows, err := s.DB.Query(`SELECT at/?1*?1 AS b, AVG(cpu), AVG(spare), AVG(vcpu), AVG(mem), AVG(booked), AVG(vms), AVG(tasks) FROM (
+		SELECT at, SUM(cpu) AS cpu, SUM(cpu_spare) AS spare, SUM(vcpu) AS vcpu, SUM(mem_mib) AS mem, SUM(mem_booked_mib) AS booked, SUM(sandboxes) AS vms, SUM(tasks) AS tasks
+		FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3) GROUP BY at) GROUP BY b ORDER BY b`, step.Milliseconds(), from.UnixMilli(), node)
 	if err != nil {
 		return err
 	}

@@ -61,3 +61,31 @@ func TestStats(t *testing.T) {
 		t.Errorf("signed out: %s", r)
 	}
 }
+
+// A node that was there for a part of a step counts for that part, and no
+// started task is lost while its node is away.
+func TestStatsOfNodesThatComeAndGo(t *testing.T) {
+	env, n, _ := spareEnv(t, servertest.NodeOptions{Spare: true})
+	for i := range 10 {
+		at := time.Now().Add(-6 * time.Hour).Truncate(10 * time.Minute).Add(time.Duration(i) * time.Minute).UnixMilli()
+		for _, id := range []string{n.ID, "node_other"}[:1+i/9] {
+			if _, err := env.S.DB.Exec(`INSERT INTO node_samples VALUES(?,?,4,0,0,0,0,0,0,0)`, at, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	r := env.Do(env.AdminKey, "GET", "/api/v1/stats?minutes=2400", nil) // steps of 10 minutes
+	if p := r.Get("points").([]any); r.Get("stepSeconds") != 600.0 || p[0].(map[string]any)["cpu"] != 4.4 {
+		t.Errorf("4 threads for 10 minutes and 4 more for the last one: %s", r)
+	}
+
+	putTask(env, env.AdminKey, 1, 1, nil) // no load reported yet: no sample
+	env.S.SampleStats(time.Now().Add(time.Minute))
+	n.SetLoad(&proto.HostLoad{CPUBusy: 0.1, MemTotalMiB: 32768, MemAvailMiB: 24576})
+	for i := range 2 {
+		env.S.SampleStats(time.Now().Add(time.Duration(i+2) * time.Minute))
+		if r := env.Do(env.AdminKey, "GET", "/api/v1/stats", nil); r.Get("tasksStarted") != 1.0 {
+			t.Errorf("tasks started: %s", r)
+		}
+	}
+}
