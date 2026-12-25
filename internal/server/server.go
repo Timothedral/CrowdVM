@@ -296,8 +296,9 @@ type Server struct {
 	leaving sync.Map
 
 	schedMu  sync.Mutex
-	places   taskPlaces // tasks.go
-	limitMu  sync.Mutex // lockLimits
+	places   taskPlaces  // tasks.go
+	stats    statSampler // stats.go
+	limitMu  sync.Mutex  // lockLimits
 	sbLocks  keyedMutex
 	ipLim    *ipLimiter
 	codeMiss codeMisses // wrong device codes per user

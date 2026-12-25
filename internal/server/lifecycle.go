@@ -1688,6 +1688,7 @@ func (s *Server) resumePendingStops() {
 // Reap runs one reaper pass (exported for tests).
 func (s *Server) Reap() {
 	s.reapTasks()
+	s.sampleStats(time.Now())
 	now := store.Now()
 	// TTL.
 	rows, err := s.DB.Query(`SELECT id,COALESCE(ttl_seconds,0),agent_state FROM sandboxes WHERE deleted_at IS NULL AND archive_after IS NOT NULL AND archive_after<=? AND state IN ('provisioned','ready','idle','running')`, now)

@@ -842,6 +842,7 @@ func routes(mux *http.ServeMux) {
 	})
 
 	// nodes
+	A("GET /stats", statsMock)
 	A("GET /nodes", func(w http.ResponseWriter, r *http.Request, u *user) {
 		out := []M{}
 		for _, n := range nodes {

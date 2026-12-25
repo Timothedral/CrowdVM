@@ -46,6 +46,7 @@ var keyActionAny = map[string]string{
 	"POST /agent/identity/claim":         "",
 	"GET /api/v1/nodes":                  "account.read",
 	"GET /api/v1/nodes/{}":               "account.read",
+	"GET /api/v1/stats":                  "account.read",
 	"PATCH /api/v1/nodes/{}":             "account.admin",
 	"DELETE /api/v1/nodes/{}":            "account.admin",
 	"POST /api/v1/nodes/{}/evacuate":     "account.admin",

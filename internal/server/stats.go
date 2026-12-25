@@ -1,0 +1,260 @@
+package server
+
+// Statistics: what the machines did and do. Once a minute each online node's
+// load and bookings become a row of node_samples, kept for a week.
+
+import (
+	"math"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/crowdvm/crowdvm/internal/api"
+	"github.com/crowdvm/crowdvm/internal/server/store"
+)
+
+const (
+	statsStep   = time.Minute
+	statsKeep   = 7 * 24 * time.Hour
+	statsPoints = 240            // at most, per answer
+	statsAhead  = 12 * time.Hour // the farthest look ahead
+)
+
+func init() {
+	store.Register("stats", store.Migration{Version: 1, SQL: `
+CREATE TABLE node_samples (
+  at INTEGER NOT NULL,            -- ms, a full minute
+  node_id TEXT NOT NULL,
+  cpu REAL NOT NULL,              -- hardware threads in use, by sandboxes and all else
+  cpu_spare REAL NOT NULL,        -- the part of it that spare sandboxes use
+  vcpu INTEGER NOT NULL,          -- booked
+  mem_mib INTEGER NOT NULL,       -- in use
+  mem_booked_mib INTEGER NOT NULL,
+  sandboxes INTEGER NOT NULL,
+  tasks INTEGER NOT NULL,         -- running
+  tasks_started INTEGER NOT NULL, -- since the row before
+  PRIMARY KEY (at, node_id)
+) WITHOUT ROWID;`})
+	RegisterFeature("stats", func(s *Server) error {
+		s.API("GET /stats", ActionAny, s.handleStats)
+		return nil
+	})
+}
+
+// statSampler is when node_samples got its latest rows.
+type statSampler struct {
+	mu sync.Mutex
+	at int64
+}
+
+// nodeStats is an online node right now. Without a load report (Known false)
+// only its bookings count.
+type nodeStats struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Known        bool    `json:"known"`
+	Threads      int     `json:"threads"` // hardware threads
+	CPU          float64 `json:"cpu"`     // of them in use
+	CPUSpare     float64 `json:"cpuSpare"`
+	VCPU         int     `json:"vcpuBooked"`
+	VCPULent     int     `json:"vcpuLent"`
+	MemMiB       int     `json:"memoryMiB"`
+	MemTotalMiB  int     `json:"memoryTotalMiB"`
+	MemBookedMiB int     `json:"memoryBookedMiB"`
+	MemLentMiB   int     `json:"memoryLentMiB"`
+	Sandboxes    int     `json:"sandboxes"`
+	Tasks        int     `json:"tasks"`
+}
+
+func (s *Server) nodeStatsNow() ([]nodeStats, error) {
+	nodes, err := s.Nodes()
+	if err != nil {
+		return nil, err
+	}
+	online, booked, tasks, now := s.nodes.online(), s.reservations(""), s.tasksByNode(), time.Now()
+	out := []nodeStats{}
+	for _, n := range nodes {
+		conn := online[n.ID]
+		if conn == nil {
+			continue
+		}
+		lent, used := n.capacity(true), booked[n.ID]
+		x := nodeStats{ID: n.ID, Name: n.Name, Threads: n.Info.Bench.CPU.Threads, VCPU: used.VCPU, VCPULent: lent.VCPU,
+			MemBookedMiB: used.MemoryMiB, MemLentMiB: lent.MemoryMiB, MemTotalMiB: lent.MemoryMiB, Sandboxes: used.VMs, Tasks: tasks[n.ID]}
+		if x.Threads == 0 { // no benchmark yet
+			x.Threads = lent.VCPU
+		}
+		conn.mu.Lock()
+		h, at := conn.load.last, conn.load.at
+		conn.mu.Unlock()
+		if x.Known = !at.IsZero() && now.Sub(at) <= loadStale; x.Known {
+			x.CPUSpare = round2(h.CPUSpare * float64(x.Threads))
+			x.CPU = round2(min(h.CPUBusy+h.CPUSpare, 1) * float64(x.Threads))
+			if h.MemTotalMiB > 0 && h.MemAvailMiB > 0 {
+				x.MemTotalMiB, x.MemMiB = h.MemTotalMiB, h.MemTotalMiB-h.MemAvailMiB
+			}
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// sampleStats adds a minute's rows, once per minute.
+func (s *Server) sampleStats(now time.Time) {
+	at := now.Truncate(statsStep).UnixMilli()
+	s.stats.mu.Lock()
+	defer s.stats.mu.Unlock()
+	if at <= s.stats.at {
+		return
+	}
+	nodes, err := s.nodeStatsNow()
+	if err != nil {
+		return
+	}
+	s.stats.at = at
+	s.places.mu.Lock()
+	started := s.places.started
+	s.places.started = map[string]int{}
+	s.places.mu.Unlock()
+	for _, n := range nodes {
+		if !n.Known {
+			continue
+		}
+		if _, err := s.DB.Exec(`INSERT OR REPLACE INTO node_samples VALUES(?,?,?,?,?,?,?,?,?,?)`, at, n.ID, n.CPU, n.CPUSpare, n.VCPU,
+			n.MemMiB, n.MemBookedMiB, n.Sandboxes, n.Tasks, started[n.ID]); err != nil {
+			s.Log.Warn("node_samples", "err", err)
+		}
+	}
+	_, _ = s.DB.Exec(`DELETE FROM node_samples WHERE at<?`, at-statsKeep.Milliseconds())
+}
+
+// statsPoint is one step of the pool or of one node.
+type statsPoint struct {
+	At           any     `json:"at"`
+	CPU          float64 `json:"cpu"`
+	CPUSpare     float64 `json:"cpuSpare"`
+	VCPU         float64 `json:"vcpuBooked"`
+	MemMiB       int     `json:"memoryMiB"`
+	MemBookedMiB int     `json:"memoryBookedMiB"`
+	Sandboxes    float64 `json:"sandboxes"`
+	Tasks        float64 `json:"tasks"`
+}
+
+// statsAheadPoint: from At on, this much is booked, if running sandboxes stop
+// at their time and no others start.
+type statsAheadPoint struct {
+	At           any `json:"at"`
+	VCPU         int `json:"vcpuBooked"`
+	MemBookedMiB int `json:"memoryBookedMiB"`
+	Sandboxes    int `json:"sandboxes"`
+}
+
+// handleStats: GET /stats?minutes=60&node=ID. The numbers cover the whole pool
+// or one node, like GET /nodes, and name no sandbox.
+func (s *Server) handleStats(c *Ctx) error {
+	q := c.R.URL.Query()
+	minutes, err := statsMinutes(q)
+	if err != nil {
+		return err
+	}
+	all, err := s.nodeStatsNow()
+	if err != nil {
+		return err
+	}
+	node := q.Get("node")
+	if node != "" {
+		n, err := s.nodeByRef(node)
+		if err != nil {
+			return errNotFound("Node")
+		}
+		node = n.ID
+	}
+	now := time.Now()
+	from := now.Add(-time.Duration(minutes) * time.Minute)
+	step := max((time.Duration(minutes)*time.Minute/statsPoints + statsStep - 1).Truncate(statsStep), statsStep)
+
+	points := []statsPoint{}
+	rows, err := s.DB.Query(`SELECT b, SUM(cpu), SUM(spare), SUM(vcpu), SUM(mem), SUM(booked), SUM(vms), SUM(tasks) FROM (
+		SELECT at/?1*?1 AS b, AVG(cpu) AS cpu, AVG(cpu_spare) AS spare, AVG(vcpu) AS vcpu, AVG(mem_mib) AS mem, AVG(mem_booked_mib) AS booked, AVG(sandboxes) AS vms, AVG(tasks) AS tasks
+		FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3) GROUP BY b, node_id) GROUP BY b ORDER BY b`, step.Milliseconds(), from.UnixMilli(), node)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at int64
+		var p statsPoint
+		var mem, booked float64
+		if err := rows.Scan(&at, &p.CPU, &p.CPUSpare, &p.VCPU, &mem, &booked, &p.Sandboxes, &p.Tasks); err != nil {
+			return err
+		}
+		p.At, p.MemMiB, p.MemBookedMiB = ts(time.UnixMilli(at)), int(math.Round(mem)), int(math.Round(booked))
+		p.CPU, p.CPUSpare, p.VCPU, p.Sandboxes, p.Tasks = round2(p.CPU), round2(p.CPUSpare), round2(p.VCPU), round2(p.Sandboxes), round2(p.Tasks)
+		points = append(points, p)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	var started, tasks, waiting int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM sandbox_runs WHERE started_at>=?1 AND (?2='' OR node_id=?2)`, from.UnixMilli(), node).Scan(&started)
+	_ = s.DB.QueryRow(`SELECT COALESCE(SUM(tasks_started),0) FROM node_samples WHERE at>=?1 AND (?2='' OR node_id=?2)`, from.UnixMilli(), node).Scan(&tasks)
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM sandboxes WHERE deleted_at IS NULL AND json_extract(extra,'$.pendingBoot') IS NOT NULL`).Scan(&waiting)
+	s.places.mu.Lock()
+	for id, n := range s.places.started { // since the latest sample
+		if node == "" || id == node {
+			tasks += n
+		}
+	}
+	s.places.mu.Unlock()
+	ahead := min(time.Duration(minutes)*time.Minute/2, statsAhead)
+	return c.OK(200, "stats", map[string]any{"at": ts(now), "from": ts(from), "stepSeconds": int(step.Seconds()), "nodes": all, "points": points,
+		"until": ts(now.Add(ahead)), "ahead": s.bookedAhead(all, node, now, ahead), "started": started, "tasksStarted": tasks, "waiting": waiting})
+}
+
+func statsMinutes(q url.Values) (int, error) {
+	v := q.Get("minutes")
+	if v == "" {
+		return 60, nil
+	}
+	n, err := strconv.Atoi(v)
+	if most := int(statsKeep.Minutes()); err != nil || n < 5 || n > most {
+		return 0, Err(400, "invalid_range", "minutes must be 5 to "+strconv.Itoa(most)+".")
+	}
+	return n, nil
+}
+
+// bookedAhead is a point for now and one for each time that a sandbox stops.
+func (s *Server) bookedAhead(nodes []nodeStats, node string, now time.Time, ahead time.Duration) []statsAheadPoint {
+	p, on := statsAheadPoint{At: ts(now)}, map[string]bool{}
+	for _, n := range nodes {
+		if node == "" || n.ID == node {
+			on[n.ID] = true
+			p.VCPU, p.MemBookedMiB, p.Sandboxes = p.VCPU+n.VCPU, p.MemBookedMiB+n.MemBookedMiB, p.Sandboxes+n.Sandboxes
+		}
+	}
+	out := []statsAheadPoint{p}
+	rows, err := s.DB.Query(`SELECT node_id, size, COALESCE(json_extract(placement,'$.spare'),0), archive_after FROM sandboxes
+		WHERE node_id IS NOT NULL AND deleted_at IS NULL AND archive_after<=? AND `+liveStates+` ORDER BY archive_after`, now.Add(ahead).UnixMilli())
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, size string
+		var spare bool
+		var at int64
+		if rows.Scan(&id, &size, &spare, &at) != nil || !on[id] {
+			continue
+		}
+		spec, _ := api.SizeByName(size)
+		if !spare {
+			p.VCPU -= spec.VCPU
+		}
+		p.MemBookedMiB, p.Sandboxes = p.MemBookedMiB-spec.MemoryMiB, p.Sandboxes-1
+		p.At = ts(time.UnixMilli(max(at, now.UnixMilli())))
+		out = append(out, p)
+	}
+	return out
+}

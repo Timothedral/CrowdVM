@@ -84,6 +84,7 @@ user to `/login?next=…`. Optional endpoints are marked *(opt)*. When one retur
 | Method | Path | Shape |
 |---|---|---|
 | GET | `/nodes` | `{nodes:[{id,name,online,lastSeenAt?,owner:{login,displayName}\|string,info:proto.NodeInfo,usage:proto.Usage}]}` |
+| GET | `/stats?minutes=60&node=` | Statistics of the pool or one node, from one sample per online node and minute (kept 7 days) → `{at,from,until,stepSeconds,nodes:[{id,name,known,threads,cpu,cpuSpare,vcpuBooked,vcpuLent,memoryMiB,memoryTotalMiB,memoryBookedMiB,memoryLentMiB,sandboxes,tasks}],points:[{at,cpu,cpuSpare,vcpuBooked,memoryMiB,memoryBookedMiB,sandboxes,tasks}],ahead:[{at,vcpuBooked,memoryBookedMiB,sandboxes}],started,tasksStarted,waiting}`. `cpu` counts hardware threads in use. `points` has at most 240 steps; one without samples is left out. `ahead`: what stays booked from `at` on, if the running sandboxes stop at their time and nothing new starts. `400 invalid_range` outside 5 to 10080 minutes. |
 | POST | `/nodes/join-tokens` *(opt)* | `{token,expiresAt?}`. Without it the UI tells users to ask an admin. |
 | GET | `/credits?days=30` *(opt)* | `{balance,enforced,earned30d,spent30d,burnPerHour,earnRate?,daily:[{day:"YYYY-MM-DD",earned,spent}],ledger:[{at,kind:"earn"\|"spend"\|"grant",amount,description,sandboxId?,nodeId?,nodeName?}]}` |
 | POST | `/orgs` *(opt)* | `{name}` → `{org}` |

@@ -729,7 +729,9 @@ type Heartbeat struct {
 // everything else its owner runs. The scheduler places new sandboxes away
 // from busy hosts and skips hosts that are short of memory.
 type HostLoad struct {
-	CPUBusy     float64 `json:"cpuBusy"`     // 0..1, host CPU busy since the previous heartbeat
+	CPUBusy float64 `json:"cpuBusy"` // 0..1, host CPU busy since the previous heartbeat
+	// CPUSpare is what spare sandboxes use, in the same unit. CPUBusy leaves it out.
+	CPUSpare    float64 `json:"cpuSpare,omitempty"`
 	MemTotalMiB int     `json:"memTotalMiB"` // host memory
 	MemAvailMiB int     `json:"memAvailMiB"` // available without swapping (Linux MemAvailable)
 	// CPUPressure and MemPressure: Linux PSI "some avg10" in percent (the

@@ -30,3 +30,6 @@ func (s *Server) ForgetTasks(ago time.Duration) {
 		s.places.since = s.places.since.Add(-ago)
 	}
 }
+
+// SampleStats is one pass of the statistics sampler.
+func (s *Server) SampleStats(now time.Time) { s.sampleStats(now) }

@@ -35,6 +35,11 @@
 
   --series-1: light-dark(#00806b, #21a189);
   --series-2: light-dark(#6553c8, #8a78ea);
+  /* Statistics: one colour per card, checked for contrast and colour blindness in both modes. */
+  --stat-card: light-dark(#f7f7f5, #191b1a);
+  --stat-cpu: light-dark(#f47230, #e76624);
+  --stat-memory: light-dark(#257de0, #338ced);
+  --stat-sandboxes: light-dark(#00b894, #00a888);
   --console-bg: light-dark(#15171a, #0b0c0c);
   --console-fg: #d7dad4;
   --console-dim: #8b9188;
@@ -437,6 +442,34 @@ details.more > .stack { margin-top: 16px; }
 .metric-now { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tip { position: absolute; pointer-events: none; z-index: 5; background: var(--surface); border-radius: var(--radius-sm); box-shadow: var(--shadow-md); padding: 6px 8px; font-size: 12px; white-space: nowrap; transform: translate(-50%, -100%); }
 .tip .sw, .legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+/* ---------- statistics: one big number per card, a few facts, and the time around now ---------- */
+.stat-card { background: var(--stat-card); border-radius: 12px; padding: 20px 24px 16px; min-width: 0; }
+.stat-card + .stat-card { margin-top: 16px; }
+.stat-card .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 32px; margin-bottom: 16px; }
+.stat-card h2 { font-size: 16px; line-height: 24px; display: flex; align-items: center; gap: 8px; }
+.stat-card h2::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.stat-card h2 small { font-size: 13px; font-weight: 400; color: var(--text-3); }
+.stat-card .hero { font-size: 44px; line-height: 52px; font-weight: 600; letter-spacing: -.03em; white-space: nowrap; }
+.stat-card .hero small { font-size: 16px; font-weight: 400; letter-spacing: 0; color: var(--text-3); margin-left: 8px; }
+.stat-card dl { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: 0; align-self: flex-end; }
+.stat-card dt { color: var(--text-3); font-size: 13px; }
+.stat-card dd { margin: 0; font-weight: 500; font-variant-numeric: tabular-nums; }
+.stat-card .legend { margin-top: 8px; }
+.stat-card .legend svg { width: 20px; height: 8px; margin-right: 6px; }
+.timeline { position: relative; outline-offset: 4px; }
+.timeline svg.plot { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
+.timeline .grid-line { stroke: var(--border); }
+.timeline .axis-text { fill: var(--text-3); font: 12px var(--font); font-variant-numeric: tabular-nums; }
+.timeline .now { stroke: var(--text-3); }
+.timeline .cross { stroke: var(--c); stroke-opacity: .6; }
+.timeline .used, .legend .used { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.timeline .booked, .legend .booked { fill: none; stroke: var(--text-3); stroke-width: 1.5; stroke-linejoin: round; }
+.timeline .ahead, .legend .ahead { stroke-dasharray: 5 4; }
+.timeline .dot { fill: var(--c); stroke: var(--stat-card); stroke-width: 2; }
+.timeline .dot.live { animation: live 2s ease-out infinite; stroke: var(--c); stroke-width: 0; }
+@keyframes live { from { stroke-width: 0; stroke-opacity: .5; } to { stroke-width: 18; stroke-opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .timeline .dot.live { animation: none; } }
 
 /* ---------- API explorer ---------- */
 .explorer { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); min-height: 70vh; }

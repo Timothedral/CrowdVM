@@ -74,13 +74,13 @@ A page module exports `default async function (ctx)` and appends to `ctx.root`. 
 
 ## Navigation (`main.js`)
 
-The sidebar shows the daily pages (`MAIN`: Sandboxes, Snapshots, Nodes, Environments, Credits). All others are in `SETTINGS` and replace the sidebar while one of them is open. Keys: `g` then the letter in those lists, `c` create, `/` filter, `?` help. A new page needs a line in `ROUTES` and, if it is a top page, in one of the two lists. Every old URL must keep working.
+The sidebar shows the daily pages (`MAIN`: Sandboxes, Statistics, Snapshots, Nodes, Environments, Credits). All others are in `SETTINGS` and replace the sidebar while one of them is open. Keys: `g` then the letter in those lists, `c` create, `/` filter, `?` help. A new page needs a line in `ROUTES` and, if it is a top page, in one of the two lists. Every old URL must keep working.
 
 ## Do not
 
 - Do not put a box in a box, a border around a fact, or a fill behind a label. No `.card` for lists, forms or facts.
 - Do not show a status that says "all good" on every row (`online`, `active`, `ok`). Leave it out.
-- Do not use colour to decorate: no coloured icons, tier or level colours, gradients, glows, shadows on page content, or emoji.
+- Do not use colour to decorate (the one exception is Statistics, `stats.js`: a card, a big number and a colour of its own for each of its three charts): no coloured icons, tier or level colours, gradients, glows, shadows on page content, or emoji.
 - Do not write uppercase labels, a paragraph under a title, or marketing words. No "Welcome", "powerful", "simply".
 - Do not add CSS classes, colours, font sizes, icons-with-labels or a second way to do something a component above does. For a one-off layout use `style: {…}` with the spacing steps. If a component is missing, say so in your report.
 - Do not edit `app.css`, `dom.js`, `ui.js`, `icons.js`, `main.js` or `sbx.js` from a page task; do not add a dependency, a build step or a network font.

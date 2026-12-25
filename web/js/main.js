@@ -4,7 +4,7 @@ import { api, auth, setUnauthorizedHandler, setOrgScope } from './api.js';
 import { openMenu, modal, toastErr, toast, brand, empty, errorBox } from './ui.js';
 
 // [path, label, key after "g"]. MAIN is the sidebar. SETTINGS replaces it on a settings page; a gap divides its groups.
-const MAIN = [['/sandboxes', 'Sandboxes', 's'], ['/snapshots', 'Snapshots', 'p'], ['/nodes', 'Nodes', 'n'], ['/environments', 'Environments', 'e'], ['/credits', 'Credits', 'c']];
+const MAIN = [['/sandboxes', 'Sandboxes', 's'], ['/stats', 'Statistics', 'd'], ['/snapshots', 'Snapshots', 'p'], ['/nodes', 'Nodes', 'n'], ['/environments', 'Environments', 'e'], ['/credits', 'Credits', 'c']];
 const SETTINGS = [
   [['/account', 'Account', 'u'], ['/org', 'Organization', 'o']],
   [['/ai', 'AI credentials', 'a'], ['/keys', 'API keys', 'k']],
@@ -24,6 +24,7 @@ const ROUTES = [
   [/^\/desktop\/(?<id>[\w-]+)$/, 'desktop', { public: true, bare: true }],
   [/^\/sandboxes$/, 'sandboxes'],
   [/^\/sandboxes\/(?<id>[\w-]+)(?:\/(?<tab>[\w-]+))?$/, 'sandbox'],
+  [/^\/stats$/, 'stats'],
   [/^\/snapshots$/, 'snapshots'],
   [/^\/nodes(?:\/(?<id>[^/]+))?$/, 'nodes'],
   [/^\/environments$/, 'environments'],

@@ -63,11 +63,14 @@ type taskPlaces struct {
 	m      map[string]taskPlace // by task id
 	gone   map[string]time.Time // ids that ended: a late request must not bring them back
 	since  time.Time            // when this server started
+	// started counts new tasks by node since the latest statistics sample.
+	started map[string]int
 }
 
 func init() {
 	RegisterFeature("tasks", func(s *Server) error {
 		s.places.m, s.places.gone, s.places.since = map[string]taskPlace{}, map[string]time.Time{}, time.Now()
+		s.places.started = map[string]int{}
 		s.API("PUT /tasks/{taskId}", "sandbox.create", s.handlePutTask)
 		s.API("DELETE /tasks/{taskId}", "sandbox.create", s.handleDeleteTask)
 		return nil
@@ -308,12 +311,17 @@ func (s *Server) giveTaskPlace(c *Ctx, u *User, org *Org, id, key string, gib in
 			}
 		}
 	}
+	nodeID := ""
+	if sb, err := s.SandboxByID(p.sandbox); err == nil {
+		nodeID = sb.NodeID
+	}
 	s.places.mu.Lock()
 	defer s.places.mu.Unlock()
 	if _, gone := s.places.gone[id]; gone {
 		return p, errTaskLost // its client gave up
 	}
 	s.places.m[id] = p
+	s.places.started[nodeID]++
 	return p, nil
 }
 
@@ -407,4 +415,14 @@ func (s *Server) reapTasks() {
 			s.Log.Warn("delete ended task sandbox", "sandbox", sb.ID, "err", err)
 		}
 	}
+}
+
+// tasksByNode counts the tasks that have a place.
+func (s *Server) tasksByNode() map[string]int {
+	out := map[string]int{}
+	for _, sb := range s.taskSandboxes(liveStates) {
+		_, dirs := s.taskRoom(sb)
+		out[sb.NodeID] += len(dirs)
+	}
+	return out
 }

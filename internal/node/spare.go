@@ -33,7 +33,8 @@ func (n *Node) hostLoad() *proto.HostLoad {
 	n.spareCPU = now
 	if l != nil {
 		if last.pid == pid && now.used > last.used {
-			l.CPUBusy = max(0, l.CPUBusy-float64(now.used-last.used)/float64(now.at.Sub(last.at))/float64(runtime.NumCPU()))
+			l.CPUSpare = min(l.CPUBusy, float64(now.used-last.used)/float64(now.at.Sub(last.at))/float64(runtime.NumCPU()))
+			l.CPUBusy -= l.CPUSpare
 		}
 		l.CPUPressure = nil // the spare VM's own waiting is in it
 	}
