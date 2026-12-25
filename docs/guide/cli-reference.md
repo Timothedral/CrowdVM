@@ -3407,7 +3407,7 @@ Flags:
 Use task for builds, tests and linters. Your command may run more than once.
 Never use it to deploy, publish or run migrations.
 
-Your tasks share a spare sandbox on each Linux machine they use. There's no
+Your tasks share a spare sandbox on each machine they use. There's no
 size to pick and nothing to delete. If no machine has room, task waits up to
 15 minutes. If a sandbox needs the room, task starts your command again
 elsewhere up to three times. If it runs out of RAM, task retries with twice
