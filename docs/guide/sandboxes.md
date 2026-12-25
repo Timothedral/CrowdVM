@@ -229,6 +229,42 @@ a hash of the git remote, not by name or path. Sandboxes created with
 `crowdvm run`, `stop` and `delete` print the hint for the sandbox they end, `new` the one
 from at least two earlier sandboxes of the project. With `--json` it is the field `hint`.
 
+## Tasks
+
+Use `crowdvm task` for short builds, tests and linters. There is no size to
+pick and nothing to delete. **Your command may run more than once.** Never use
+a task to deploy, publish or run migrations.
+
+```sh
+crowdvm task --push . -- go test ./...
+crowdvm task --push . --memory 4 --cwd web -- "npm ci && npm test"
+```
+
+Your tasks share one spare sandbox per Linux machine. The first task starts it.
+In our test the first task took about 13 seconds to start and later ones about
+0.1 seconds. `crowdvm list` shows it with the name "crowdvm tasks", and it ends
+about five minutes after the last task. While it exists, it costs the same
+credits as an ordinary sandbox of its size.
+
+Tasks use idle CPU and free RAM and book no vCPUs.
+
+- If no machine has room, the CLI waits up to 15 minutes. Add `--fail-fast`
+  to get `no_ready_machine` immediately.
+- If an ordinary sandbox needs the room, the CLI restarts your command elsewhere
+  up to three times. If it loses its place again, the CLI exits with 125.
+- Tasks start with 1 GB of RAM unless you set `--memory`. If a task runs out,
+  the CLI retries with twice as much RAM, up to 7 GB.
+
+On a terminal you see stdout as the command runs. In a pipe or file you get
+only the last attempt's stdout when it ends. Stderr appears immediately.
+The CLI returns the command's exit code, 124 on timeout or 125 on a CrowdVM error.
+
+With `--push`, a later task from the same directory can reuse build output in
+the same sandbox. Concurrent tasks get separate folders but share processes,
+a home directory, ports and your environment. Use `crowdvm run` or `crowdvm new`
+for untrusted code, servers on fixed ports, GPUs or more than 7 GB of RAM.
+Use `crowdvm new` if you need to copy results back.
+
 ## Spare sandboxes
 
 Booked vCPUs are idle most of the time. A spare sandbox runs on that idle CPU time:

@@ -65,6 +65,7 @@ Run and access:
   scp                Copy files to or from a sandbox (ID:/path is the remote side)
   ssh                Open an SSH session in a sandbox, or run one command
   ssh-config         Write an OpenSSH config entry for a sandbox (for ssh, scp, VS Code, rsync)
+  task               Run a short, repeatable job on idle CPU and free RAM
   tunnel             Bridge stdin/stdout to a TCP port in the sandbox (ssh ProxyCommand)
   wait               Wait until a background command ends or a check succeeds
 
@@ -3398,6 +3399,43 @@ Usage:
 
 Flags:
   -h, --help   help for subdomain
+```
+
+## crowdvm task
+
+```text
+Use task for builds, tests and linters. Your command may run more than once.
+Never use it to deploy, publish or run migrations.
+
+Your tasks share a spare sandbox on each Linux machine they use. There's no
+size to pick and nothing to delete. If no machine has room, task waits up to
+15 minutes. If a sandbox needs the room, task starts your command again
+elsewhere up to three times. If it runs out of RAM, task retries with twice
+as much, up to 7 GB.
+
+With --push, later tasks from the same directory can reuse build output.
+Concurrent tasks get separate folders but share processes, a home directory,
+ports and your environment. Use 'crowdvm run' or 'crowdvm new' for untrusted
+code, fixed ports, GPUs or more than 7 GB. Use 'crowdvm new' to copy files back.
+
+On a terminal, stdout appears immediately. Otherwise you get only the final
+attempt's stdout when it ends. Stderr always appears immediately.
+The exit code is the command's, 124 on timeout or 125 on a CrowdVM error.
+
+Usage:
+  crowdvm task [flags] [--] COMMAND...
+
+Examples:
+  crowdvm task --push . -- go test ./...
+  crowdvm task --push . --memory 4 --cwd web -- "npm ci && npm test"
+
+Flags:
+      --cwd string    working directory relative to the task folder or pushed directory
+      --fail-fast     fail with no_ready_machine instead of waiting up to 15 minutes for room
+  -h, --help          help for task
+      --memory int    initial RAM in GB (1 to 7) (default 1)
+      --push string   copy this local directory to the sandbox and run there
+      --timeout int   stop each attempt after this many seconds and exit 124 (0 = no limit)
 ```
 
 ## crowdvm telemetry

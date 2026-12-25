@@ -62,7 +62,9 @@ crowdvm stop "$id"                                       # keeps the disk; crowd
   output lines and its exit code. `crowdvm wait "$id" --until 'test -e done'` waits for
   a condition in the sandbox. With `--timeout 540` it gives up before the time limit of
   the agent's tool (exit 124) and the job runs on. Do not loop over `sleep`.
-- One-shot jobs: `crowdvm run --push . --type small -- make test` creates a sandbox,
+- For short builds, tests and linters, try [`crowdvm task --push . -- make test`](sandboxes.md#tasks)
+  first. Tasks share a sandbox and may run more than once.
+- For a one-shot job in its own sandbox, `crowdvm run --push . --type small -- make test` creates a sandbox,
   runs the command and deletes the sandbox.
 - Parallel work: prepare one sandbox, then `crowdvm fork "$id" --wait` as often as you
   need. A fork of a running sandbox is a copy of its disk at that moment.

@@ -38,22 +38,24 @@ func (a *App) taskCmd() *cobra.Command {
 	var t task
 	cmd := &cobra.Command{
 		Use:   "task [flags] [--] COMMAND...",
-		Short: "Run a small command in the gaps between sandboxes",
-		Long: `Run a small command on RAM and CPU time that sandboxes leave over. There is no
-size to choose and nothing to delete: your tasks share a sandbox of their own on
-a machine with room, many at a time, which starts with the first task and ends a
-few minutes after the last. The exit code is the command's; 124 = the timeout
-hit, 125 = an error of CrowdVM, not of your command.
+		Short: "Run a short, repeatable job on idle CPU and free RAM",
+		Long: `Use task for builds, tests and linters. Your command may run more than once.
+Never use it to deploy, publish or run migrations.
 
-A task may run more than once: when its machine is needed for a sandbox, or when
-it runs out of RAM, it starts again elsewhere or with more. So use it for work
-that can be repeated: builds, tests, linters. To not mix up the runs, its stdout
-appears at the end, unless it goes to a terminal; its stderr appears at once.
+Your tasks share a spare sandbox on each Linux machine they use. There's no
+size to pick and nothing to delete. If no machine has room, task waits up to
+15 minutes. If a sandbox needs the room, task starts your command again
+elsewhere up to three times. If it runs out of RAM, task retries with twice
+as much, up to 7 GB.
 
-Your tasks see each other's processes, files and ports. With --push, a later
-task from the same directory finds what an earlier one built there. For servers
-on fixed ports, code you do not trust, GPUs or results to copy back use
-'crowdvm run' or 'crowdvm new'.`,
+With --push, later tasks from the same directory can reuse build output.
+Concurrent tasks get separate folders but share processes, a home directory,
+ports and your environment. Use 'crowdvm run' or 'crowdvm new' for untrusted
+code, fixed ports, GPUs or more than 7 GB. Use 'crowdvm new' to copy files back.
+
+On a terminal, stdout appears immediately. Otherwise you get only the final
+attempt's stdout when it ends. Stderr always appears immediately.
+The exit code is the command's, 124 on timeout or 125 on a CrowdVM error.`,
 		Example: `  crowdvm task --push . -- go test ./...
   crowdvm task --push . --memory 4 --cwd web -- "npm ci && npm test"`,
 		Args: cobra.MinimumNArgs(1),
@@ -77,11 +79,11 @@ on fixed ports, code you do not trust, GPUs or results to copy back use
 	}
 	cmd.Flags().SetInterspersed(false)
 	f := cmd.Flags()
-	f.StringVar(&t.push, "push", "", "copy this local directory in first and run there")
-	f.StringVar(&t.cwd, "cwd", "", "working directory, relative to the pushed one")
-	f.IntVar(&t.memory, "memory", 1, "GB of RAM to start with; a task that needs more starts again with twice as much, up to 7")
-	f.IntVar(&t.timeout, "timeout", 0, "stop after this many seconds and exit 124 (0 = no limit)")
-	f.BoolVar(&t.failFast, "fail-fast", false, "fail with no_ready_machine instead of waiting for room")
+	f.StringVar(&t.push, "push", "", "copy this local directory to the sandbox and run there")
+	f.StringVar(&t.cwd, "cwd", "", "working directory relative to the task folder or pushed directory")
+	f.IntVar(&t.memory, "memory", 1, "initial RAM in GB (1 to 7)")
+	f.IntVar(&t.timeout, "timeout", 0, "stop each attempt after this many seconds and exit 124 (0 = no limit)")
+	f.BoolVar(&t.failFast, "fail-fast", false, "fail with no_ready_machine instead of waiting up to 15 minutes for room")
 	return cmd
 }
 
@@ -110,11 +112,11 @@ func (a *App) runTask(ctx context.Context, c *client.Client, t task) (int, error
 		switch {
 		case errors.Is(err, errTaskLost) && lost < taskRestarts:
 			lost++
-			a.info("crowdvm: the task's machine was needed or went away; starting it again\n")
+			a.info("crowdvm: the task lost its place. CrowdVM is starting it again\n")
 			discard()
 			continue
 		case errors.Is(err, errTaskLost):
-			err = fmt.Errorf("the task lost its place %d times, the machines are needed for sandboxes; try later, or use crowdvm run", lost+1)
+			err = fmt.Errorf("the task lost its place %d times. Try later or use crowdvm run", lost+1)
 		case err == nil && res.OOMKilled && code != 0 && t.memory < maxTaskGB:
 			t.memory = min(2*t.memory, maxTaskGB)
 			a.info("crowdvm: the task ran out of RAM; starting it again with %d GB\n", t.memory)
@@ -124,7 +126,7 @@ func (a *App) runTask(ctx context.Context, c *client.Client, t task) (int, error
 			a.info("crowdvm: the task ran out of RAM (%d GB); for more use crowdvm run --type\n", t.memory)
 		}
 		if ie := (infraError{}); errors.As(err, &ie) && ie.next != "" {
-			ie.next = "The server ends the task if it still runs; start it again." // nobody keeps its place
+			ie.next = "The server will stop the task if it is still running. Start it again." // nobody keeps its place
 			err = ie
 		}
 		if kept != nil {

@@ -50,6 +50,11 @@ them the URL and code, then run `crowdvm login --wait`. Never invent a key or a 
 
 ## One-shot job
 
+Try `crowdvm task --push . -- make test` first for short, repeatable builds, tests
+and linters. Tasks share a sandbox and can run more than once. Never use them for
+deploys, publishing or migrations. Use `run` for a job that needs its own sandbox,
+a GPU or more than 7 GB. Use `new` for servers or to copy results back.
+
 ```sh
 crowdvm run --push . --type 8c4g -- make -j8 test
 ```
