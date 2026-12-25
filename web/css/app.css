@@ -540,7 +540,7 @@ pre.code.op-body { max-height: 460px; white-space: pre-wrap; word-break: break-w
   .t.rows td[data-label]:not(:first-child, .act)::before { content: attr(data-label); color: var(--text-3); font-size: 12px; }
   .t.rows td[data-label=""]::before { display: none; }
   .t.rows .use { flex-direction: row; align-items: center; gap: 6px; width: auto; }
-  .t.rows td:has(> .use) { flex: 0 0 156px; }
+  .t.rows td:has(> .use) { flex: none; min-width: 156px; }
   .t.rows .use .bar { width: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
