@@ -504,6 +504,7 @@ func (s *Server) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 		s.Log.Warn("node connect: upgrade failed", "node", n.ID, "err", err)
 		return
 	}
+	connected := time.Now()
 	conn := newNodeConn(n.ID, sess)
 	conn.transport.route = s.guestRoute
 	if old := s.nodes.set(n.ID, conn); old != nil {
@@ -529,8 +530,9 @@ func (s *Server) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	_ = mux.Serve(sess, h)
 	close(done)
 	_ = sess.Close()
+	_, ended := sess.Accept() // why: "keepalive timeout" is a node that was silent for too long
 	if s.nodes.remove(n.ID, conn) {
-		s.Log.Info("node disconnected", "node", n.ID)
+		s.Log.Info("node disconnected", "node", n.ID, "after", time.Since(connected).Round(time.Second), "err", ended)
 		_, _ = s.DB.Exec(`UPDATE nodes SET connected_at=NULL, last_seen_at=? WHERE id=?`, store.Now(), n.ID)
 		s.Bus.Publish(Event{Type: EvNodeOffline, NodeID: n.ID})
 		if s.ctx.Err() == nil {
