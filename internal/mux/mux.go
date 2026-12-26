@@ -56,10 +56,12 @@ func Accept(w http.ResponseWriter, r *http.Request) (*yamux.Session, error) {
 	return yamux.Server(OneWrite(nc), Config())
 }
 
-// dialHTTP is http.DefaultClient with Prompt connections.
+// dialHTTP is http.DefaultClient with Patient connections: the session decides
+// when the link is gone. Windows gave up sooner, dozens of times a day on a
+// powerline link.
 var dialHTTP = func() *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: Prompt}).DialContext
+	t.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: Patient}).DialContext
 	return &http.Client{Transport: t}
 }()
 
