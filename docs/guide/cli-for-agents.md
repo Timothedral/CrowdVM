@@ -161,21 +161,22 @@ node with room instead of failing.
 
 ## Using what is free
 
-To spread work over the pool as availability allows, ask how much fits before you
-split it, and fall back to local compute instead of waiting:
+Check what fits before you split the work. For example, `small (0 fit now, 2 with --spare)`
+means two small sandboxes may still start on idle CPU time.
 
 ```sh
-crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow}'
+crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow, fitsSpare}'
 ```
 
-`fitsNow` is how many sandboxes of that size the caller can start right now: free room
-on online, unpaused nodes (by the same checks the scheduler runs, including a host
-short of memory), capped by the account's active-sandbox limit, and 0 when starts are
-blocked (credits, rate limit) or the size is not allowed. An overloaded node counts as
-full, though a sandbox that fits nowhere else still starts there. It is an estimate: others
-start sandboxes too. So send out at most `fitsNow` pieces, start each with
-`--fail-fast`, and run a piece locally when it fails with `no_ready_machine`,
-`limit_reached` or `rate_limited`. Check again before the next batch.
+- Start up to `fitsNow` ordinary sandboxes of one size with `--fail-fast`. A smaller
+  size may fit if your first choice does not.
+- If none fit or you get `no_ready_machine`, check `fitsSpare`. Even when every
+  `fitsNow` is zero, you can try up to `fitsSpare` sandboxes with `--spare --fail-fast`.
+  Only use spare sandboxes for work you can restart. CrowdVM erases them when
+  ordinary sandboxes need room.
+- Run the rest locally, including pieces that hit `limit_reached` or `rate_limited`.
+- Both counts estimate what fits under your account limits. `fitsSpare` also depends
+  on how many CPU threads are idle. Don't add the counts. Check again before each batch.
 
 ## Placement
 

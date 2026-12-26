@@ -78,7 +78,7 @@ func (s *Server) spareRoom(n *Node, req schedReq, ll *liveLoad) (vcpu int, why s
 }
 
 // spareHint goes with an answer that a request has no room.
-const spareHint = " The same size would start now on idle CPU as a spare sandbox (--spare, in the API \"spare\": true): for work that can start over, as it ends when its machine is needed."
+const spareHint = " If you can start over, retry now with --spare (API: \"spare\": true) to use idle CPU time. CrowdVM erases the sandbox when an ordinary sandbox needs room."
 
 // fitsSpare: req has no room as it is, and would start now as a spare sandbox.
 // Who asks cannot know: booked vCPUs say nothing about how busy they are.

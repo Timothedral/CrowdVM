@@ -290,6 +290,9 @@ needs CPU and can be started again: test shards, compiling, rendering, compressi
 - A machine can run several spare sandboxes at once. Together they can have at most
   as many vCPUs as the machine lends (`cpus`). Nodes running `crowdvm-node` older than 0.1.12
   run only one at a time. Windows requires 0.1.11 or later.
+- If an ordinary sandbox has to wait or the server refuses it for lack of room,
+  the server suggests `--spare` when the same size fits on idle CPU time. Look for
+  `fitsSpare: true` in the waiting sandbox or in the error's `details`.
 - A spare sandbox starts only when at least a fifth of the machine's CPU is idle.
   If less is idle, the request waits or fails with `--fail-fast`. CPU time used by
   running spare sandboxes counts as busy.

@@ -178,19 +178,19 @@ The pool is other people's machines and fills up. When the user says to use Crow
 send out only what fits now and run the rest here. Never wait for room.
 
 ```sh
-crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow}'
+crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow, fitsSpare}'
 ```
 
-- `fitsNow` is how many sandboxes of that size you can start right now: free room on
-  the pool's nodes that are not overloaded, capped by your account limits. It is an
-  estimate; others start sandboxes too. The text form is `crowdvm limits` (`large (3 fit now)`).
-- Send out at most `fitsNow` pieces. If the size you want fits 0, a smaller one may
-  fit. If every size fits 0, run everything locally.
-- Start each with `--fail-fast` (`new`, `fork`, `run`, `resume`). On
-  `no_ready_machine`, `limit_reached` or `rate_limited`, run that piece locally
-  instead and go on.
-- Check `fitsNow` again before each new batch, and stop or delete each sandbox as soon
-  as its piece is done, so its room goes back to the pool.
+- Start up to `fitsNow` ordinary sandboxes of one size with `--fail-fast`. A smaller
+  size may fit if your first choice does not.
+- If none fit or you get `no_ready_machine`, check `fitsSpare`. Even when every
+  `fitsNow` is zero, you can try up to `fitsSpare` sandboxes with `--spare --fail-fast`.
+  Only use spare sandboxes for work you can restart. CrowdVM erases them when
+  ordinary sandboxes need room.
+- Run the rest locally, including pieces that hit `limit_reached` or `rate_limited`.
+- Both counts estimate what fits under your account limits. `fitsSpare` also depends
+  on how many CPU threads are idle. Don't add the counts. Check again before each batch.
+- Stop or delete each sandbox as soon as its piece is done.
 - `crowdvm nodes` shows the pool per node: free room, and live load in `--json`
   (`load.cpuBusy`, `load.hot`: the machine is busy with its owner's work or a stalled disk).
 
