@@ -1,14 +1,17 @@
 package qemu
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/node/vm"
@@ -54,19 +57,34 @@ func detectLazy(qimg string) bool {
 	for _, f := range regexp.MustCompile(`\S+`).FindAll(m[1], -1) {
 		has[string(f)] = true
 	}
-	return has["http"] && has["copy-on-read"] && httpDriverLoads(qimg)
+	return has["http"] && has["copy-on-read"] && httpDriverWorks(qimg)
 }
 
-// httpDriverLoads: modular QEMU builds (Arch, CachyOS: the qemu-block-curl
-// package) list "http" in --help even when the curl module is missing, and
-// every lazy boot then fails with "Unknown protocol 'http'". Open a closed
-// local port: a missing driver says so, a present one fails to connect.
-func httpDriverLoads(qimg string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// httpDriverWorks reads a file over HTTP with qemu-img. "http" in --help is not
+// enough: modular builds (Arch, CachyOS: the qemu-block-curl package) list it
+// without the module, and QEMU on Windows (seen on 11.1) connects but never gets
+// the data ("fd is not a socket, AIO implementation is missing").
+func httpDriverWorks(qimg string) bool {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return false
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(make([]byte, 64<<10)))
+	})}
+	go srv.Serve(l)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, qimg, "info", "http://127.0.0.1:1/probe").CombinedOutput()
-	s := string(out)
-	return ctx.Err() == nil && !strings.Contains(s, "Unknown protocol") && !strings.Contains(s, "Unknown driver")
+	// Without a format it has to read the file to find one.
+	return exec.CommandContext(ctx, qimg, "info", `json:{"file":`+httpFile("http://"+l.Addr().String()+"/probe", 5)+`}`).Run() == nil
+}
+
+// httpFile is the block device (JSON) that reads url. By default QEMU gives a
+// request up after 5 s, which a full link takes now and then.
+func httpFile(url string, timeout int) string {
+	b, _ := json.Marshal(map[string]any{"driver": "http", "url": url, "timeout": timeout})
+	return string(b)
 }
 
 func (d *Driver) LazyChain() bool { return d.lazyOK }
@@ -113,7 +131,7 @@ func (d *Driver) createLazy(m *machine, spec proto.VMSpec, chain []proto.Snapsho
 	d.mu.Unlock()
 	top := d.store.abs(lz[0].File)
 	if lz[0].URL != "" {
-		top = lz[0].URL
+		top = `json:{"driver":"qcow2","file":` + httpFile(lz[0].URL, 120) + `}`
 	}
 	ti, err := d.store.info(top) // qemu-img reads the header over http
 	if err != nil {
