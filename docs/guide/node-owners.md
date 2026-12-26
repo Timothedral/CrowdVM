@@ -80,10 +80,10 @@ gpu=a100` (this replaces all labels; `--label ""` removes them all).
 
 ## Statistics
 
-Open **Statistics** in the dashboard sidebar (`/stats`) and select a machine.
+Open **Statistics** in the dashboard sidebar (`/stats`). Select a machine to see only that one.
 CPU and memory use include everything running on the machine. Booked amounts are sandbox reservations.
 Look for idle CPU threads and free memory. Spare sandboxes and tasks can use both even when all vCPUs are booked.
-After **Now**, the dashed lines show what stays booked or running if sandboxes stop on schedule and nothing new starts.
+With **All** selected, each chart shows every machine as a band of its own colour, with its current amount below. Point at a chart to see the amounts at another time.
 The page refreshes every 5 seconds. Starting with version 0.1.11, the server keeps one sample per minute for 7 days.
 
 ## Capacity

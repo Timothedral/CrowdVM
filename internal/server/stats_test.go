@@ -27,7 +27,7 @@ func TestStats(t *testing.T) {
 	if r.Status != 200 {
 		t.Fatal(r)
 	}
-	points, ahead, nodes := r.Get("points").([]any), r.Get("ahead").([]any), r.Get("nodes").([]any)
+	points, nodes := r.Get("points").([]any), r.Get("nodes").([]any)
 	if len(points) < 3 || len(points) > 4 || len(nodes) != 1 {
 		t.Fatalf("%d points of %d nodes: %s", len(points), len(nodes), r)
 	}
@@ -41,12 +41,13 @@ func TestStats(t *testing.T) {
 	if r.Get("tasksStarted") != 1.0 || r.Get("started") != 2.0 || r.Get("waiting") != 0.0 {
 		t.Errorf("counts: %s", r)
 	}
-	// The task's sandbox stops first (5 minutes), then the other one.
-	if len(ahead) != 3 {
-		t.Fatalf("ahead: %v", ahead)
+	for k, want := range map[string]float64{"cpu": threads * 0.375, "memoryMiB": 8192, "sandboxes": 2} {
+		if part := r.Get("byNode." + n.ID + "." + k).([]any); len(part) != len(points) || part[len(part)-1] != want {
+			t.Errorf("%s of the node: %v, want %v at last", k, part, want)
+		}
 	}
-	if a, b := ahead[1].(map[string]any), ahead[2].(map[string]any); a["vcpuBooked"] != 4.0 || a["sandboxes"] != 1.0 || b["vcpuBooked"] != 0.0 || b["memoryBookedMiB"] != 0.0 {
-		t.Errorf("ahead: %v", ahead)
+	if m := r.Get("machines").([]any); len(m) != 1 || m[0].(map[string]any)["id"] != n.ID {
+		t.Errorf("machines: %v", m)
 	}
 
 	if r := env.Do(other, "GET", "/api/v1/stats?minutes=10080&node="+n.ID, nil); r.Status != 200 || len(r.Get("points").([]any)) == 0 {
@@ -77,6 +78,9 @@ func TestStatsOfNodesThatComeAndGo(t *testing.T) {
 	r := env.Do(env.AdminKey, "GET", "/api/v1/stats?minutes=2400", nil) // steps of 10 minutes
 	if p := r.Get("points").([]any); r.Get("stepSeconds") != 600.0 || p[0].(map[string]any)["cpu"] != 4.4 {
 		t.Errorf("4 threads for 10 minutes and 4 more for the last one: %s", r)
+	}
+	if a, b := r.Get("byNode."+n.ID+".cpu").([]any), r.Get("byNode.node_other.cpu").([]any); a[0] != 4.0 || b[0] != 0.4 {
+		t.Errorf("the parts must add up to the point: %v and %v", a, b)
 	}
 
 	putTask(env, env.AdminKey, 1, 1, nil) // no load reported yet: no sample

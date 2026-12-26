@@ -10,15 +10,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crowdvm/crowdvm/internal/api"
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
 const (
 	statsStep   = time.Minute
 	statsKeep   = 7 * 24 * time.Hour
-	statsPoints = 240            // at most, per answer
-	statsAhead  = 12 * time.Hour // the farthest look ahead
+	statsPoints = 240 // at most, per answer
 )
 
 func init() {
@@ -144,13 +142,11 @@ type statsPoint struct {
 	Tasks        float64 `json:"tasks"`
 }
 
-// statsAheadPoint: from At on, this much is booked, if running sandboxes stop
-// at their time and no others start.
-type statsAheadPoint struct {
-	At           any `json:"at"`
-	VCPU         int `json:"vcpuBooked"`
-	MemBookedMiB int `json:"memoryBookedMiB"`
-	Sandboxes    int `json:"sandboxes"`
+// statsSplit is one node's part of each point, in their order.
+type statsSplit struct {
+	CPU       []float64 `json:"cpu"`
+	MemMiB    []float64 `json:"memoryMiB"`
+	Sandboxes []float64 `json:"sandboxes"`
 }
 
 // handleStats: GET /stats?minutes=60&node=ID. The numbers cover the whole pool
@@ -177,10 +173,10 @@ func (s *Server) handleStats(c *Ctx) error {
 	from := now.Add(-time.Duration(minutes) * time.Minute)
 	step := max((time.Duration(minutes)*time.Minute/statsPoints + statsStep - 1).Truncate(statsStep), statsStep)
 
-	points := []statsPoint{}
+	points, index, minutesOf := []statsPoint{}, map[int64]int{}, []float64{}
 	// The nodes of a minute together, then the mean of the step's minutes: a
 	// node that was there for a part of it counts for that part.
-	rows, err := s.DB.Query(`SELECT at/?1*?1 AS b, AVG(cpu), AVG(spare), AVG(vcpu), AVG(mem), AVG(booked), AVG(vms), AVG(tasks) FROM (
+	rows, err := s.DB.Query(`SELECT at/?1*?1 AS b, AVG(cpu), AVG(spare), AVG(vcpu), AVG(mem), AVG(booked), AVG(vms), AVG(tasks), COUNT(*) FROM (
 		SELECT at, SUM(cpu) AS cpu, SUM(cpu_spare) AS spare, SUM(vcpu) AS vcpu, SUM(mem_mib) AS mem, SUM(mem_booked_mib) AS booked, SUM(sandboxes) AS vms, SUM(tasks) AS tasks
 		FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3) GROUP BY at) GROUP BY b ORDER BY b`, step.Milliseconds(), from.UnixMilli(), node)
 	if err != nil {
@@ -190,16 +186,29 @@ func (s *Server) handleStats(c *Ctx) error {
 	for rows.Next() {
 		var at int64
 		var p statsPoint
-		var mem, booked float64
-		if err := rows.Scan(&at, &p.CPU, &p.CPUSpare, &p.VCPU, &mem, &booked, &p.Sandboxes, &p.Tasks); err != nil {
+		var mem, booked, n float64
+		if err := rows.Scan(&at, &p.CPU, &p.CPUSpare, &p.VCPU, &mem, &booked, &p.Sandboxes, &p.Tasks, &n); err != nil {
 			return err
 		}
 		p.At, p.MemMiB, p.MemBookedMiB = ts(time.UnixMilli(at)), int(math.Round(mem)), int(math.Round(booked))
 		p.CPU, p.CPUSpare, p.VCPU, p.Sandboxes, p.Tasks = round2(p.CPU), round2(p.CPUSpare), round2(p.VCPU), round2(p.Sandboxes), round2(p.Tasks)
+		index[at], minutesOf = len(points), append(minutesOf, n)
 		points = append(points, p)
 	}
 	if err := rows.Err(); err != nil {
 		return err
+	}
+	split, err := s.statsByNode(step, from, node, index, minutesOf)
+	if err != nil {
+		return err
+	}
+	nodes, err := s.Nodes()
+	if err != nil {
+		return err
+	}
+	machines := []map[string]any{} // offline ones too: they have a past
+	for _, n := range nodes {
+		machines = append(machines, map[string]any{"id": n.ID, "name": n.Name})
 	}
 
 	var started, tasks, waiting int
@@ -213,9 +222,8 @@ func (s *Server) handleStats(c *Ctx) error {
 		}
 	}
 	s.places.mu.Unlock()
-	ahead := min(time.Duration(minutes)*time.Minute/2, statsAhead)
 	return c.OK(200, "stats", map[string]any{"at": ts(now), "from": ts(from), "stepSeconds": int(step.Seconds()), "nodes": all, "points": points,
-		"until": ts(now.Add(ahead)), "ahead": s.bookedAhead(all, node, now, ahead), "started": started, "tasksStarted": tasks, "waiting": waiting})
+		"machines": machines, "byNode": split, "started": started, "tasksStarted": tasks, "waiting": waiting})
 }
 
 func statsMinutes(q url.Values) (int, error) {
@@ -230,36 +238,33 @@ func statsMinutes(q url.Values) (int, error) {
 	return n, nil
 }
 
-// bookedAhead is a point for now and one for each time that a sandbox stops.
-func (s *Server) bookedAhead(nodes []nodeStats, node string, now time.Time, ahead time.Duration) []statsAheadPoint {
-	p, on := statsAheadPoint{At: ts(now)}, map[string]bool{}
-	for _, n := range nodes {
-		if node == "" || n.ID == node {
-			on[n.ID] = true
-			p.VCPU, p.MemBookedMiB, p.Sandboxes = p.VCPU+n.VCPU, p.MemBookedMiB+n.MemBookedMiB, p.Sandboxes+n.Sandboxes
-		}
-	}
-	out := []statsAheadPoint{p}
-	rows, err := s.DB.Query(`SELECT node_id, size, COALESCE(json_extract(placement,'$.spare'),0), archive_after FROM sandboxes
-		WHERE node_id IS NOT NULL AND deleted_at IS NULL AND archive_after<=? AND `+liveStates+` ORDER BY archive_after`, now.Add(ahead).UnixMilli())
+// statsByNode divides the points among the nodes. The parts add up to the
+// point: each is a sum over the minutes that the point has samples of.
+func (s *Server) statsByNode(step time.Duration, from time.Time, node string, index map[int64]int, minutes []float64) (map[string]*statsSplit, error) {
+	rows, err := s.DB.Query(`SELECT at/?1*?1 AS b, node_id, SUM(cpu), SUM(mem_mib), SUM(sandboxes)
+		FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3) GROUP BY b, node_id`, step.Milliseconds(), from.UnixMilli(), node)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer rows.Close()
+	out := map[string]*statsSplit{}
 	for rows.Next() {
-		var id, size string
-		var spare bool
 		var at int64
-		if rows.Scan(&id, &size, &spare, &at) != nil || !on[id] {
+		var id string
+		var cpu, mem, vms float64
+		if err := rows.Scan(&at, &id, &cpu, &mem, &vms); err != nil {
+			return nil, err
+		}
+		i, ok := index[at]
+		if !ok { // sampled since the points were read
 			continue
 		}
-		spec, _ := api.SizeByName(size)
-		if !spare {
-			p.VCPU -= spec.VCPU
+		x := out[id]
+		if x == nil {
+			x = &statsSplit{make([]float64, len(minutes)), make([]float64, len(minutes)), make([]float64, len(minutes))}
+			out[id] = x
 		}
-		p.MemBookedMiB, p.Sandboxes = p.MemBookedMiB-spec.MemoryMiB, p.Sandboxes-1
-		p.At = ts(time.UnixMilli(max(at, now.UnixMilli())))
-		out = append(out, p)
+		x.CPU[i], x.MemMiB[i], x.Sandboxes[i] = round2(cpu/minutes[i]), math.Round(mem/minutes[i]), round2(vms/minutes[i])
 	}
-	return out
+	return out, rows.Err()
 }

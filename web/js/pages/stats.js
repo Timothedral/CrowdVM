@@ -1,4 +1,4 @@
-// Statistics: what the machines do right now, did before, and have booked ahead.
+// Statistics: what the machines do right now and did before, divided by machine.
 // Data: GET /stats?minutes=&node= (web/README.md). The server samples each online machine once a minute.
 import { h, icon, num, plural, every, patch, dateTime } from '../dom.js';
 import { api, errText } from '../api.js';
@@ -6,6 +6,7 @@ import { pageHead, section, table, usage, segmented, loading, errorBox, empty } 
 
 const RANGES = [['60', '1 h'], ['360', '6 h'], ['1440', '24 h'], ['10080', '7 days']];
 const LAST = { 60: 'last hour', 360: 'last 6 h', 1440: 'last 24 h', 10080: 'last 7 days' };
+const COLORS = 8; // --machine-1 to -8 in app.css
 const gib = (mib) => mib / 1024;
 const clock = (t, far) => new Date(t).toLocaleString(undefined, { ...(far ? { weekday: 'short' } : {}), hour: '2-digit', minute: '2-digit' });
 
@@ -18,9 +19,9 @@ export default async function (ctx) {
   const stale = h('span.small.faint', { role: 'status' });
   ctx.root.append(head, h('div.toolbar', machines), h('div.toolbar', segmented(RANGES, minutes, (v) => { minutes = v; load(); }, 'Time range'), h('span.grow'), stale), cards, below);
 
-  const cpu = timeline('CPU', '--stat-cpu', { used: 'Threads in use', booked: 'vCPU booked', ahead: 'Booked if nothing new starts', unit: 'threads', bookedUnit: 'vCPU', dp: 1 });
-  const mem = timeline('Memory', '--stat-memory', { used: 'Total in use', booked: 'Booked by sandboxes', ahead: 'Booked if nothing new starts', unit: 'GiB', dp: 1 });
-  const boxes = timeline('Sandboxes', '--stat-sandboxes', { used: 'Running', ahead: 'Running if nothing new starts', unit: '', dp: 0 });
+  const cpu = timeline('CPU', { booked: 'vCPU booked', unit: 'threads', bookedUnit: 'vCPU', dp: 1 });
+  const mem = timeline('Memory', { booked: 'Booked by sandboxes', unit: 'GiB', dp: 1 });
+  const boxes = timeline('Sandboxes', { unit: '', dp: 0 });
 
   async function load() {
     const mine = ++asked; // a later choice makes this answer, or its error, old
@@ -53,15 +54,23 @@ export default async function (ctx) {
       [['', 'All', all.reduce((s, n) => s + n.sandboxes, 0)], ...all.map((n) => [n.id, n.name, n.sandboxes]),
         ...(node && !on.length ? [[node, 'Offline machine']] : [])], node, pick, 'Machine'));
 
-    const at = Date.parse(data.at), x = [Date.parse(data.from), at, Date.parse(data.until)], gap = 3 * data.stepSeconds * 1000;
-    const pts = [...data.points.map((p) => ({ ...p, t: Date.parse(p.at) })).filter((p) => p.t < at - 1000),
-      { t: at, cpu: sum('cpu'), vcpuBooked: sum('vcpuBooked'), memoryMiB: sum('memoryMiB'), memoryBookedMiB: sum('memoryBookedMiB'), sandboxes: sum('sandboxes'), tasks: sum('tasks') }];
-    const now = pts.at(-1), ahead = data.ahead.map((p) => ({ ...p, t: Date.parse(p.at) }));
-    const next = ahead.find((p, i) => i && p.sandboxes < ahead[i - 1].sandboxes), far = x[2] - x[0] > 20 * 3600e3;
+    const at = Date.parse(data.at), x = [Date.parse(data.from), at], gap = 3 * data.stepSeconds * 1000;
+    const past = data.points.map((p, i) => ({ ...p, i, t: Date.parse(p.at) })).filter((p) => p.t < at - 1000);
+    const pts = [...past, { t: at, cpu: sum('cpu'), vcpuBooked: sum('vcpuBooked'), memoryMiB: sum('memoryMiB'), memoryBookedMiB: sum('memoryBookedMiB'), sandboxes: sum('sandboxes'), tasks: sum('tasks') }];
+    const now = pts.at(-1), far = x[1] - x[0] > 20 * 3600e3;
     const peak = (k) => Math.max(...pts.map((p) => p[k])), last = LAST[minutes], who = on.length === 1 ? on[0].name : plural(on.length, 'machine');
     const from = silent ? `${who}, ${silent === on.length ? 'load' : num(silent)} not reported` : who, use = (v) => (known.length ? v : '—');
-    const series = (used, booked, f = (v) => v) => ({ x, gap, far, used: pts.map((p) => [p.t, f(p[used])]),
-      booked: booked && pts.map((p) => [p.t, f(p[booked])]), ahead: ahead.map((p) => [p.t, f(p[booked || used])]) });
+    // A machine keeps its colour on every chart and in every range: its place in the list of all machines, offline ones included.
+    const bands = (k, f) => {
+      const out = data.machines.slice(0, COLORS).map((m, i) => {
+        const live = on.find((n) => n.id === m.id), was = data.byNode[m.id]?.[k];
+        return (live || was) && { name: m.name, color: `var(--machine-${i + 1})`, off: !live, v: [...past.map((p) => f(was?.[p.i] || 0)), f(live?.[k] || 0)] };
+      }).filter(Boolean);
+      // Machines beyond the colours, and removed ones. What rounding leaves is none.
+      const rest = pts.map((p, i) => f(p[k]) - out.reduce((s, b) => s + b.v[i], 0)).map((v) => (v > 0.1 ? v : 0));
+      return rest.some(Boolean) ? [...out, { name: 'Other machines', color: 'var(--text-3)', v: rest }] : out;
+    };
+    const series = (used, booked, f = (v) => v) => ({ x, gap, far, bands: bands(used, f), used: pts.map((p) => [p.t, f(p[used])]), booked: booked && pts.map((p) => [p.t, f(p[booked])]) });
 
     cpu.set({ ...series('cpu', 'vcpuBooked'), max: threads, sub: from, hero: use(num(now.cpu, 1)), of: `of ${num(threads)} threads`, facts: [
       ['Booked', `${num(now.vcpuBooked)} of ${num(sum('vcpuLent'))} vCPU`],
@@ -71,7 +80,6 @@ export default async function (ctx) {
     mem.set({ ...series('memoryMiB', 'memoryBookedMiB', gib), max: memory, sub: from, hero: use(num(gib(now.memoryMiB), 1)), of: `of ${num(memory)} GiB`, facts: [
       ['Booked', `${num(gib(now.memoryBookedMiB))} of ${num(gib(sum('memoryLentMiB')))} GiB`],
       ['Free now', use(`${num(memory - gib(now.memoryMiB), 1)} GiB`)],
-      ['Next to free up', next ? `${num(gib(ahead[0].memoryBookedMiB - next.memoryBookedMiB))} GiB at ${clock(next.t, far)}` : 'None in range'],
       [`Peak, ${last}`, `${num(gib(peak('memoryMiB')), 1)} GiB`]] });
     boxes.set({ ...series('sandboxes'), max: 4, whole: true, sub: who, hero: num(now.sandboxes), of: 'running', facts: [
       ['Waiting (all machines)', num(data.waiting)],
@@ -107,72 +115,67 @@ export default async function (ctx) {
 const NS = 'http://www.w3.org/2000/svg';
 const s = (tag, attrs, ...kids) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };
 
-// A card with a big number, facts and a chart whose time runs past now. set(data) redraws it and keeps the crosshair.
-// data: {x: [from, now, until], used, booked, ahead: [[t, v], …], max, hero, of, sub, facts}
-function timeline(title, color, { used, booked, ahead, unit, bookedUnit = unit, dp }) {
-  const sub = h('small'), hero = h('div.hero'), facts = h('dl'), id = `fill${color}`;
+// A card with a big number, facts and a chart up to now, with a band per machine. set(data) redraws it and keeps the crosshair.
+// data: {x: [from, now], used, booked: [[t, v], …], bands: [{name, color, off, v: [a value per point of used]}], max, hero, of, sub, facts}
+function timeline(title, { booked, unit, bookedUnit = unit, dp }) {
+  const sub = h('small'), hero = h('div.hero'), facts = h('dl'), legend = h('div.legend');
   const plot = h('div.timeline', { tabindex: '0', role: 'img' }), tip = h('div.tip', { hidden: true });
-  const key = (cls, text) => h('span', s('svg', { viewBox: '0 0 20 8' }, s('path', { class: cls, d: 'M1,4H19' })), text);
-  const el = h('section.stat-card', h('div.top', h('div', h('h2', title, sub), hero), facts), plot,
-    h('div.legend', key('used', used), booked ? key('booked', booked) : null, key(booked ? 'booked ahead' : 'used ahead', ahead)));
-  el.style.setProperty('--c', `var(${color})`);
-  const val = (v, u = unit) => `${num(v, dp)}${u && ` ${u}`}`;
+  const el = h('section.stat-card', h('div.top', h('div', h('h2', title, sub), hero), facts), plot, legend);
+  const val = (v, u = unit) => `${num(v, dp)}${u && ` ${u}`}`, swatch = (b) => h('span.sw', { style: { background: b.color } });
   let d = null, W = 0, mark = null, show = () => {};
 
   function draw() {
     if (!d || !W) return;
-    const H = W < 560 ? 200 : 260, top = 24, bottom = 26, left = 44, right = 4, [x0, now, x1] = d.x;
+    const H = W < 560 ? 200 : 260, top = 12, bottom = 26, left = 44, right = 8, [x0, now] = d.x;
     const yMax = niceMax(Math.max(d.max || 0, ...d.used.map((p) => p[1]), ...(d.booked || []).map((p) => p[1]), 1), d.whole);
-    const X = (t) => left + ((t - x0) / (x1 - x0)) * (W - left - right), Y = (v) => top + (1 - v / yMax) * (H - top - bottom);
-    const xy = ([t, v]) => `${X(t).toFixed(1)},${Y(v).toFixed(1)}`;
-    const runs = (pts) => { // a machine was away: no line across the gap
+    const X = (t) => left + ((t - x0) / (now - x0)) * (W - left - right), Y = (v) => top + (1 - v / yMax) * (H - top - bottom);
+    const line = (pts) => `M${pts.map(([t, v]) => `${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join('L')}`;
+    // Runs of points, as indexes. No line across a gap, when no machine was there, nor where keep says no.
+    const runs = (keep = () => true) => {
       const out = [];
-      for (const p of pts) { if (!out.length || p[0] - out.at(-1).at(-1)[0] > d.gap) out.push([]); out.at(-1).push(p); }
-      return out;
+      d.used.forEach(([t], i) => {
+        if (!keep(i)) return;
+        const last = out.at(-1)?.at(-1);
+        if (last !== i - 1 || t - d.used[last][0] > d.gap) out.push([]);
+        out.at(-1).push(i);
+      });
+      return out.filter((r) => r.length > 1);
     };
-    const line = (run) => `M${run.map(xy).join('L')}`;
-    // What is booked changes at once, when a sandbox stops.
-    const steps = d.ahead.map(([t, v], i) => (i ? `H${X(t).toFixed(1)}V${Y(v).toFixed(1)}` : `M${xy([t, v])}`)).join('') + `H${X(x1).toFixed(1)}`;
+    const base = d.used.map(() => 0), stack = d.bands.map((b) => {
+      const from = [...base], to = b.v.map((v, i) => (base[i] += v)), at = (of) => (i) => [d.used[i][0], of[i]];
+      return { area: runs().map((r) => s('path', { d: `${line([...r.map(at(to)), ...[...r].reverse().map(at(from))])}Z`, style: `fill:${b.color}`, class: 'band' })),
+        edge: runs((i) => b.v[i] > 0).map((r) => s('path', { d: line(r.map(at(to))), style: `stroke:${b.color}`, class: 'used' })) };
+    });
     const cross = s('line', { class: 'cross', y1: top, y2: H - bottom, visibility: 'hidden' }), dot = s('circle', { class: 'dot', r: 4.5, visibility: 'hidden' });
-    const times = ticks(x0, x1, W < 560 ? 3 : 7), end = d.used.at(-1), nx = X(now);
+    const times = ticks(x0, now, W < 560 ? 3 : 7), end = d.used.at(-1);
     const svg = s('svg', { class: 'plot', viewBox: `0 0 ${W} ${H}`, height: H, 'aria-hidden': 'true' },
-      s('defs', {}, s('linearGradient', { id, x1: 0, x2: 0, y1: 0, y2: 1 },
-        s('stop', { offset: 0, 'stop-color': `var(${color})`, 'stop-opacity': .32 }), s('stop', { offset: 1, 'stop-color': `var(${color})`, 'stop-opacity': .02 }))),
       ...[0, yMax / 2, yMax].flatMap((v) => [s('line', { class: 'grid-line', x1: left, x2: W - right, y1: Y(v), y2: Y(v) }),
         s('text', { class: 'axis-text', x: left - 8, y: Y(v) + 4, 'text-anchor': 'end' }, num(v, 1))]),
       ...times.map((t) => s('text', { class: 'axis-text', x: Math.min(Math.max(X(t), left + 14), W - 20), y: H - 6, 'text-anchor': 'middle' },
-        new Date(t).toLocaleString(undefined, x1 - x0 > 3 * 86400e3 ? { weekday: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' }))),
-      ...runs(d.used).filter((r) => r.length > 1).flatMap((r) => [
-        s('path', { d: `${line(r)}L${X(r.at(-1)[0]).toFixed(1)},${Y(0)}L${X(r[0][0]).toFixed(1)},${Y(0)}Z`, fill: `url(#${id})` }), s('path', { class: 'used', d: line(r) })]),
-      ...(d.booked ? runs(d.booked).filter((r) => r.length > 1).map((r) => s('path', { class: 'booked', d: line(r) })) : []),
-      s('path', { class: d.booked ? 'booked ahead' : 'used ahead', d: steps }),
-      s('line', { class: 'now', x1: nx, x2: nx, y1: top - 6, y2: H - bottom }), s('text', { class: 'axis-text', x: nx, y: top - 12, 'text-anchor': 'middle' }, 'Now'),
-      s('circle', { class: 'dot live', cx: nx, cy: Y(end[1]), r: 4.5 }), s('circle', { class: 'dot', cx: nx, cy: Y(end[1]), r: 4.5 }), cross, dot);
+        new Date(t).toLocaleString(undefined, now - x0 > 3 * 86400e3 ? { weekday: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' }))),
+      ...stack.flatMap((b) => b.area), ...stack.flatMap((b) => b.edge),
+      ...(d.booked ? runs().map((r) => s('path', { class: 'booked', d: line(r.map((i) => d.booked[i])) })) : []),
+      s('circle', { class: 'dot live', cx: X(now), cy: Y(end[1]), r: 4.5 }), s('circle', { class: 'dot', cx: X(now), cy: Y(end[1]), r: 4.5 }), cross, dot);
 
-    // The crosshair stands at a sample, or ahead of now at any time.
+    // The crosshair stands at the sample closest to t.
     show = (t) => {
       mark = t;
       const hide = t == null;
       for (const e of [cross, dot]) e.setAttribute('visibility', hide ? 'hidden' : 'visible');
       tip.hidden = hide;
       if (hide) return;
-      t = Math.min(Math.max(t, x0), x1);
-      let v, text;
-      if (t > now) {
-        v = d.ahead.findLast((p) => p[0] <= t)?.[1] ?? 0;
-        text = [h('b', `${val(v, bookedUnit)} ${booked ? 'booked' : 'running'}`), h('div.faint', `${clock(t, true)} if nothing new starts`)];
-      } else {
-        const i = d.used.reduce((b, p, j) => (Math.abs(p[0] - t) < Math.abs(d.used[b][0] - t) ? j : b), 0);
-        [t, v] = d.used[i];
-        text = [h('b', val(v)), d.booked ? h('div', `${val(d.booked[i][1], bookedUnit)} booked`) : null, h('div.faint', clock(t, true))];
-      }
-      cross.setAttribute('x1', X(t)); cross.setAttribute('x2', X(t)); dot.setAttribute('cx', X(t)); dot.setAttribute('cy', Y(v));
-      tip.replaceChildren(...text.filter(Boolean));
-      tip.style.left = `${Math.min(W - 90, Math.max(90, X(t)))}px`; tip.style.top = `${Math.max(64, Y(v) - 10)}px`;
+      const i = d.used.reduce((b, p, j) => (Math.abs(p[0] - t) < Math.abs(d.used[b][0] - t) ? j : b), 0), [at, v] = d.used[i], x = X(at);
+      cross.setAttribute('x1', x); cross.setAttribute('x2', x); dot.setAttribute('cx', x); dot.setAttribute('cy', Y(v));
+      // The top band first, like in the chart.
+      tip.replaceChildren(h('div.row', h('b', clock(at, true)), h('b', val(v))),
+        ...d.bands.filter((b) => b.v[i] > 0).reverse().map((b) => h('div.row', h('span', swatch(b), b.name), h('span', val(b.v[i])))),
+        ...(d.booked ? [h('div.row.faint', h('span', booked), h('span', val(d.booked[i][1], bookedUnit)))] : []));
+      const w = tip.offsetWidth;
+      tip.style.left = `${x + 12 + w <= W ? x + 12 : Math.max(0, x - 12 - w)}px`;
     };
-    svg.addEventListener('pointermove', (e) => { const b = svg.getBoundingClientRect(); show(x0 + ((e.clientX - b.left) * (W / b.width) - left) / (W - left - right) * (x1 - x0)); });
+    svg.addEventListener('pointermove', (e) => { const b = svg.getBoundingClientRect(); show(x0 + ((e.clientX - b.left) * (W / b.width) - left) / (W - left - right) * (now - x0)); });
     svg.addEventListener('pointerleave', () => show(null));
-    plot.setAttribute('aria-label', `${title} over time: ${val(end[1])} now. Use the left and right arrows to check other times.`);
+    plot.setAttribute('aria-label', `${title} over time: ${val(end[1])} now. ${d.bands.map((b) => `${b.name} ${val(b.v.at(-1))}`).join(', ')}. Use the left and right arrows to check other times.`);
     plot.replaceChildren(svg, tip);
     if (mark != null) show(mark);
   }
@@ -180,7 +183,7 @@ function timeline(title, color, { used, booked, ahead, unit, bookedUnit = unit, 
     const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (!by || !d) return;
     e.preventDefault();
-    show(Math.min(Math.max((mark ?? d.x[1]) + by * (d.x[2] - d.x[0]) / 60, d.x[0]), d.x[2]));
+    show(Math.min(Math.max((mark ?? d.x[1]) + by * (d.x[1] - d.x[0]) / 60, d.x[0]), d.x[1]));
   });
   plot.addEventListener('blur', () => show(null));
   new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== W) { W = w; draw(); } }).observe(plot);
@@ -190,6 +193,8 @@ function timeline(title, color, { used, booked, ahead, unit, bookedUnit = unit, 
     sub.textContent = d.sub;
     hero.replaceChildren(d.hero, h('small', d.of));
     patch(facts, d.facts, () => d.facts.map(([k, v]) => h('div', h('dt', k), h('dd', v))));
+    legend.replaceChildren(...d.bands.map((b) => h('span', swatch(b), b.name, ' ', h('b', b.off ? 'offline' : val(b.v.at(-1))))),
+      ...(booked ? [h('span', s('svg', { viewBox: '0 0 20 8' }, s('path', { class: 'booked', d: 'M1,4H19' })), booked)] : []));
     draw();
   } };
 }
