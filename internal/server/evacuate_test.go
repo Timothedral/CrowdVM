@@ -136,6 +136,10 @@ func TestEvacuateRefusedAndStranded(t *testing.T) {
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")
 
+	// The notice goes once the retry works, which can be before a look at it.
+	if _, err := env.S.DB.Exec(`CREATE TABLE told(id); CREATE TRIGGER told AFTER INSERT ON notices WHEN NEW.kind='stop_failing' BEGIN INSERT INTO told VALUES(NEW.id); END`); err != nil {
+		t.Fatal(err)
+	}
 	a.FailNext("POST /v1/vms/" + id + "/snapshot")
 	path := "/api/v1/nodes/" + a.ID + "/evacuate"
 	if r := env.Do(key, "POST", path, map[string]any{"graceSec": 0}); r.Status != 200 {
@@ -144,7 +148,11 @@ func TestEvacuateRefusedAndStranded(t *testing.T) {
 	if r := env.Do(key, "DELETE", path, nil); r.Status != 409 {
 		t.Fatalf("cancel after the deadline: %s", r)
 	}
-	env.Eventually("stop refused", func() bool { return noticeCount(t, env, id, "stop_failing") == 1 })
+	env.Eventually("stop refused", func() bool {
+		var n int
+		_ = env.S.DB.QueryRow(`SELECT COUNT(*) FROM told`).Scan(&n)
+		return n == 1
+	})
 
 	// The retry saves the disk; no other node: stopped, owner told.
 	r := env.WaitState(key, id, "archived")
