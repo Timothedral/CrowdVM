@@ -1115,13 +1115,13 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 		}
 		sreq := schedReq{Size: spec, Placement: sb.Placement, Chain: chain, ImageID: image, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
 		if _, err := s.placeSandbox(sb.ID, api.StateProvisioning, sreq); err != nil {
-			refused := !s.couldEverPlace(sreq) || req.FailFast && !s.endSpareFor(sreq)
+			refused := !s.couldEverPlace(sreq) || req.FailFast && !s.endSpareFor(sb.ID, sreq)
 			s.auditNoRoom(c, "create", sb.ID, spec.Name, sb.Placement, !refused, err)
 			if refused {
 				_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, sb.ID)
 				s.rollbackCreated(created)
 				if req.FailFast {
-					msg, d := "No machine has room for a "+spec.Name+" sandbox right now"+whyFull(err)+".", map[string]any{"retryAfterSeconds": 5}
+					msg, d := "No machine has room for a "+spec.Name+" sandbox right now"+whyFull(err)+".", map[string]any{"retryAfterSeconds": 5, "full": fullNodes(err)}
 					if fit := s.fitsInstead(sreq, func(sz api.SizeSpec) bool { return s.mayUseSize(u, org, sz) }); fit != "" {
 						msg, d["fitsNow"] = msg+" "+fit+" would start now (--type "+fit+").", fit
 					}

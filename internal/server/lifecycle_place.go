@@ -210,7 +210,7 @@ func (s *Server) tryPlace(id string) bool {
 			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
 		}
 		if store.Now() <= pb.Deadline {
-			s.endSpareFor(req)
+			s.endSpareFor(id, req)
 		}
 		return false
 	}

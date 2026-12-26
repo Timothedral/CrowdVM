@@ -77,8 +77,9 @@ type NodeOptions struct {
 	// GuestChannel: advertise guest-channel boots (the server then sends a
 	// boot stub; a test runs the guest side itself).
 	GuestChannel bool
-	Spare        bool // runs spare sandboxes
-	OneSpare     bool // ... one at a time, like nodes before 0.1.12
+	Spare        bool          // runs spare sandboxes
+	OneSpare     bool          // ... one at a time, like nodes before 0.1.12
+	FetchDelay   time.Duration // how long it downloads a snapshot
 	// NoDiskRekey: a guest-channel node whose guests cannot give a copy its
 	// own disk key (an older node).
 	NoDiskRekey bool
@@ -1129,6 +1130,7 @@ func (n *FakeNode) fetchSnapshot(id string) error {
 	if ref.ParentID != "" && !n.HasSnapshot(ref.ParentID) {
 		return fmt.Errorf("parent %s missing", ref.ParentID)
 	}
+	time.Sleep(n.opts.FetchDelay)
 	if _, err := n.download("snapshot", id); err != nil {
 		return err
 	}

@@ -95,7 +95,7 @@ func smooth(old, v float64) float64 {
 // liveLoad is a fresh load reading for one placement.
 type liveLoad struct {
 	CPU                      float64 // smoothed busy share 0..1
-	CPUSpare                 float64 // what spare sandboxes use on top of it
+	CPUAll                   float64 // the latest reading, with what spare sandboxes use
 	MemTotalMiB, MemAvailMiB int
 	CPUPressure, MemPressure float64 // PSI avg10 %, -1 unknown
 	IOPressure, IOFull       float64 // PSI io "some avg10" %, smoothed "full avg10" %; -1 unknown
@@ -116,7 +116,7 @@ func (c *NodeConn) liveLoad(now time.Time) *liveLoad {
 		return nil
 	}
 	h := c.load.last
-	ll := &liveLoad{CPU: c.load.cpu, CPUSpare: h.CPUSpare, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1, IOPressure: -1, IOFull: c.load.ioFull}
+	ll := &liveLoad{CPU: c.load.cpu, CPUAll: h.CPUBusy + h.CPUSpare, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1, IOPressure: -1, IOFull: c.load.ioFull}
 	if h.CPUPressure != nil {
 		ll.CPUPressure = *h.CPUPressure
 	}

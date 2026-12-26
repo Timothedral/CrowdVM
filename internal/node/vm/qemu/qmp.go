@@ -57,7 +57,11 @@ func dialQMP(ctx context.Context, network, addr string) (*qmp, error) {
 func startQMP(ctx context.Context, c net.Conn, fresh bool) (*qmp, error) {
 	dec := json.NewDecoder(c)
 	if fresh {
-		c.SetDeadline(time.Now().Add(5 * time.Second))
+		until, ok := ctx.Deadline() // with a GPU QEMU may take this long
+		if !ok {
+			until = time.Now().Add(5 * time.Second)
+		}
+		c.SetDeadline(until)
 		var greet qmpMsg
 		if err := dec.Decode(&greet); err != nil || greet.QMP == nil {
 			c.Close()

@@ -90,7 +90,7 @@ func TestSpareLoadDoesNotCount(t *testing.T) {
 	if l == nil || l.CPUPressure != nil {
 		t.Fatalf("load %+v: the CPU pressure is the spare VM's own", l)
 	}
-	if n.spareCPU.used[os.Getpid()] <= a {
+	if n.spareCPU.used[spareProc{"bx_spare", os.Getpid()}] <= a {
 		t.Fatalf("its CPU time was not read: %+v", n.spareCPU)
 	}
 }

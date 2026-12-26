@@ -8,10 +8,15 @@ import (
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
-// spareCPU is the CPU time the spare VMs had used at one time, by process id.
+// spareCPU is the CPU time the spare VMs had used at one time.
 type spareCPU struct {
-	used map[int]time.Duration
+	used map[spareProc]time.Duration
 	at   time.Time
+}
+
+type spareProc struct {
+	sandbox string
+	pid     int
 }
 
 // hostLoad is the load for the heartbeat. What the spare VMs use is free to
@@ -27,13 +32,17 @@ func (n *Node) hostLoad() *proto.HostLoad {
 	if len(spares) == 0 || !ok {
 		return l
 	}
-	now := spareCPU{used: map[int]time.Duration{}, at: time.Now()}
+	now := spareCPU{used: map[spareProc]time.Duration{}, at: time.Now()}
 	var used time.Duration
 	for _, r := range spares {
-		pid := pids.PID(r.id)
-		now.used[pid] = processCPU(pid)
-		if before, ok := last.used[pid]; ok {
-			used += max(0, now.used[pid]-before)
+		p := spareProc{r.id, pids.PID(r.id)}
+		t := processCPU(p.pid)
+		if t == 0 {
+			continue // not known
+		}
+		now.used[p] = t
+		if before, ok := last.used[p]; ok {
+			used += max(0, t-before)
 		}
 	}
 	n.spareCPU = now

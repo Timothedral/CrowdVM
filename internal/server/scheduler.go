@@ -277,6 +277,10 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		return nil, err
 	}
 	reserved := s.reservations("")
+	// After the reservations: one that has left meanwhile must not make room twice.
+	req.Without = slices.DeleteFunc(slices.Clone(req.Without), func(w *Sandbox) bool {
+		return !slices.ContainsFunc(s.sparesOn(w.NodeID), func(sb *Sandbox) bool { return sb.ID == w.ID })
+	})
 	now := time.Now()
 	var cands []candidate
 	var reasons []string
@@ -300,16 +304,16 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		if id == req.Exclude {
 			continue
 		}
+		if why := matchReason(n, req.Placement, req.Owners); why != "" {
+			reasons = append(reasons, n.Name+": "+why)
+			continue
+		}
 		if slices.Contains(req.Tried, id) {
 			full = append(full, n.Name+": just refused it")
 			continue
 		}
 		if n.Info.Paused { // a new sandbox only: the owner paused the node
 			full = append(full, n.Name+": paused by its owner")
-			continue
-		}
-		if why := matchReason(n, req.Placement, req.Owners); why != "" {
-			reasons = append(reasons, n.Name+": "+why)
 			continue
 		}
 		if nodeOutdated(n) && haveCurrent { // like a pause: it can come back once updated
@@ -380,7 +384,8 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 	}
 	if len(cands) == 0 {
 		sort.Strings(full)
-		reasons = append(full, reasons...)
+		reasons = append(reasons, full...)
+		sort.Strings(reasons)
 		reason := "full"
 		msg := fmt.Sprintf("No node has room for a %s sandbox right now.", req.Size.Name)
 		if matching == 0 {
@@ -407,14 +412,19 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 	return best.node, nil
 }
 
-// whyFull is ": " and what pickNode's error says of each node that matches the
-// request, else "".
-func whyFull(err error) string {
+// fullNodes is what pickNode's error says of each node that matches the request.
+func fullNodes(err error) []string {
 	var e *api.Error
 	if !errors.As(err, &e) {
-		return ""
+		return nil
 	}
 	full, _ := e.Err.Details["full"].([]string)
+	return full
+}
+
+// whyFull is ": " and the first of fullNodes for a message, else "".
+func whyFull(err error) string {
+	full := fullNodes(err)
 	if len(full) > 5 {
 		full = append(slices.Clone(full[:5]), fmt.Sprintf("and %d more", len(full)-5))
 	}
@@ -445,12 +455,17 @@ func (s *Server) ownersFor(owner, org string) []string {
 	return out
 }
 
+// needsRekey: a copy made with newDiskKey, until its disk has its own key.
+func (s *Server) needsRekey(sbID string) (yes bool) {
+	_ = s.DB.QueryRow(`SELECT rekey_from!='' OR (COALESCE(json_extract(extra,'$.newDiskKey'),0)=1 AND COALESCE(data_key,'')='') FROM sandboxes WHERE id=?`, sbID).Scan(&yes)
+	return yes
+}
+
 // placeSandbox picks a node and atomically assigns it with the new state.
 func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 	s.schedMu.Lock()
 	defer s.schedMu.Unlock()
-	// A copy made with newDiskKey, until its disk has its own key.
-	_ = s.DB.QueryRow(`SELECT rekey_from!='' OR (COALESCE(json_extract(extra,'$.newDiskKey'),0)=1 AND COALESCE(data_key,'')='') FROM sandboxes WHERE id=?`, sbID).Scan(&req.Rekey)
+	req.Rekey = s.needsRekey(sbID)
 	n, err := s.pickNode(req)
 	if err != nil {
 		return nil, err

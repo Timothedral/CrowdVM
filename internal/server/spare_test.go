@@ -186,7 +186,9 @@ func TestManySparesNeedIdleCPU(t *testing.T) {
 	env, n, create := spareEnv(t, servertest.NodeOptions{Spare: true})
 	spare := map[string]any{"spare": true, "failFast": true}
 	env.WaitState(env.AdminKey, create("2c4g", spare).Str("sandbox.id"), "ready")
-	n.SetLoad(&proto.HostLoad{CPUBusy: 0.3, CPUSpare: 0.6, MemTotalMiB: 32768, MemAvailMiB: 30000})
+	// The smoothed 20 % and what the spare one uses would still be below the limit.
+	n.SetLoad(&proto.HostLoad{CPUBusy: 0.2, MemTotalMiB: 32768, MemAvailMiB: 30000})
+	n.SetLoad(&proto.HostLoad{CPUBusy: 0.5, CPUSpare: 0.4, MemTotalMiB: 32768, MemAvailMiB: 30000})
 	env.Eventually("the first one uses all that is idle", func() bool {
 		r := create("2c2g", spare)
 		if r.Status == 202 {
@@ -227,4 +229,42 @@ func TestRefusalsSayWhy(t *testing.T) {
 	if r := create("2c2g", map[string]any{"failFast": true, "placement": map[string]any{"node": "n"}}); r.Status != 503 || !strings.Contains(r.String(), "right now: n is offline.") {
 		t.Fatalf("its node is offline: %s", r)
 	}
+}
+
+// One that is big enough ends instead of two smaller ones.
+func TestFewestSparesEnd(t *testing.T) {
+	env, _, create := spareEnv(t, servertest.NodeOptions{Spare: true})
+	var ids []string
+	for _, typ := range []string{"2c8g", "2c4g", "2c4g"} {
+		ids = append(ids, create(typ, map[string]any{"spare": true}).Str("sandbox.id"))
+		env.WaitState(env.AdminKey, ids[len(ids)-1], "ready")
+	}
+	if !env.S.FitsWithout("2c24g", ids[1], ids[2]) || env.S.FitsWithout("2c24g", ids[2]) {
+		t.Fatal("the test needs a size that takes the room of both small ones")
+	}
+	env.WaitState(env.AdminKey, create("2c24g", map[string]any{"failFast": true}).Str("sandbox.id"), "ready")
+	env.WaitState(env.AdminKey, ids[0], "archived")
+	for _, id := range ids[1:] {
+		if r := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.state") != "ready" {
+			t.Errorf("more ended than needed: %s", r)
+		}
+	}
+	// What has ended already makes no room twice.
+	if env.S.FitsWithout("2c8g", ids[0]) {
+		t.Error("the room of a sandbox that is gone counts again")
+	}
+}
+
+func TestSpareEndsForFailFastFork(t *testing.T) {
+	env, _, create := spareEnv(t, servertest.NodeOptions{Spare: true})
+	src := create("2c12g", nil).Str("sandbox.id")
+	env.WaitState(env.AdminKey, src, "ready")
+	spare := create("2c12g", map[string]any{"spare": true}).Str("sandbox.id")
+	env.WaitState(env.AdminKey, spare, "ready")
+	r := env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+src+"/fork", map[string]any{"failFast": true})
+	if r.Status != 202 {
+		t.Fatalf("refused because of a spare sandbox: %s", r)
+	}
+	env.WaitState(env.AdminKey, r.Str("sandbox.id"), "ready")
+	env.WaitState(env.AdminKey, spare, "archived")
 }

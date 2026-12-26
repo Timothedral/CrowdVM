@@ -605,6 +605,9 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 	return nil
 }
 
+// chainTouch is how often a boot that waits for its disk says so (a var for the test).
+var chainTouch = time.Minute
+
 // ensureChain makes the node hold snapshot parent and its ancestors,
 // waiting for uploads when another node made them.
 func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, parent string, lazy bool) error {
@@ -617,6 +620,25 @@ func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, p
 		missing = append(missing, id)
 	}
 	slices.Reverse(missing)
+	if len(missing) == 0 {
+		return nil
+	}
+	// The waits below end by themselves, a large disk just takes longer than
+	// the boot timeout (Reap) on a slow link.
+	ctx, done := context.WithCancel(ctx)
+	defer done()
+	tick := time.NewTicker(chainTouch)
+	go func() {
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			_, _ = s.DB.Exec(`UPDATE sandboxes SET updated_at=? WHERE id=? AND node_id=? AND state IN ('provisioning','provisioned','cloning')`, store.Now(), sbID, node.ID)
+		}
+	}()
 	defer layerWaits.Delete(sbID)
 	for _, id := range missing {
 		deadline := time.Now().Add(30 * time.Minute)
@@ -2051,10 +2073,10 @@ func (s *Server) handleResume(c *Ctx) error {
 			return ErrD(409, "sandbox_resuming", "The sandbox just came back with its machine.", map[string]any{"retryable": true})
 		}
 		never := !s.couldEverPlace(sreq)
-		refused := req.FailFast && (never || !s.endSpareFor(sreq))
+		refused := req.FailFast && (never || !s.endSpareFor(sb.ID, sreq))
 		s.auditNoRoom(c, "resume", sb.ID, spec.Name, placement, !refused && !never, err)
 		if refused {
-			return ErrD(503, "no_ready_machine", "No machine has room right now"+whyFull(err)+". The sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
+			return ErrD(503, "no_ready_machine", "No machine has room right now"+whyFull(err)+". The sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5, "full": fullNodes(err)})
 		}
 		if never {
 			return s.neverFitsErr(sreq, err)
@@ -2273,12 +2295,12 @@ func (s *Server) handleFork(c *Ctx) error {
 	}
 	forkWaiting := false
 	if placeErr != nil {
-		refused := req.FailFast || !s.couldEverPlace(sreq)
+		refused := !s.couldEverPlace(sreq) || req.FailFast && !s.endSpareFor(fk.ID, sreq)
 		s.auditNoRoom(c, "fork", fk.ID, spec.Name, placement, !refused, placeErr)
 		if refused {
 			_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, fk.ID)
 			if req.FailFast {
-				placeErr = ErrD(503, "no_ready_machine", "No machine has room right now"+whyFull(placeErr)+". No fork was created.", map[string]any{"retryAfterSeconds": 5})
+				placeErr = ErrD(503, "no_ready_machine", "No machine has room right now"+whyFull(placeErr)+". No fork was created.", map[string]any{"retryAfterSeconds": 5, "full": fullNodes(placeErr)})
 			} else {
 				placeErr = s.neverFitsErr(sreq, placeErr)
 			}
@@ -2307,7 +2329,7 @@ func (s *Server) handleFork(c *Ctx) error {
 				s.Log.Warn("live snapshot for a queued fork failed; it copies the source when placed", "source", src.ID, "err", err)
 			}
 		}
-		s.queueBoot(fk.ID, pendingBoot{Kind: o.Kind, Parent: o.Parent, LiveFrom: o.LiveFrom, State: api.StateCloning, Reason: "capacity"})
+		s.queueBoot(fk.ID, pendingBoot{Kind: o.Kind, Parent: o.Parent, LiveFrom: o.LiveFrom, State: api.StateCloning, Reason: "capacity", Deadline: waitFor(req.FailFast)})
 		fk, _ = s.SandboxByID(fk.ID)
 	} else {
 		s.startBoot(fk, o)
@@ -2345,7 +2367,7 @@ func (s *Server) handleRecover(c *Ctx) error {
 	} else if st.State == proto.VMRunning && st.GuestReady && sb.Health != "degraded" && sb.State != api.StateError {
 		return Err(409, "sandbox_is_reachable", "The sandbox answers normally.")
 	}
-	rctx, rcancel := context.WithTimeout(c.R.Context(), 2*time.Minute)
+	rctx, rcancel := context.WithTimeout(c.R.Context(), 5*time.Minute) // with a GPU it starts slowly
 	defer rcancel()
 	s.guests.expectReboot(sb.ID) // the node's new-ticket request is ours
 	if err := node.Do(rctx, "POST", "/v1/vms/"+sb.ID+"/restart", map[string]any{}, nil); err != nil {

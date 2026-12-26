@@ -3,6 +3,7 @@ package server
 import (
 	"time"
 
+	"github.com/crowdvm/crowdvm/internal/api"
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
@@ -108,4 +109,25 @@ func (s *Server) OpenRunAfterRequeue(id string) {
 		s.queueBootFrom(id, sb.NodeID, pendingBoot{Kind: "resume", Parent: sb.HeadSnapshotID, NotBefore: store.Now() + time.Hour.Milliseconds()})
 		s.openRun(sb)
 	}
+}
+
+// SetChainTouch sets chainTouch and returns the restore function (tests).
+func SetChainTouch(d time.Duration) func() {
+	old := chainTouch
+	chainTouch = d
+	return func() { chainTouch = old }
+}
+
+// FitsWithout: a sandbox of size would start once those with ids have ended.
+func (s *Server) FitsWithout(size string, ids ...string) bool {
+	req := schedReq{}
+	req.Size, _ = api.SizeByName(size)
+	for _, id := range ids {
+		if sb, err := s.SandboxByID(id); err == nil {
+			req.Without = append(req.Without, sb)
+		}
+	}
+	defer s.HoldPlacement()()
+	_, err := s.pickNode(req)
+	return err == nil
 }

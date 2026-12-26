@@ -64,7 +64,7 @@ func (s *Server) spareRoom(n *Node, req schedReq, ll *liveLoad) (vcpu int, why s
 		running++
 	}
 	if running > 0 && ll != nil {
-		busy += ll.CPUSpare
+		busy = max(busy, ll.CPUAll)
 	}
 	switch c := n.capacity(true); {
 	case running > 0 && !n.Info.ManySpares:
@@ -77,11 +77,13 @@ func (s *Server) spareRoom(n *Node, req schedReq, ll *liveLoad) (vcpu int, why s
 	return vcpu, why
 }
 
-// endSpareFor ends the spare sandboxes that keep req from starting, if that is
+// endSpareFor ends the spare sandboxes that keep req (of sandbox sbID, "": not
+// made yet) from starting, if that is
 // what does, and reports whether that makes room. Those that end already come
 // first, then those that wait for tasks, else the newest: they lose least. For
 // another spare sandbox only those that wait for tasks end.
-func (s *Server) endSpareFor(req schedReq) bool {
+func (s *Server) endSpareFor(sbID string, req schedReq) bool {
+	req.Rekey = s.needsRekey(sbID)
 	const (
 		ending = iota
 		unused
@@ -133,6 +135,14 @@ func (s *Server) endSpareFor(req schedReq) bool {
 			return true // room came free meanwhile
 		}
 		last := end[len(end)-1]
+		if len(end) > 1 { // one that is as good to end may do
+			for _, sb := range spares {
+				if rank[sb.ID] <= rank[last.ID] && fits([]*Sandbox{sb}) {
+					end, last = []*Sandbox{sb}, sb
+					break
+				}
+			}
+		}
 		if best == nil {
 			best = end
 		} else if b := best[len(best)-1]; cmp.Or(rank[last.ID]-rank[b.ID], len(end)-len(best), order(last, b)) < 0 {

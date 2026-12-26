@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/proto"
+	"github.com/crowdvm/crowdvm/internal/server"
 	"github.com/crowdvm/crowdvm/internal/server/servertest"
 )
 
@@ -142,6 +143,30 @@ func TestSchedulerLocality(t *testing.T) {
 	if !b.HasSnapshot(spec.ParentID) {
 		t.Fatal("parent not on b")
 	}
+}
+
+// A boot that waits for a large disk does not run into the boot timeout.
+func TestSlowDiskDownloadKeepsItsBoot(t *testing.T) {
+	defer server.SetChainTouch(20 * time.Millisecond)()
+	env := servertest.New(t)
+	key := env.AdminKey
+	a := env.StartNode(servertest.NodeOptions{Name: "a"})
+	id := createSandbox(t, env, key, nil)
+	env.WaitState(key, id, "ready")
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/stop", nil)
+	env.WaitState(key, id, "archived")
+	env.StartNode(servertest.NodeOptions{Name: "b", FetchDelay: 2 * time.Second})
+	env.Do(key, "PATCH", "/api/v1/nodes/"+a.ID, map[string]any{"disabled": true})
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil); r.Status != 202 {
+		t.Fatal(r)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := env.S.DB.Exec(`UPDATE sandboxes SET updated_at=updated_at-? WHERE id=?`, time.Hour.Milliseconds(), id); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	env.S.Reap()
+	env.WaitState(key, id, "ready")
 }
 
 func TestSchedulerLiveLoad(t *testing.T) {

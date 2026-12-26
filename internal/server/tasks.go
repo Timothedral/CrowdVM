@@ -358,7 +358,7 @@ func (s *Server) taskSize(u *User, org *Org, gib int) (string, error) {
 	}
 	ever := false
 	for _, req.Size = range sizes {
-		if s.endSpareFor(req) {
+		if s.endSpareFor("", req) {
 			ever = true
 			break
 		}
