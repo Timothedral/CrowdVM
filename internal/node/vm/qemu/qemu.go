@@ -297,7 +297,9 @@ func New(opt Options) (*Driver, error) {
 		return nil, err
 	}
 	d.logDiskBudget()
-	d.lazyOK = detectLazy(qimg)
+	if d.lazyOK = detectLazy(qimg); !d.lazyOK {
+		d.opt.Logf("qemu: %s cannot read disks over HTTP: a saved disk that is not here is downloaded in full before its sandbox starts", qimg)
+	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	st.inUse = d.inUse
 	if d.fds == nil {
@@ -1347,7 +1349,13 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	r := &run{proc: cmd.Process, exited: make(chan struct{}), launched: time.Now(), log: logPath, consoleAt: consoleAt}
 	go func() { r.waitErr, r.waited = cmd.Wait(), true; close(r.exited) }() // bugs-r13-opus 12
 
-	ctx, cancel := context.WithTimeout(d.ctx, 30*time.Second)
+	patience := 30 * time.Second
+	if rec.Spec.GPU {
+		// QEMU answers once all of the RAM is pinned for the GPU: 40 GiB took
+		// more than 30 s on a busy host.
+		patience += time.Duration(rec.Spec.Size.MemoryMiB/1024) * 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, patience)
 	defer cancel()
 	pid := cmd.Process.Pid
 	if qmpNode != nil {
@@ -1373,7 +1381,7 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 			return fmt.Errorf("qemu exited at startup: %s", logTail(logPath))
 		case <-ctx.Done():
 			d.kill(r)
-			return fmt.Errorf("qemu: no QMP after 30s: %s", logTail(logPath))
+			return fmt.Errorf("qemu: no QMP after %s: %s", patience, logTail(logPath))
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

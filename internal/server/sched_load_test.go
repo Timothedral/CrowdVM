@@ -13,10 +13,10 @@ func TestAssess(t *testing.T) {
 	sz := api.SizeSpec{Name: "t", VCPU: 2, MemoryMiB: 4096, DiskGiB: 50}
 	idle := &liveLoad{CPU: 0.05, MemTotalMiB: 32768, MemAvailMiB: 30000, CPUPressure: -1, MemPressure: -1}
 
-	if _, _, why := assess(c, proto.Usage{VCPU: 7}, sz, nil); why != "full" {
+	if _, _, why := assess(c, proto.Usage{VCPU: 7}, sz, nil); why != "1 of 8 vCPUs free, 2 needed" {
 		t.Fatalf("over vCPU: %q", why)
 	}
-	if _, _, why := assess(c, proto.Usage{VMs: 4}, sz, nil); why != "full" {
+	if _, _, why := assess(c, proto.Usage{VMs: 4}, sz, nil); why != "runs its maximum of 4 sandboxes" {
 		t.Fatalf("over max sandboxes: %q", why)
 	}
 	empty, _, _ := assess(c, proto.Usage{}, sz, nil)

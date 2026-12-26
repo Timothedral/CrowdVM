@@ -75,7 +75,7 @@ func (s *Server) auditNoRoom(c *Ctx, op, id, size string, p Placement, waits boo
 	if again && !waits {
 		return
 	}
-	s.audit(c, "sandbox.no_room", id, map[string]any{"op": op, "size": size, "node": p.Node, "waits": waits, "reason": err.Error()})
+	s.audit(c, "sandbox.no_room", id, map[string]any{"op": op, "size": size, "node": p.Node, "waits": waits, "reason": err.Error() + whyFull(err)})
 }
 
 func (s *Server) auditWaited(id string, pb *pendingBoot) {

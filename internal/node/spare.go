@@ -8,14 +8,13 @@ import (
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
-// spareCPU is the CPU time a spare VM had used at one time.
+// spareCPU is the CPU time the spare VMs had used at one time, by process id.
 type spareCPU struct {
-	pid  int
-	used time.Duration
+	used map[int]time.Duration
 	at   time.Time
 }
 
-// hostLoad is the load for the heartbeat. What a spare VM uses is free to
+// hostLoad is the load for the heartbeat. What the spare VMs use is free to
 // others, so it does not count: the node would look busy and get no sandboxes.
 func (n *Node) hostLoad() *proto.HostLoad {
 	l := n.load.Sample()
@@ -23,20 +22,27 @@ func (n *Node) hostLoad() *proto.HostLoad {
 	defer n.mu.Unlock()
 	last := n.spareCPU
 	n.spareCPU = spareCPU{}
-	r := n.spareLocked()
+	spares := n.sparesLocked()
 	pids, ok := n.drv.(vm.PIDer)
-	if r == nil || !ok {
+	if len(spares) == 0 || !ok {
 		return l
 	}
-	pid := pids.PID(r.id)
-	now := spareCPU{pid: pid, used: processCPU(pid), at: time.Now()}
+	now := spareCPU{used: map[int]time.Duration{}, at: time.Now()}
+	var used time.Duration
+	for _, r := range spares {
+		pid := pids.PID(r.id)
+		now.used[pid] = processCPU(pid)
+		if before, ok := last.used[pid]; ok {
+			used += max(0, now.used[pid]-before)
+		}
+	}
 	n.spareCPU = now
 	if l != nil {
-		if last.pid == pid && now.used > last.used {
-			l.CPUSpare = min(l.CPUBusy, float64(now.used-last.used)/float64(now.at.Sub(last.at))/float64(runtime.NumCPU()))
+		if used > 0 {
+			l.CPUSpare = min(l.CPUBusy, float64(used)/float64(now.at.Sub(last.at))/float64(runtime.NumCPU()))
 			l.CPUBusy -= l.CPUSpare
 		}
-		l.CPUPressure = nil // the spare VM's own waiting is in it
+		l.CPUPressure = nil // the spare VMs' own waiting is in it
 	}
 	return l
 }

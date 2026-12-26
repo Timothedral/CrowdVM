@@ -28,6 +28,7 @@ package server
 // few comparisons per node, no extra queries.
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/api"
@@ -94,6 +95,7 @@ func smooth(old, v float64) float64 {
 // liveLoad is a fresh load reading for one placement.
 type liveLoad struct {
 	CPU                      float64 // smoothed busy share 0..1
+	CPUSpare                 float64 // what spare sandboxes use on top of it
 	MemTotalMiB, MemAvailMiB int
 	CPUPressure, MemPressure float64 // PSI avg10 %, -1 unknown
 	IOPressure, IOFull       float64 // PSI io "some avg10" %, smoothed "full avg10" %; -1 unknown
@@ -114,7 +116,7 @@ func (c *NodeConn) liveLoad(now time.Time) *liveLoad {
 		return nil
 	}
 	h := c.load.last
-	ll := &liveLoad{CPU: c.load.cpu, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1, IOPressure: -1, IOFull: c.load.ioFull}
+	ll := &liveLoad{CPU: c.load.cpu, CPUSpare: h.CPUSpare, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1, IOPressure: -1, IOFull: c.load.ioFull}
 	if h.CPUPressure != nil {
 		ll.CPUPressure = *h.CPUPressure
 	}
@@ -193,11 +195,17 @@ func round2(f float64) float64 { return float64(int(f*100+0.5)) / 100 }
 // why not, or the node's load score (0..150, higher = more room) and
 // whether the host is hot (the caller subtracts hotPenalty).
 func assess(c proto.Capacity, used proto.Usage, sz api.SizeSpec, ll *liveLoad) (score float64, hot bool, why string) {
-	if c.VCPU <= 0 || c.MemoryMiB <= 0 ||
-		used.VCPU+sz.VCPU > c.VCPU || used.MemoryMiB+sz.MemoryMiB > c.MemoryMiB ||
-		used.DiskGiB+sz.DiskGiB > c.DiskGiB ||
-		(c.MaxSandboxes > 0 && used.VMs+1 > c.MaxSandboxes) {
-		return 0, false, "full"
+	switch {
+	case c.VCPU <= 0 || c.MemoryMiB <= 0:
+		return 0, false, "shares nothing"
+	case used.VCPU+sz.VCPU > c.VCPU:
+		return 0, false, fmt.Sprintf("%d of %d vCPUs free, %d needed", max(0, c.VCPU-used.VCPU), c.VCPU, sz.VCPU)
+	case used.MemoryMiB+sz.MemoryMiB > c.MemoryMiB:
+		return 0, false, fmt.Sprintf("%d of %d GB RAM free, %d needed", max(0, c.MemoryMiB-used.MemoryMiB)/1024, c.MemoryMiB/1024, sz.MemoryMiB/1024)
+	case used.DiskGiB+sz.DiskGiB > c.DiskGiB:
+		return 0, false, "not enough free disk"
+	case c.MaxSandboxes > 0 && used.VMs+1 > c.MaxSandboxes:
+		return 0, false, fmt.Sprintf("runs its maximum of %d sandboxes", c.MaxSandboxes)
 	}
 	cpu := float64(used.VCPU+sz.VCPU) / float64(c.VCPU)
 	mem := float64(used.MemoryMiB+sz.MemoryMiB) / float64(c.MemoryMiB)

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -34,11 +35,27 @@ func TestSpareBooksNoCPU(t *testing.T) {
 	if u := n.Usage(); u.VCPU != 8 || u.MemoryMiB != 8192 || u.VMs != 2 {
 		t.Fatalf("usage %+v", u)
 	}
-	if why := try("bx_spare2", 1, true); !strings.Contains(why, "already runs a spare sandbox") {
-		t.Fatalf("second spare VM: %q", why)
+	if why := try("bx_spare2", 1, true); !strings.Contains(why, "not enough vCPUs (8/8 used, 1 requested)") {
+		t.Fatalf("spare VMs with more vCPUs than the node lends: %q", why)
 	}
 	if why := try("bx_more", 1, false); !strings.Contains(why, "not enough vCPUs") {
 		t.Fatalf("booked out: %q", why)
+	}
+}
+
+func TestSpareVMsShareWhatTheNodeLends(t *testing.T) {
+	fakeDrive(t, 5, 5000)
+	n := diskTestNode(t)
+	n.cfg.Paused, n.cfg.DiskGiB = false, 2000
+	for i, vcpu := range []int{4, 4, 1} {
+		s := spec(fmt.Sprint("bx_", i))
+		s.Size.VCPU, s.Spare = vcpu, true
+		if _, err := n.CreateVM(s); (err != nil) != (i == 2) {
+			t.Fatalf("spare VM %d with %d vCPUs: %v", i, vcpu, err)
+		}
+	}
+	if u := n.Usage(); u.VCPU != 0 || u.VMs != 2 {
+		t.Fatalf("usage %+v", u)
 	}
 }
 
@@ -73,7 +90,7 @@ func TestSpareLoadDoesNotCount(t *testing.T) {
 	if l == nil || l.CPUPressure != nil {
 		t.Fatalf("load %+v: the CPU pressure is the spare VM's own", l)
 	}
-	if n.spareCPU.pid != os.Getpid() || n.spareCPU.used <= a {
+	if n.spareCPU.used[os.Getpid()] <= a {
 		t.Fatalf("its CPU time was not read: %+v", n.spareCPU)
 	}
 }

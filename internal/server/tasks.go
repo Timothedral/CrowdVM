@@ -347,9 +347,10 @@ func (s *Server) taskSize(u *User, org *Org, gib int) (string, error) {
 			sizes = append(sizes, sz)
 		}
 	}
+	var err error
 	for _, req.Size = range sizes {
 		s.schedMu.Lock()
-		_, err := s.pickNode(req)
+		_, err = s.pickNode(req)
 		s.schedMu.Unlock()
 		if err == nil {
 			return req.Size.Name, nil
@@ -366,7 +367,7 @@ func (s *Server) taskSize(u *User, org *Org, gib int) (string, error) {
 	if !ever {
 		return "", Err(409, "tasks_unavailable", fmt.Sprintf("No node can run tasks with %d GB of RAM: they need a Linux node with crowdvm-node 0.1.10 or later. Use crowdvm run instead.", gib))
 	}
-	return "", ErrD(503, "no_ready_machine", "No machine has room for the task right now.", map[string]any{"retryAfterSeconds": 2})
+	return "", ErrD(503, "no_ready_machine", "No machine has room for the task right now"+whyFull(err)+".", map[string]any{"retryAfterSeconds": 2})
 }
 
 func (s *Server) taskSandboxes(where string, args ...any) (out []*Sandbox) {

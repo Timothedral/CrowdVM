@@ -75,14 +75,14 @@ type schedReq struct {
 	ImageID   string
 	Only      string // must run on this node (fork of a running sandbox)
 	Exclude   string
-	Tried     []string // nodes that refused this boot: not these
-	Owners    []string // users whose nodes are "own" (placement.trust)
-	Encrypted bool     // the sandbox's disk is encrypted: guest-channel nodes only
-	Rekey     bool     // a copy whose disk still has to get its own key: DiskRekey nodes only
-	Resume    bool     // the same sandbox again: see onHolder
-	Refused   string   // a node that just refused it for its disk: onHolder does not apply there
-	Without   *Sandbox // as if this one had left its node
-	Waiting   bool     // it waits without a node: not when it was stopped, or got its machine back, meanwhile
+	Tried     []string   // nodes that refused this boot: not these
+	Owners    []string   // users whose nodes are "own" (placement.trust)
+	Encrypted bool       // the sandbox's disk is encrypted: guest-channel nodes only
+	Rekey     bool       // a copy whose disk still has to get its own key: DiskRekey nodes only
+	Resume    bool       // the same sandbox again: see onHolder
+	Refused   string     // a node that just refused it for its disk: onHolder does not apply there
+	Without   []*Sandbox // as if these had left their nodes
+	Waiting   bool       // it waits without a node: not when it was stopped, or got its machine back, meanwhile
 }
 
 // capacity is what n shares, or with now what of it sandboxes may take right
@@ -240,7 +240,7 @@ func matchReason(n *Node, p Placement, owners []string) string {
 func (s *Server) pickNode(req schedReq) (*Node, error) {
 	online := s.nodes.online()
 	if len(online) == 0 {
-		return nil, ErrD(503, "out_of_capacity", "No node is online right now.", map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": "no_nodes"})
+		return nil, ErrD(503, "out_of_capacity", "No node is online right now.", map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": "no_nodes", "full": []string{"no node is online"}})
 	}
 	located := map[string]int{} // node -> best chain depth
 	held := map[string]int64{}  // node -> bytes of the chain it holds; "": of the whole chain
@@ -280,7 +280,8 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 	now := time.Now()
 	var cands []candidate
 	var reasons []string
-	noRoom := "" // why a node cannot take the disk itself
+	var full []string // why the nodes that match have no room
+	noRoom := ""      // why a node cannot take the disk itself
 	matching := 0
 	encrypted := req.encrypted(s)
 	haveCurrent := s.currentNodeOnline() // else outdated nodes still serve (compat.go)
@@ -288,6 +289,9 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		id := n.ID
 		conn := online[id]
 		if conn == nil || n.Disabled {
+			if p := req.Placement.Node; p != "" && (p == id || strings.EqualFold(p, n.Name)) {
+				full = append(full, n.Name+" is offline")
+			}
 			continue
 		}
 		if req.Only != "" && id != req.Only {
@@ -297,11 +301,11 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 			continue
 		}
 		if slices.Contains(req.Tried, id) {
-			reasons = append(reasons, n.Name+": just refused it")
+			full = append(full, n.Name+": just refused it")
 			continue
 		}
 		if n.Info.Paused { // a new sandbox only: the owner paused the node
-			reasons = append(reasons, n.Name+": paused by its owner")
+			full = append(full, n.Name+": paused by its owner")
 			continue
 		}
 		if why := matchReason(n, req.Placement, req.Owners); why != "" {
@@ -322,7 +326,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		}
 		matching++
 		if req.Placement.GPU && s.gpusInUse(id) >= len(n.Info.GPUs) {
-			reasons = append(reasons, n.Name+": all GPUs in use")
+			full = append(full, n.Name+": all GPUs in use")
 			continue
 		}
 		d, ok := located[id]
@@ -332,29 +336,27 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 			capacity = req.onHolder(n, capacity)
 		}
 		used, ll := reserved[id], conn.liveLoad(now)
+		why := ""
 		if req.Placement.Spare {
-			if slices.ContainsFunc(s.sparesOn(id), func(sb *Sandbox) bool { return req.Without == nil || sb.ID != req.Without.ID }) {
-				reasons = append(reasons, n.Name+": already runs a spare sandbox")
-				continue
-			}
-			if ll != nil && ll.CPU > spareMaxCPU {
-				reasons = append(reasons, n.Name+": no idle CPU for a spare sandbox")
-				continue
-			}
-			used.VCPU = 0 // it takes what the booked ones leave idle
+			used.VCPU, why = s.spareRoom(n, req, ll)
 		}
-		if w := req.Without; w != nil && w.NodeID == id {
-			used, ll = without(w, used, ll)
+		for _, w := range req.Without {
+			if w.NodeID == id {
+				used, ll = without(w, used, ll)
+			}
 		}
-		load, hot, why := assess(capacity, used, req.Size, ll)
+		load, hot := 0.0, false
+		if why == "" {
+			load, hot, why = assess(capacity, used, req.Size, ll)
+		}
 		if why != "" {
-			reasons = append(reasons, n.Name+": "+why)
+			full = append(full, n.Name+": "+why)
 			continue
 		}
 		// Past a limit that its owner set, all sandboxes there could write nothing.
 		if u, missing := n.Usage, held[""]-held[id]; u.DiskLimitSet && !newest && missing > int64(u.DiskLimitGiB-u.DiskUsedGiB)<<30 {
 			noRoom = fmt.Sprintf("%s would have to download %.1f GiB of its disk and has %d GiB left below its disk limit", n.Name, float64(missing)/(1<<30), u.DiskLimitGiB-u.DiskUsedGiB)
-			reasons = append(reasons, noRoom)
+			full = append(full, noRoom)
 			continue
 		}
 		backedOff := s.backedOff(id, now)
@@ -377,7 +379,8 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		cands = append(cands, candidate{node: n, score: score, hot: hot})
 	}
 	if len(cands) == 0 {
-		sort.Strings(reasons)
+		sort.Strings(full)
+		reasons = append(full, reasons...)
 		reason := "full"
 		msg := fmt.Sprintf("No node has room for a %s sandbox right now.", req.Size.Name)
 		if matching == 0 {
@@ -387,7 +390,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 				msg = "The node that holds this sandbox is offline or full."
 			}
 		}
-		details := map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": reason, "nodes": reasons}
+		details := map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": reason, "nodes": reasons, "full": full}
 		if noRoom != "" {
 			details["noRoom"] = noRoom
 		}
@@ -402,6 +405,23 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 	best := cands[0]
 	s.Log.Debug("placement", "node", best.node.Name, "score", int(best.score), "hot", best.hot, "candidates", len(cands), "size", req.Size.Name)
 	return best.node, nil
+}
+
+// whyFull is ": " and what pickNode's error says of each node that matches the
+// request, else "".
+func whyFull(err error) string {
+	var e *api.Error
+	if !errors.As(err, &e) {
+		return ""
+	}
+	full, _ := e.Err.Details["full"].([]string)
+	if len(full) > 5 {
+		full = append(slices.Clone(full[:5]), fmt.Sprintf("and %d more", len(full)-5))
+	}
+	if len(full) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(full, "; ")
 }
 
 // ownersFor lists the users whose nodes are "own" for a sandbox of

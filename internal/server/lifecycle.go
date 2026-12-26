@@ -2054,7 +2054,7 @@ func (s *Server) handleResume(c *Ctx) error {
 		refused := req.FailFast && (never || !s.endSpareFor(sreq))
 		s.auditNoRoom(c, "resume", sb.ID, spec.Name, placement, !refused && !never, err)
 		if refused {
-			return ErrD(503, "no_ready_machine", "No machine is ready right now; the sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
+			return ErrD(503, "no_ready_machine", "No machine has room right now"+whyFull(err)+". The sandbox stays stopped.", map[string]any{"retryAfterSeconds": 5})
 		}
 		if never {
 			return s.neverFitsErr(sreq, err)
@@ -2278,7 +2278,7 @@ func (s *Server) handleFork(c *Ctx) error {
 		if refused {
 			_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, fk.ID)
 			if req.FailFast {
-				placeErr = ErrD(503, "no_ready_machine", "No machine is ready right now; no fork was created.", map[string]any{"retryAfterSeconds": 5})
+				placeErr = ErrD(503, "no_ready_machine", "No machine has room right now"+whyFull(placeErr)+". No fork was created.", map[string]any{"retryAfterSeconds": 5})
 			} else {
 				placeErr = s.neverFitsErr(sreq, placeErr)
 			}

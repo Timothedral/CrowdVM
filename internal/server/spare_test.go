@@ -36,8 +36,8 @@ func TestSpareBooksNoCPU(t *testing.T) {
 	if r := create("8c8g", now); r.Status != 202 { // all of the node's vCPUs
 		t.Fatalf("a spare sandbox keeps an ordinary one out: %s", r)
 	}
-	if r := create("2c4g", spare); r.Status != 503 || !strings.Contains(r.String(), "already runs a spare sandbox") && r.Str("code") != "no_ready_machine" {
-		t.Fatalf("second spare sandbox on a node: %s", r)
+	if r := create("2c4g", spare); r.Status != 503 || r.Code() != "no_ready_machine" || !strings.Contains(r.String(), "n: its spare sandboxes have 8 of at most 8 vCPUs, 2 more needed") {
+		t.Fatalf("more spare vCPUs than the node lends: %s", r)
 	}
 	// It still runs: nothing waited for its room.
 	if r := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil); r.Str("sandbox.state") != "ready" {
@@ -140,4 +140,91 @@ func TestSpareNeedsIdleCPU(t *testing.T) {
 	waits := create("2c2g", map[string]any{"spare": true}).Str("sandbox.id")
 	load(0.1)
 	env.WaitState(env.AdminKey, waits, "ready")
+}
+
+// Several spare sandboxes share a node, and as many end as an ordinary one needs.
+func TestManySpares(t *testing.T) {
+	env, _, create := spareEnv(t, servertest.NodeOptions{Spare: true})
+	spare := map[string]any{"spare": true, "failFast": true}
+	state := func(id string) string {
+		return env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil).Str("sandbox.state")
+	}
+	var ids []string
+	for _, typ := range []string{"2c8g", "2c4g", "2c8g"} { // 20 of 32 GiB
+		r := create(typ, spare)
+		if r.Status != 202 {
+			t.Fatalf("spare sandbox %d: %s", len(ids)+1, r)
+		}
+		ids = append(ids, r.Str("sandbox.id"))
+		env.WaitState(env.AdminKey, ids[len(ids)-1], "ready")
+	}
+	// A place and 8 GiB: the newest is enough.
+	r := create("2c16g", map[string]any{"failFast": true})
+	if r.Status != 202 {
+		t.Fatalf("kept out by spare sandboxes: %s", r)
+	}
+	big := r.Str("sandbox.id")
+	env.WaitState(env.AdminKey, big, "ready")
+	env.WaitState(env.AdminKey, ids[2], "archived")
+	if a, b := state(ids[0]), state(ids[1]); a != "ready" || b != "ready" {
+		t.Fatalf("more ended than needed: %s, %s", a, b)
+	}
+	env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+big+"/stop", nil)
+	env.WaitState(env.AdminKey, big, "archived")
+	// Nearly all of the RAM: both have to go.
+	r = create("2c30g", map[string]any{"failFast": true})
+	if r.Status != 202 {
+		t.Fatalf("kept out by two spare sandboxes: %s", r)
+	}
+	env.WaitState(env.AdminKey, r.Str("sandbox.id"), "ready")
+	for _, id := range ids[:2] {
+		env.WaitState(env.AdminKey, id, "archived")
+	}
+}
+
+func TestManySparesNeedIdleCPU(t *testing.T) {
+	env, n, create := spareEnv(t, servertest.NodeOptions{Spare: true})
+	spare := map[string]any{"spare": true, "failFast": true}
+	env.WaitState(env.AdminKey, create("2c4g", spare).Str("sandbox.id"), "ready")
+	n.SetLoad(&proto.HostLoad{CPUBusy: 0.3, CPUSpare: 0.6, MemTotalMiB: 32768, MemAvailMiB: 30000})
+	env.Eventually("the first one uses all that is idle", func() bool {
+		r := create("2c2g", spare)
+		if r.Status == 202 {
+			env.Do(env.AdminKey, "DELETE", "/api/v1/sandboxes/"+r.Str("sandbox.id"), nil, "X-Ascii-Confirm-Delete", r.Str("sandbox.id"))
+		}
+		return r.Status == 503 && strings.Contains(r.String(), "n: no idle CPU for a spare sandbox")
+	})
+}
+
+func TestOldNodesTakeOneSpare(t *testing.T) {
+	env, _, create := spareEnv(t, servertest.NodeOptions{Spare: true, OneSpare: true})
+	spare := map[string]any{"spare": true, "failFast": true}
+	env.WaitState(env.AdminKey, create("2c4g", spare).Str("sandbox.id"), "ready")
+	if r := create("2c4g", spare); r.Status != 503 || !strings.Contains(r.String(), "n: already runs a spare sandbox") {
+		t.Fatalf("second spare sandbox on an old node: %s", r)
+	}
+}
+
+// A refusal names each node that would do, and why it has no room.
+func TestRefusalsSayWhy(t *testing.T) {
+	env, n, create := spareEnv(t, servertest.NodeOptions{})
+	now := map[string]any{"failFast": true}
+	env.WaitState(env.AdminKey, create("6c24g", now).Str("sandbox.id"), "ready")
+	for typ, want := range map[string]string{
+		"4c4g":  "No machine has room for a 4c4g sandbox right now: n: 2 of 8 vCPUs free, 4 needed.",
+		"2c16g": "No machine has room for a 2c16g sandbox right now: n: 8 of 32 GB RAM free, 16 needed.",
+	} {
+		if r := create(typ, now); r.Status != 503 || r.Code() != "no_ready_machine" || !strings.Contains(r.String(), want) {
+			t.Errorf("%s: %s", typ, r)
+		}
+	}
+	n.Close()
+	env.Eventually("no node is online", func() bool {
+		r := create("2c2g", now)
+		return r.Status == 503 && strings.Contains(r.String(), "right now: no node is online.")
+	})
+	env.StartNode(servertest.NodeOptions{Name: "other"})
+	if r := create("2c2g", map[string]any{"failFast": true, "placement": map[string]any{"node": "n"}}); r.Status != 503 || !strings.Contains(r.String(), "right now: n is offline.") {
+		t.Fatalf("its node is offline: %s", r)
+	}
 }

@@ -283,6 +283,7 @@ func (n *Node) Info() proto.NodeInfo {
 		GuestChannel: n.guestChannel(),
 		DiskRekey:    n.guestChannel(), // this node's guest re-keys copies
 		Spare:        n.drv.Name() == "qemu" && (runtime.GOOS == "linux" || runtime.GOOS == "windows"),
+		ManySpares:   true,
 		GPUs:         gpus, VirGL: vg != nil && vg.VirGL(),
 		Paused: ps.Paused, PauseReason: ps.Reason,
 	}
@@ -451,7 +452,8 @@ func (n *Node) connectLoop(ctx context.Context) {
 		start := time.Now()
 		n.log.Info("connected to server", "server", c.Server)
 		n.runSession(ctx, sess)
-		n.log.Warn("disconnected from server", "after", time.Since(start).Round(time.Second))
+		_, err = sess.Accept() // what ended it
+		n.log.Warn("disconnected from server", "after", time.Since(start).Round(time.Second), "err", err)
 		if time.Since(start) > 30*time.Second {
 			backoff = ReconnectMin
 		}

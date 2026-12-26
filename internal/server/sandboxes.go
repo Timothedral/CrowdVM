@@ -1121,7 +1121,7 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 				_, _ = s.DB.Exec(`DELETE FROM sandboxes WHERE id=?`, sb.ID)
 				s.rollbackCreated(created)
 				if req.FailFast {
-					msg, d := "No machine of this type is ready right now.", map[string]any{"retryAfterSeconds": 5}
+					msg, d := "No machine has room for a "+spec.Name+" sandbox right now"+whyFull(err)+".", map[string]any{"retryAfterSeconds": 5}
 					if fit := s.fitsInstead(sreq, func(sz api.SizeSpec) bool { return s.mayUseSize(u, org, sz) }); fit != "" {
 						msg, d["fitsNow"] = msg+" "+fit+" would start now (--type "+fit+").", fit
 					}

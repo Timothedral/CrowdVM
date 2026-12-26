@@ -14,7 +14,7 @@ import (
 // restarts), and it ends when an ordinary sandbox waits for its room.
 func testSpare(t *testing.T, c *cluster) {
 	n := c.nodes[1] // 8 vCPUs, 18 GiB, 2 sandboxes; the shared sandbox is on node 1
-	c.newSandbox(t, "--type", "4c4g", "--node", n.id, "--fail-fast")
+	first := c.newSandbox(t, "--type", "4c4g", "--node", n.id, "--fail-fast")
 	done := make(chan result, 1)
 	t0 := time.Now()
 	go func() {
@@ -51,7 +51,7 @@ func testSpare(t *testing.T, c *cluster) {
 	}
 	idle("running")
 	r := c.cli(t, "new", "--spare", "--type", "small", "--node", n.id, "--fail-fast")
-	expect(t, r.code != 0, "a second spare sandbox started: %v", r)
+	expect(t, r.code != 0 && strings.Contains(r.out+r.err, "maximum of 2 sandboxes"), "a third sandbox on a node for two: %v", r)
 
 	c.killNode(t, n)
 	c.startNode(t, n)
@@ -70,6 +70,23 @@ func testSpare(t *testing.T, c *cluster) {
 	}
 	expect(t, qemuPID(id) == 0, "the spare sandbox's qemu still runs")
 	c.sh(t, next, "true")
+
+	// Two at a time, and both end for one that needs the room of both.
+	for _, id := range []string{first, next} {
+		c.cli(t, "delete", id, "--yes")
+	}
+	var spares []string
+	for range 2 {
+		spares = append(spares, c.newSandbox(t, "--spare", "--type", "2c6g", "--node", n.id))
+	}
+	for _, id = range spares {
+		c.sh(t, id, "true")
+		idle("two at a time")
+	}
+	c.sh(t, c.newSandbox(t, "--type", "8c14g", "--node", n.id), "true")
+	for _, id := range spares {
+		expect(t, qemuPID(id) == 0, "the qemu of spare sandbox %s still runs", id)
+	}
 }
 
 // statFields are the fields of a /proc/.../stat from the state on.
