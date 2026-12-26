@@ -148,7 +148,8 @@ func TestSchedulerLocality(t *testing.T) {
 // A boot that waits for a large disk does not run into the boot timeout.
 func TestSlowDiskDownloadKeepsItsBoot(t *testing.T) {
 	defer server.SetChainTouch(20 * time.Millisecond)()
-	env := servertest.New(t)
+	// Its own Reap would hit the moment before the boot says so again.
+	env := servertest.New(t, func(c *server.Config) { c.ReaperInterval = time.Hour })
 	key := env.AdminKey
 	a := env.StartNode(servertest.NodeOptions{Name: "a"})
 	id := createSandbox(t, env, key, nil)

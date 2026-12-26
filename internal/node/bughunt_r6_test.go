@@ -53,6 +53,7 @@ func TestBughuntR6OnceOverlapsAbandonedRun(t *testing.T) {
 // bugs-r6-opus 7: a drain set on the server shows in the node's status.
 func TestServerDrainShownInStatus(t *testing.T) {
 	h := start(t, nil)
+	h.stop() // no answer to a heartbeat in between
 	h.node.applyServerSettings(proto.HeartbeatResponse{Drained: true})
 	if !h.node.Status().Drained {
 		t.Fatal("drain not shown")

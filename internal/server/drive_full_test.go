@@ -130,7 +130,7 @@ func TestPauseThatEndsAtOnceIsMetered(t *testing.T) {
 	}
 	for i := range 40 {
 		go n.SetPaused(id, proto.PausedDiskFull)
-		for deadline := time.Now().Add(servertest.WaitTimeout); count(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND health='degraded'`) == 0; {
+		for deadline := time.Now().Add(servertest.WaitTimeout); n.Paused(id) == "" || count(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND health='degraded'`) == 0; {
 			if time.Now().After(deadline) {
 				t.Fatal("never paused")
 			}
@@ -163,7 +163,7 @@ func TestPauseThatEndsAtBootIsMetered(t *testing.T) {
 			t.Fatal(err)
 		}
 		go n.SetPaused(id, proto.PausedDiskFull)
-		for deadline := time.Now().Add(servertest.WaitTimeout); count(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND health='degraded'`) == 0; {
+		for deadline := time.Now().Add(servertest.WaitTimeout); n.Paused(id) == "" || count(`SELECT COUNT(*) FROM sandboxes WHERE id=? AND health='degraded'`) == 0; {
 			if time.Now().After(deadline) {
 				t.Fatal("never paused")
 			}

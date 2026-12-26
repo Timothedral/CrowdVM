@@ -444,9 +444,18 @@ func (n *FakeNode) SetVMState(id, state string, guestReady bool, errMsg string) 
 // why "", that it goes on.
 func (n *FakeNode) SetPaused(id, why string) {
 	n.mu.Lock()
-	n.vms[id].status.Paused = why
+	v := n.vms[id]
+	v.status.State, v.status.GuestReady, v.status.Error, v.status.Paused = proto.VMRunning, why == "", "", why
+	st := v.status
 	n.mu.Unlock()
-	n.SetVMState(id, proto.VMRunning, why == "", "")
+	n.sendEvent(proto.Event{SandboxID: id, Type: proto.EvVMState, Data: mustRaw(st)})
+}
+
+// Paused is why the node paused a VM ("" = it runs).
+func (n *FakeNode) Paused(id string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.vms[id].status.Paused
 }
 
 // FinishHydration downloads the lazily booted VM's chain and reports
