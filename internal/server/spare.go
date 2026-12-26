@@ -77,6 +77,48 @@ func (s *Server) spareRoom(n *Node, req schedReq, ll *liveLoad) (vcpu int, why s
 	return vcpu, why
 }
 
+// spareHint goes with an answer that a request has no room.
+const spareHint = " The same size would start now on idle CPU as a spare sandbox (--spare, in the API \"spare\": true): for work that can start over, as it ends when its machine is needed."
+
+// fitsSpare: req has no room as it is, and would start now as a spare sandbox.
+// Who asks cannot know: booked vCPUs say nothing about how busy they are.
+func (s *Server) fitsSpare(req schedReq) bool {
+	if p := req.Placement; p.Spare || p.GPU || p.Nested {
+		return false
+	}
+	req.Placement.Spare = true
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	_, err := s.pickNode(req)
+	return err == nil
+}
+
+// sparesFit is how many spare sandboxes of size sz n could start now: as many as
+// have idle threads of their own, at least one where spareRoom sees room.
+func (s *Server) sparesFit(n *Node, used proto.Usage, sz api.SizeSpec, ll *liveLoad) int {
+	vcpu, why := s.spareRoom(n, schedReq{Size: sz}, ll)
+	if why != "" {
+		return 0
+	}
+	room := n.capacity(true).VCPU - vcpu
+	if ll != nil {
+		threads := n.Info.Bench.CPU.Threads
+		if threads == 0 { // no benchmark yet
+			threads = n.capacity(true).VCPU
+		}
+		idle := int((1 - max(ll.CPU, ll.CPUAll)) * float64(threads))
+		room = min(room, max(idle, sz.VCPU))
+	}
+	fit := 0
+	for used.VCPU = 0; (fit+1)*sz.VCPU <= room && (fit == 0 || n.Info.ManySpares); fit++ {
+		if _, hot, why := assess(n.capacity(true), used, sz, ll); why != "" || hot {
+			break
+		}
+		used.MemoryMiB, used.DiskGiB, used.VMs = used.MemoryMiB+sz.MemoryMiB, used.DiskGiB+sz.DiskGiB, used.VMs+1
+	}
+	return fit
+}
+
 // endSpareFor ends the spare sandboxes that keep req (of sandbox sbID, "": not
 // made yet) from starting, if that is
 // what does, and reports whether that makes room. Those that end already come

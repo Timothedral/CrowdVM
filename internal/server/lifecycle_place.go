@@ -41,6 +41,7 @@ type pendingBoot struct {
 	State     string         `json:"state"` // provisioning | cloning
 	Reason    string         `json:"reason,omitempty"`
 	NoRoom    string         `json:"noRoom,omitempty"`    // why no node takes its disk (pickNode)
+	FitsSpare bool           `json:"fitsSpare,omitempty"` // it would have started as a spare sandbox
 	NotBefore int64          `json:"notBefore,omitempty"` // a node refused it: wait for fresh capacity data
 	Refused   string         `json:"refused,omitempty"`   // schedReq.Refused, for one try
 	Tried     []string       `json:"tried,omitempty"`     // schedReq.Tried, until no other node has room
@@ -333,6 +334,9 @@ func waitingJSON(sb *Sandbox, m map[string]any) {
 		m["statusMessage"] = "Waiting for a node with room for a " + sb.Size + " sandbox (vCPU, memory or disk). It starts as soon as one frees up; pass failFast to get 503 no_ready_machine instead."
 		if pb.NoRoom != "" {
 			m["statusMessage"] = "Waiting for a node with room for its disk: " + pb.NoRoom + "."
+		} else if pb.FitsSpare {
+			m["fitsSpare"] = true
+			m["statusMessage"] = m["statusMessage"].(string) + spareHint
 		}
 	}
 	if v, ok := layerWaits.Load(sb.ID); ok && sb.starting() {

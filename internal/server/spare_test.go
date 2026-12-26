@@ -268,3 +268,43 @@ func TestSpareEndsForFailFastFork(t *testing.T) {
 	env.WaitState(env.AdminKey, r.Str("sandbox.id"), "ready")
 	env.WaitState(env.AdminKey, spare, "archived")
 }
+
+// An agent that finds no room learns that idle CPU is there, without knowing
+// about spare sandboxes.
+func TestNoRoomPointsToIdleCPU(t *testing.T) {
+	env, n, create := spareEnv(t, servertest.NodeOptions{Spare: true})
+	n.SetLoad(&proto.HostLoad{CPUBusy: 0.25, MemTotalMiB: 32768, MemAvailMiB: 24576})
+	env.WaitState(env.AdminKey, create("8c8g", nil).Str("sandbox.id"), "ready")
+	fits := func(size string) (now, spare any) {
+		for _, m := range env.Do(env.AdminKey, "GET", "/api/v1/limits", nil).Get("machineTypes").([]any) {
+			if m := m.(map[string]any); m["type"] == size {
+				return m["fitsNow"], m["fitsSpare"]
+			}
+		}
+		return nil, nil
+	}
+	if now, spare := fits("small"); now != 0.0 || spare != 2.0 { // 3 sandboxes at most
+		t.Errorf("small fits %v, %v as spare; want 0 and 2", now, spare)
+	}
+	fast := map[string]any{"failFast": true}
+	if r := create("4c4g", fast); r.Status != 503 || r.Get("error.details.fitsSpare") != true || !strings.Contains(r.String(), "--spare") {
+		t.Errorf("no room, but idle CPU: %s", r)
+	}
+	if r := create("4c4g", map[string]any{"failFast": true, "snapshots": true}); r.Status != 503 || strings.Contains(r.String(), "--spare") {
+		t.Errorf("a spare sandbox cannot keep snapshots: %s", r)
+	}
+	wait := create("4c4g", nil)
+	if s := env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+wait.Str("sandbox.id"), nil); s.Get("sandbox.fitsSpare") != true || !strings.Contains(s.Str("sandbox.statusMessage"), "--spare") {
+		t.Errorf("a sandbox that waits does not say it: %s", s)
+	}
+
+	for range 20 { // the server smooths it
+		n.SetLoad(&proto.HostLoad{CPUBusy: 0.95, MemTotalMiB: 32768, MemAvailMiB: 24576})
+	}
+	if _, spare := fits("small"); spare != 0.0 {
+		t.Errorf("busy machine: %v fit as spare", spare)
+	}
+	if r := create("4c4g", fast); r.Status != 503 || strings.Contains(r.String(), "--spare") {
+		t.Errorf("no idle CPU: %s", r)
+	}
+}

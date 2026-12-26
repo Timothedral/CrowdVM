@@ -49,19 +49,19 @@ func (s *Server) handleLimits(c *Ctx) error {
 		}
 	}
 	avail := s.sizeAvailability()
-	fits := s.fitsNow()
+	fits, spares := s.fitsNow()
 	var types []map[string]any
 	for _, sz := range api.Sizes {
 		r := avail[sz.Name]
 		// fitsNow: how many of this size this caller can start right now
 		// (pool room capped by the account's limits; an estimate).
-		n := fits[sz.Name]
+		n, spare := fits[sz.Name], spares[sz.Name] // fitsSpare: the same with --spare
 		if !canStart || r != "" {
-			n = 0
+			n, spare = 0, 0
 		} else if maxActive > 0 {
-			n = min(n, maxActive-active)
+			n, spare = min(n, maxActive-active), min(spare, maxActive-active)
 		}
-		types = append(types, map[string]any{"type": sz.Name, "available": r == "", "reason": nz(r), "fitsNow": n})
+		types = append(types, map[string]any{"type": sz.Name, "available": r == "", "reason": nz(r), "fitsNow": n, "fitsSpare": spare})
 	}
 	nullLimit := func(v int) any {
 		if v <= 0 {

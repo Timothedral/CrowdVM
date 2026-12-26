@@ -94,6 +94,7 @@ type Sandbox struct {
 	// WaitingForCapacity (CrowdVM): a starting sandbox queued until a node has
 	// room; StatusMessage explains the wait.
 	WaitingForCapacity bool   `json:"waitingForCapacity,omitempty"`
+	FitsSpare          bool   `json:"fitsSpare,omitempty"` // and would start now with --spare
 	WaitingSince       string `json:"waitingSince,omitempty"`
 	WaitDeadline       string `json:"waitDeadline,omitempty"`
 	StatusMessage      string `json:"statusMessage,omitempty"`

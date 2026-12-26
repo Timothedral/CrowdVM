@@ -570,7 +570,8 @@ func (a *App) limitsCmd() *cobra.Command {
 "N fit now" per size is how many sandboxes of that size you could start right
 now: free room in the pool, without overloaded nodes, capped by your account
 limits. It is an estimate (others start sandboxes too); --json has it as
-machineTypes[].fitsNow. Start with --fail-fast to learn at once when there is
+machineTypes[].fitsNow. "N with --spare" (fitsSpare) counts spare sandboxes,
+which need no free vCPUs, only idle ones and free RAM. Start with --fail-fast to learn at once when there is
 no room after all.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -606,7 +607,11 @@ no room after all.`,
 						if m["available"] == true {
 							name := fmt.Sprint(m["type"])
 							if n, ok := m["fitsNow"]; ok { // older servers omit it
-								name += fmt.Sprintf(" (%v fit now)", n)
+								name += fmt.Sprintf(" (%v fit now", n)
+								if n, _ := m["fitsSpare"].(float64); n > 0 {
+									name += fmt.Sprintf(", %v with --spare", n)
+								}
+								name += ")"
 							}
 							ok2 = append(ok2, name)
 						} else {

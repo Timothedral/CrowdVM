@@ -113,11 +113,13 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 				}
 				return s, &client.Error{Code: "sandbox_" + s.State, Message: msg}
 			}
-			if s.State == "provisioning" && time.Since(start) > 20*time.Second {
+			if s.State == "provisioning" && (time.Since(start) > 20*time.Second || s.FitsSpare) {
 				// Like Boat, a create waits for capacity (or here for an
 				// upload); say so instead of looking hung.
 				msg := "waiting for a node with free capacity (see crowdvm nodes; --fail-fast fails instead of waiting)"
-				if s.WaitingForSnapshot != "" {
+				if s.FitsSpare {
+					msg = s.StatusMessage
+				} else if s.WaitingForSnapshot != "" {
 					msg = "waiting for snapshot " + s.WaitingForSnapshot + " to finish uploading to the server from the node that holds it"
 				} else if s.NodeID != "" {
 					// Placed: the node is booting it, or first downloading the

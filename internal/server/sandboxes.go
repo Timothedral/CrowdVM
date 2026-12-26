@@ -1074,7 +1074,7 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 		req.Placement.Nested = true // the top-level field places like placement.nested
 	}
 	var created []*Sandbox
-	waiting := map[string]bool{}
+	waiting, spareFits := map[string]bool{}, map[string]bool{}
 	for i := 0; i < req.Count; i++ {
 		sb := &Sandbox{
 			ID: api.NewID(api.PrefixSandbox, 8), Name: name, OwnerID: u.ID, OrgID: orgID(org), State: api.StateProvisioning,
@@ -1125,6 +1125,9 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 					if fit := s.fitsInstead(sreq, func(sz api.SizeSpec) bool { return s.mayUseSize(u, org, sz) }); fit != "" {
 						msg, d["fitsNow"] = msg+" "+fit+" would start now (--type "+fit+").", fit
 					}
+					if !req.Snapshots.Value && s.fitsSpare(sreq) {
+						msg, d["fitsSpare"] = msg+spareHint, true
+					}
 					err = ErrD(503, "no_ready_machine", msg, d)
 				} else {
 					err = s.neverFitsErr(sreq, err)
@@ -1132,6 +1135,7 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 				return nil, fail(err)
 			}
 			waiting[sb.ID] = true // SIZE-011: wait for capacity
+			spareFits[sb.ID] = !req.Snapshots.Value && s.fitsSpare(sreq)
 		}
 		created = append(created, sb)
 	}
@@ -1156,7 +1160,7 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 		full, _ := s.SandboxByID(sb.ID)
 		s.Bus.Publish(Event{Type: EvSandboxCreated, SandboxID: sb.ID, SandboxName: sb.Name, OwnerID: sb.OwnerID, OrgID: sb.OrgID, NodeID: full.NodeID, State: sb.State})
 		if waiting[sb.ID] {
-			s.queueBoot(sb.ID, pendingBoot{Kind: proto.BootCreate, FirstBoot: true, Parent: parent, Reason: "capacity", Deadline: waitFor(req.FailFast)})
+			s.queueBoot(sb.ID, pendingBoot{Kind: proto.BootCreate, FirstBoot: true, Parent: parent, Reason: "capacity", Deadline: waitFor(req.FailFast), FitsSpare: spareFits[sb.ID]})
 			continue
 		}
 		s.startBoot(full, bootOpts{Kind: proto.BootCreate, FirstBoot: true, Parent: parent, Env: renv, FailFast: req.FailFast})

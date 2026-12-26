@@ -230,14 +230,15 @@ func assess(c proto.Capacity, used proto.Usage, sz api.SizeSpec, ll *liveLoad) (
 // much work to send out: other users start sandboxes too. So a hot node
 // counts for nothing, though a sandbox that fits nowhere else still starts
 // there: extra work would be slow on it, and slow its owner down.
-func (s *Server) fitsNow() map[string]int {
-	out := map[string]int{}
+// spare counts the same for spare sandboxes.
+func (s *Server) fitsNow() (out, spare map[string]int) {
+	out, spare = map[string]int{}, map[string]int{}
 	for _, sz := range api.Sizes {
-		out[sz.Name] = 0
+		out[sz.Name], spare[sz.Name] = 0, 0
 	}
 	nodes, err := s.Nodes()
 	if err != nil {
-		return out
+		return out, spare
 	}
 	online := s.nodes.online()
 	reserved := s.reservations("")
@@ -249,6 +250,11 @@ func (s *Server) fitsNow() map[string]int {
 			continue
 		}
 		base, ll := reserved[n.ID], conn.liveLoad(now)
+		if n.Info.Spare {
+			for _, sz := range api.Sizes {
+				spare[sz.Name] += s.sparesFit(n, base, sz, ll)
+			}
+		}
 		for _, sb := range s.sparesOn(n.ID) { // it ends for any of these
 			base, ll = without(sb, base, ll)
 		}
@@ -263,5 +269,5 @@ func (s *Server) fitsNow() map[string]int {
 			}
 		}
 	}
-	return out
+	return out, spare
 }
