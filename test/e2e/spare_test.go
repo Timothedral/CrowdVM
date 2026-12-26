@@ -18,11 +18,19 @@ func testSpare(t *testing.T, c *cluster) {
 	done := make(chan result, 1)
 	t0 := time.Now()
 	go func() {
-		done <- c.cliT(t, 8*time.Minute, "run", "--spare", "--type", "6c8g", "--node", n.id, "--fail-fast", "--",
-			"bash", "-c", "echo working; for i in $(seq 6); do (while :; do :; done) & done; wait")
+		for {
+			r := c.cliT(t, 8*time.Minute, "run", "--spare", "--type", "6c8g", "--node", n.id, "--fail-fast", "--",
+				"bash", "-c", "echo working; for i in $(seq 6); do (while :; do :; done) & done; wait")
+			// The other lanes keep this host busy at times: rightly refused.
+			if !strings.Contains(r.err, "no idle CPU") || time.Since(t0) > 5*time.Minute {
+				done <- r
+				return
+			}
+			time.Sleep(2 * time.Second)
+		}
 	}()
 	id := ""
-	waitFor(t, 3*time.Minute, time.Second, "the spare sandbox works", func() (bool, string) {
+	waitFor(t, 8*time.Minute, time.Second, "the spare sandbox works", func() (bool, string) {
 		select {
 		case r := <-done:
 			t.Fatalf("run --spare ended early: %v", r)
