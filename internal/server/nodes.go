@@ -529,8 +529,7 @@ func (s *Server) handleNodeConnect(w http.ResponseWriter, r *http.Request) {
 	}()
 	_ = mux.Serve(sess, h)
 	close(done)
-	_ = sess.Close()
-	_, ended := sess.Accept() // why: "keepalive timeout" is a node that was silent for too long
+	ended := mux.Ended(sess) // "keepalive timeout": the node was silent for too long
 	if s.nodes.remove(n.ID, conn) {
 		s.Log.Info("node disconnected", "node", n.ID, "after", time.Since(connected).Round(time.Second), "err", ended)
 		_, _ = s.DB.Exec(`UPDATE nodes SET connected_at=NULL, last_seen_at=? WHERE id=?`, store.Now(), n.ID)

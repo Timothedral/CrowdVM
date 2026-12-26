@@ -452,8 +452,7 @@ func (n *Node) connectLoop(ctx context.Context) {
 		start := time.Now()
 		n.log.Info("connected to server", "server", c.Server)
 		n.runSession(ctx, sess)
-		_, err = sess.Accept() // what ended it
-		n.log.Warn("disconnected from server", "after", time.Since(start).Round(time.Second), "err", err)
+		n.log.Warn("disconnected from server", "after", time.Since(start).Round(time.Second), "err", mux.Ended(sess))
 		if time.Since(start) > 30*time.Second {
 			backoff = ReconnectMin
 		}

@@ -173,32 +173,7 @@ func (s *Server) handleStats(c *Ctx) error {
 	from := now.Add(-time.Duration(minutes) * time.Minute)
 	step := max((time.Duration(minutes)*time.Minute/statsPoints + statsStep - 1).Truncate(statsStep), statsStep)
 
-	points, index, minutesOf := []statsPoint{}, map[int64]int{}, []float64{}
-	// The nodes of a minute together, then the mean of the step's minutes: a
-	// node that was there for a part of it counts for that part.
-	rows, err := s.DB.Query(`SELECT at/?1*?1 AS b, AVG(cpu), AVG(spare), AVG(vcpu), AVG(mem), AVG(booked), AVG(vms), AVG(tasks), COUNT(*) FROM (
-		SELECT at, SUM(cpu) AS cpu, SUM(cpu_spare) AS spare, SUM(vcpu) AS vcpu, SUM(mem_mib) AS mem, SUM(mem_booked_mib) AS booked, SUM(sandboxes) AS vms, SUM(tasks) AS tasks
-		FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3) GROUP BY at) GROUP BY b ORDER BY b`, step.Milliseconds(), from.UnixMilli(), node)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var at int64
-		var p statsPoint
-		var mem, booked, n float64
-		if err := rows.Scan(&at, &p.CPU, &p.CPUSpare, &p.VCPU, &mem, &booked, &p.Sandboxes, &p.Tasks, &n); err != nil {
-			return err
-		}
-		p.At, p.MemMiB, p.MemBookedMiB = ts(time.UnixMilli(at)), int(math.Round(mem)), int(math.Round(booked))
-		p.CPU, p.CPUSpare, p.VCPU, p.Sandboxes, p.Tasks = round2(p.CPU), round2(p.CPUSpare), round2(p.VCPU), round2(p.Sandboxes), round2(p.Tasks)
-		index[at], minutesOf = len(points), append(minutesOf, n)
-		points = append(points, p)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	split, err := s.statsByNode(step, from, node, index, minutesOf)
+	points, split, err := s.statsHistory(step, from, node)
 	if err != nil {
 		return err
 	}
@@ -238,33 +213,60 @@ func statsMinutes(q url.Values) (int, error) {
 	return n, nil
 }
 
-// statsByNode divides the points among the nodes. The parts add up to the
-// point: each is a sum over the minutes that the point has samples of.
-func (s *Server) statsByNode(step time.Duration, from time.Time, node string, index map[int64]int, minutes []float64) (map[string]*statsSplit, error) {
-	rows, err := s.DB.Query(`SELECT at/?1*?1 AS b, node_id, SUM(cpu), SUM(mem_mib), SUM(sandboxes)
-		FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3) GROUP BY b, node_id`, step.Milliseconds(), from.UnixMilli(), node)
+// statsHistory is the past in steps, and each node's part of it. A step is the
+// mean of its minutes: a node that was there for a part of it counts for that part.
+func (s *Server) statsHistory(step time.Duration, from time.Time, node string) ([]statsPoint, map[string]*statsSplit, error) {
+	// One query, so that the parts add up to the points while samples come in.
+	rows, err := s.DB.Query(`WITH r AS (SELECT at/?1*?1 AS b, * FROM node_samples WHERE at>=?2 AND (?3='' OR node_id=?3)),
+		m AS (SELECT b, COUNT(DISTINCT at) AS n FROM r GROUP BY b)
+		SELECT r.b, node_id, n, SUM(cpu), SUM(cpu_spare), SUM(vcpu), SUM(mem_mib), SUM(mem_booked_mib), SUM(sandboxes), SUM(tasks)
+		FROM r JOIN m ON m.b=r.b GROUP BY r.b, node_id ORDER BY r.b`, step.Milliseconds(), from.UnixMilli(), node)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	out := map[string]*statsSplit{}
+	type part struct {
+		i             int
+		id            string
+		cpu, mem, vms float64
+	}
+	var ats []int64
+	var sums [][7]float64
+	var parts []part
 	for rows.Next() {
 		var at int64
 		var id string
-		var cpu, mem, vms float64
-		if err := rows.Scan(&at, &id, &cpu, &mem, &vms); err != nil {
-			return nil, err
+		var n float64
+		var v [7]float64
+		if err := rows.Scan(&at, &id, &n, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]); err != nil {
+			return nil, nil, err
 		}
-		i, ok := index[at]
-		if !ok { // sampled since the points were read
-			continue
+		if len(ats) == 0 || ats[len(ats)-1] != at {
+			ats, sums = append(ats, at), append(sums, [7]float64{})
 		}
-		x := out[id]
-		if x == nil {
-			x = &statsSplit{make([]float64, len(minutes)), make([]float64, len(minutes)), make([]float64, len(minutes))}
-			out[id] = x
+		i := len(ats) - 1
+		for k := range v {
+			v[k] /= n
+			sums[i][k] += v[k]
 		}
-		x.CPU[i], x.MemMiB[i], x.Sandboxes[i] = round2(cpu/minutes[i]), math.Round(mem/minutes[i]), round2(vms/minutes[i])
+		parts = append(parts, part{i, id, v[0], v[3], v[5]})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	points := make([]statsPoint, len(ats))
+	for i, v := range sums {
+		points[i] = statsPoint{At: ts(time.UnixMilli(ats[i])), CPU: round2(v[0]), CPUSpare: round2(v[1]), VCPU: round2(v[2]),
+			MemMiB: int(math.Round(v[3])), MemBookedMiB: int(math.Round(v[4])), Sandboxes: round2(v[5]), Tasks: round2(v[6])}
+	}
+	split := map[string]*statsSplit{}
+	for _, p := range parts {
+		x := split[p.id]
+		if x == nil {
+			x = &statsSplit{make([]float64, len(ats)), make([]float64, len(ats)), make([]float64, len(ats))}
+			split[p.id] = x
+		}
+		x.CPU[p.i], x.MemMiB[p.i], x.Sandboxes[p.i] = round2(p.cpu), math.Round(p.mem), round2(p.vms)
+	}
+	return points, split, nil
 }

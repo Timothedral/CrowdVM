@@ -41,7 +41,8 @@ type pendingBoot struct {
 	State     string         `json:"state"` // provisioning | cloning
 	Reason    string         `json:"reason,omitempty"`
 	NoRoom    string         `json:"noRoom,omitempty"`    // why no node takes its disk (pickNode)
-	FitsSpare bool           `json:"fitsSpare,omitempty"` // it would have started as a spare sandbox
+	MaySpare  bool           `json:"maySpare,omitempty"`  // nothing in the request rules a spare sandbox out
+	FitsSpare bool           `json:"fitsSpare,omitempty"` // and it would start as one now
 	NotBefore int64          `json:"notBefore,omitempty"` // a node refused it: wait for fresh capacity data
 	Refused   string         `json:"refused,omitempty"`   // schedReq.Refused, for one try
 	Tried     []string       `json:"tried,omitempty"`     // schedReq.Tried, until no other node has room
@@ -199,6 +200,14 @@ func (s *Server) tryPlace(id string) bool {
 		if e := (*api.Error)(nil); errors.As(placeErr, &e) {
 			noRoom, _ = e.Err.Details["noRoom"].(string)
 		}
+		fits := false
+		if pb.MaySpare {
+			r := req
+			r.Tried = nil
+			fits = s.fitsSpare(id, r)
+		}
+		changed := fits != pb.FitsSpare
+		pb.FitsSpare = fits
 		if store.Now() > pb.Deadline {
 			_ = s.SetSandboxExtra(id, "pendingBoot", nil)
 			s.auditWaited(id, pb)
@@ -206,7 +215,7 @@ func (s *Server) tryPlace(id string) bool {
 		} else if len(pb.Tried) > 0 { // all refused, or the rest is full: ask them again once their next heartbeat is in
 			pb.Tried, pb.NoRoom, pb.NotBefore = nil, noRoom, store.Now()+NodeFullBackoff.Milliseconds()
 			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
-		} else if pb.Refused != "" || pb.NoRoom != noRoom {
+		} else if pb.Refused != "" || pb.NoRoom != noRoom || changed {
 			pb.Refused, pb.NoRoom = "", noRoom // refused, and nowhere else either: ask that node again
 			_ = s.SetSandboxExtra(id, "pendingBoot", pb)
 		}

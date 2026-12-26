@@ -307,4 +307,7 @@ func TestNoRoomPointsToIdleCPU(t *testing.T) {
 	if r := create("4c4g", fast); r.Status != 503 || strings.Contains(r.String(), "--spare") {
 		t.Errorf("no idle CPU: %s", r)
 	}
+	env.Eventually("the hint of the one that waits goes", func() bool {
+		return env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+wait.Str("sandbox.id"), nil).Get("sandbox.fitsSpare") == nil
+	})
 }

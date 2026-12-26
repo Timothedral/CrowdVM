@@ -80,13 +80,13 @@ func (s *Server) spareRoom(n *Node, req schedReq, ll *liveLoad) (vcpu int, why s
 // spareHint goes with an answer that a request has no room.
 const spareHint = " If you can start over, retry now with --spare (API: \"spare\": true) to use idle CPU time. CrowdVM erases a spare sandbox when an ordinary one needs room."
 
-// fitsSpare: req has no room as it is, and would start now as a spare sandbox.
+// fitsSpare: req, of sandbox sbID, has no room and would start now as a spare one.
 // Who asks cannot know: booked vCPUs say nothing about how busy they are.
-func (s *Server) fitsSpare(req schedReq) bool {
+func (s *Server) fitsSpare(sbID string, req schedReq) bool {
 	if p := req.Placement; p.Spare || p.GPU || p.Nested {
 		return false
 	}
-	req.Placement.Spare = true
+	req.Placement.Spare, req.Rekey = true, s.needsRekey(sbID)
 	s.schedMu.Lock()
 	defer s.schedMu.Unlock()
 	_, err := s.pickNode(req)
@@ -107,6 +107,9 @@ func (s *Server) sparesFit(n *Node, used proto.Usage, sz api.SizeSpec, ll *liveL
 			threads = n.capacity(true).VCPU
 		}
 		idle := int((1 - max(ll.CPU, ll.CPUAll)) * float64(threads))
+		if ll.CPUAll > spareMaxCPU { // the first one still starts, see spareRoom
+			idle = 0
+		}
 		room = min(room, max(idle, sz.VCPU))
 	}
 	fit := 0

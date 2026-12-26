@@ -66,8 +66,9 @@ export default async function (ctx) {
         const live = on.find((n) => n.id === m.id), was = data.byNode[m.id]?.[k];
         return (live || was) && { name: m.name, color: `var(--machine-${i + 1})`, off: !live, v: [...past.map((p) => f(was?.[p.i] || 0)), f(live?.[k] || 0)] };
       }).filter(Boolean);
-      // Machines beyond the colours, and removed ones. What rounding leaves is none.
-      const rest = pts.map((p, i) => f(p[k]) - out.reduce((s, b) => s + b.v[i], 0)).map((v) => (v > 0.1 ? v : 0));
+      // Machines beyond the colours, and removed ones.
+      const own = new Set(data.machines.slice(0, COLORS).map((m) => m.id)), others = Object.entries(data.byNode).filter(([id]) => !own.has(id));
+      const rest = [...past.map((p) => f(others.reduce((s, [, v]) => s + v[k][p.i], 0))), f(sum(k, on.filter((n) => !own.has(n.id))))];
       return rest.some(Boolean) ? [...out, { name: 'Other machines', color: 'var(--text-3)', v: rest }] : out;
     };
     const series = (used, booked, f = (v) => v) => ({ x, gap, far, bands: bands(used, f), used: pts.map((p) => [p.t, f(p[used])]), booked: booked && pts.map((p) => [p.t, f(p[booked])]) });

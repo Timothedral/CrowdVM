@@ -104,6 +104,18 @@ type RefusedError struct {
 func (e *RefusedError) Error() string { return e.err.Error() }
 func (e *RefusedError) Unwrap() error { return e.err }
 
+// Ended is why s, which is over, ended.
+func Ended(s *yamux.Session) error {
+	_ = s.Close()
+	for { // streams that nobody accepted may come first
+		c, err := s.Accept()
+		if err != nil {
+			return err
+		}
+		_ = c.Close()
+	}
+}
+
 // Serve serves h on every stream the peer opens, until the session closes.
 func Serve(s *yamux.Session, h http.Handler) error { return ServeLimit(s, h, 0) }
 
