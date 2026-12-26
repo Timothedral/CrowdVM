@@ -25,6 +25,10 @@ new ──▶ provisioning ──▶ ready ⇄ running ──stop──▶ archi
 | `crowdvm recover ID` | Power-cycles a sandbox that does not answer. |
 | `crowdvm delete ID` | Erases the sandbox and its snapshots. |
 
+If no machine has room, `--fail-fast` names each machine and says why. For example:
+
+> No machine has room for a 12c24g sandbox right now: ai-box: 8 of 60 vCPUs free, 12 needed; laptop is offline.
+
 `stop --force` skips the pre-stop hook and Docker and keeps only the last snapshot
 that succeeded.
 
@@ -240,10 +244,11 @@ crowdvm task --push . -- go test ./...
 crowdvm task --push . --memory 4 --cwd web -- "npm ci && npm test"
 ```
 
-Your tasks share one spare sandbox per machine. The first task starts it.
+Your tasks share spare sandboxes. A task starts a new one only when none of
+your task sandboxes has enough free RAM.
 Tasks run on Linux and Windows machines. Windows requires `crowdvm-node` 0.1.11 or later.
 In our tests the first task took 4 to 13 seconds to start and later ones about
-0.1 seconds. `crowdvm list` shows it with the name "crowdvm tasks", and it ends
+0.1 seconds. `crowdvm list` shows each as "crowdvm tasks". Each ends
 about five minutes after the last task. While it exists, it costs the same
 credits as an ordinary sandbox of its size.
 
@@ -261,7 +266,7 @@ only the last attempt's stdout when it ends. Stderr appears immediately.
 The CLI returns the command's exit code, 124 on timeout or 125 on a CrowdVM error.
 
 With `--push`, a later task from the same directory can reuse build output in
-the same sandbox. Concurrent tasks get separate folders but share processes,
+the same sandbox. Concurrent tasks in that sandbox get separate folders but share processes,
 a home directory, ports and your environment. Use `crowdvm run` or `crowdvm new`
 for untrusted code, servers on fixed ports, GPUs or more than 7 GB of RAM.
 Use `crowdvm new` if you need to copy results back.
@@ -282,17 +287,20 @@ needs CPU and can be started again: test shards, compiling, rendering, compressi
   whole CPU, it gets only a small part (7 to 16 % when measured), for as long as that lasts. A busy neighbour
   notices it a little: a compile job took about 10 % longer next to a spare sandbox of the
   same size, and more than 50 % longer next to an ordinary one.
-- It starts only on a node with at least a fifth of its CPU idle. Until there is one it
-  waits, or fails with `--fail-fast`.
-- Its RAM and disk count in full. When another sandbox waits for room that it takes, it
-  ends at once and its disk is erased. `crowdvm run --spare` then exits with 125 and says so:
-  start the job again. Copy results out as you go if losing them would hurt.
-- It has no snapshots, no GPU and no nested virtualization. Each machine runs one spare
-  sandbox at a time. The next one waits or fails with `--fail-fast`.
-  On Windows, spare sandboxes require `crowdvm-node` 0.1.11 or later.
+- A machine can run several spare sandboxes at once. Together they can have at most
+  as many vCPUs as the machine lends (`cpus`). Nodes running `crowdvm-node` older than 0.1.12
+  run only one at a time. Windows requires 0.1.11 or later.
+- A spare sandbox starts only when at least a fifth of the machine's CPU is idle.
+  If less is idle, the request waits or fails with `--fail-fast`. CPU time used by
+  running spare sandboxes counts as busy.
+- RAM and disk count in full. When an ordinary sandbox needs room, only as many spare
+  sandboxes end as needed, first those waiting for tasks, then the newest. Their disks
+  are erased. `crowdvm run --spare` exits with 125 if this happens. Copy results out as
+  you go if losing them would hurt.
+- Spare sandboxes have no snapshots, no GPU and no nested virtualization.
 - An ordinary sandbox gets its room with `--fail-fast` too, and `fitsNow` in `crowdvm limits`
   counts that room as free.
-- It costs the same credits as an ordinary one of its size.
+- Each costs the same credits as an ordinary sandbox of its size.
 
 ## Watching a sandbox
 

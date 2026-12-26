@@ -273,13 +273,18 @@ per-command cgroups under the delegated transient unit
 
 * **Spare sandboxes** (`server/spare.go`, `Placement.Spare`, `VMSpec.Spare`; nodes with
   `NodeInfo.Spare`): no vCPUs booked, lowest host priority (`qemu/sys_*.go` `startIdle`; the
-  kernel keeps it for later threads and across node restarts), one per node, no snapshots.
-  A waiting boot that would fit without one ends it (`endSpareFor`). The node leaves its
+  kernel keeps it for later threads and across node restarts), no snapshots.
+  `spareRoom` allows one spare per node unless it reports `NodeInfo.ManySpares`
+  (0.1.12). Total spare vCPUs cannot exceed `cpus`. At least a fifth of the CPU
+  must be idle at start, counting running spares as busy.
+  `endSpareFor` starts with all spares on the node and keeps every one the waiting
+  boot can fit alongside. It ends idle task sandboxes first, then the newest spares.
+  The node leaves their
   CPU time out of the load it reports, and the CPU pressure too, or it would look hot
   (`node/spare.go`).
 
 * **Tasks** (`server/tasks.go`, `cli/task.go`): `crowdvm task` gets a place, some RAM and a
-  folder, in a spare sandbox of its user (`extra.tasks`), made when none has room. The CLI
+  folder, in a spare sandbox of its user (`extra.tasks`), made when none has enough free RAM. The CLI
   keeps the place, runs the command with the RAM as its cgroup's `memory.max`
   (`memoryMiB` of `POST /commands`), and starts over when the place is lost or the RAM was
   too little. A place is free again once the guest confirmed that the command, started
@@ -396,6 +401,8 @@ per-command cgroups under the delegated transient unit
   on the remote layers' future store paths. Downloads stay sha256-verified;
   on-demand reads are not (a mismatch fails the download, the VM keeps
   reading from the server).
+  On Windows, QEMU cannot read through its http block driver (`httpDriverWorks`),
+  so the node downloads the full disk before booting.
 * **Peer transfers.** Before a node downloads a layer or image of 4 MiB or more
   it asks `GET /node/v1/blobs/{kind}/{id}/peers`. The server (`peers.go`) checks
   `mayFetch`, picks online holders on the same network (`sameNetwork`), sends each

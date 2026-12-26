@@ -115,15 +115,19 @@ and none start here while memory is short. When two boots time out on your node 
 2 hours, new sandboxes go to other nodes first for the next hour. Running sandboxes
 are not moved.
 
-On Linux, next to the sandboxes that book your `cpus`, one [spare sandbox](sandboxes.md#spare-sandboxes)
-may run. It has at most `cpus` vCPUs and gets the CPU time that nothing else on your machine
-wants, or a small part (7 to 16 % when measured) when all of it is wanted: its QEMU runs with `SCHED_IDLE`
-in a systemd scope with `CPUWeight=idle`. So your CPU
-can be fully busy with it while your programs and the other sandboxes run only a little
-slower. It does make the machine warmer and louder. Its RAM and disk count toward your
-limits, and it takes one place of `max-sandboxes`. Without systemd 252 or later only
-`SCHED_IDLE` is used: then it stays behind the other sandboxes, but can share the CPU with
-programs in other cgroups.
+From `crowdvm-node` 0.1.12, several [spare sandboxes](sandboxes.md#spare-sandboxes)
+can run alongside the sandboxes that book your `cpus`. Together they have at most
+`cpus` vCPUs. Each counts toward your RAM, disk and `max-sandboxes` limits.
+Another starts only if at least a fifth of your CPU is idle. CPU time used by
+running spare sandboxes counts as busy.
+
+Spare sandboxes can keep your CPU busy and make your machine warmer and louder.
+Your programs and the other sandboxes run only a little slower: when they want the whole
+CPU, a spare sandbox gets a small part of it (7 to 16 % when measured).
+On Linux, QEMU runs with `SCHED_IDLE` in a systemd scope with `CPUWeight=idle`.
+Without systemd 252 or later only `SCHED_IDLE` is used. QEMU then stays behind
+the other sandboxes but can share the CPU with programs in other cgroups.
+On Windows (`crowdvm-node` 0.1.11 or later), QEMU runs at the lowest process priority.
 
 Sandbox RAM is kept out of KSM, the Linux kernel's merging of equal memory pages
 (often turned on by a `qemu-kvm` or `ksm` service). Scanning it costs CPU and kernel
