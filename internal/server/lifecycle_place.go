@@ -336,7 +336,7 @@ func waitingJSON(sb *Sandbox, m map[string]any) {
 			m["statusMessage"] = "Waiting for a node with room for its disk: " + pb.NoRoom + "."
 		} else if pb.FitsSpare {
 			m["fitsSpare"] = true
-			m["statusMessage"] = m["statusMessage"].(string) + spareHint
+			m["statusMessage"] = m["statusMessage"].(string) + spareHint + " Then delete this one, which still waits."
 		}
 	}
 	if v, ok := layerWaits.Load(sb.ID); ok && sb.starting() {
