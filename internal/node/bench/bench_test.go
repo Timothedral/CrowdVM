@@ -88,3 +88,11 @@ func TestInternetCheck(t *testing.T) {
 		t.Fatalf("unreachable: %s %v", st, ms)
 	}
 }
+
+func TestNestedQEMU(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "9.2.0": false, "11.1.3": false, "11.2.0": true, "11.10.1": true, "12.0.0": true} {
+		if nestedQEMU(v) != want {
+			t.Errorf("nestedQEMU(%q) = %v", v, !want)
+		}
+	}
+}

@@ -315,6 +315,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.keepAwakeLoop(ctx)
 	go n.ioLoop(ctx)
 	go n.pressureLoop(ctx)
+	n.refreshVirt(ctx)
 	if n.bench.RanAt.IsZero() || n.bench.Network.Via == "" {
 		// First run (or joined without a network measurement): benchmark once
 		// connected so the network test can run.
@@ -880,6 +881,7 @@ func (n *Node) RunBenchmark(ctx context.Context, quick bool) (proto.Benchmark, e
 		o.Client, o.ServerURL = cl, serverBase
 	}
 	b := bench.Run(ctx, o)
+	b.Virtualization.Nested = n.nested(b.Virtualization.Nested)
 	n.mu.Lock()
 	// A quick run keeps what the disk sustained in use: it wrote into an
 	// empty cache again. A full run starts the disk's rating afresh, e.g.
@@ -893,6 +895,37 @@ func (n *Node) RunBenchmark(ctx context.Context, quick bool) (proto.Benchmark, e
 	n.mu.Unlock()
 	n.saveBenchmark()
 	return b, nil
+}
+
+// nested asks the driver whether sandboxes really get what the host has.
+func (n *Node) nested(host bool) bool {
+	if d, ok := n.drv.(interface{ Nested(bool) bool }); ok {
+		return d.Nested(host)
+	}
+	return host
+}
+
+// refreshVirt updates what the stored benchmark says about QEMU and nested
+// virtualization: the owner may have updated QEMU since. The rating stays.
+func (n *Node) refreshVirt(ctx context.Context) {
+	n.mu.Lock()
+	old, ran := n.bench.Virtualization, !n.bench.RanAt.IsZero()
+	n.mu.Unlock()
+	if !ran {
+		return
+	}
+	v := bench.Virt(ctx)
+	if v.Accel != old.Accel || v.QEMU == "" { // another accelerator needs a new benchmark
+		v = old
+	}
+	if v.Nested = n.nested(v.Nested); v == old {
+		return
+	}
+	n.mu.Lock()
+	n.bench.Virtualization = v
+	n.infoDirty = true
+	n.mu.Unlock()
+	n.saveBenchmark()
 }
 
 // remeasureDisk runs the disk test again for a benchmark stored by an older

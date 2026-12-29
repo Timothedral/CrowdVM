@@ -269,6 +269,23 @@ func TestArgs(t *testing.T) {
 	if a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " "); !strings.Contains(a, "-accel whpx,kernel-irqchip=off -accel tcg") || !strings.Contains(a, "-cpu max") {
 		t.Errorf("whpx args: %s", a)
 	}
+	d.whpxNested = true
+	if a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " "); !strings.Contains(a, "-accel whpx,kernel-irqchip=on -accel tcg") || !strings.Contains(a, "-cpu max,-cet-ss,-cet-ibt ") {
+		t.Errorf("whpx nested args: %s", a)
+	}
+	d.opt.NoNested = true
+	if a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " "); !strings.Contains(a, "kernel-irqchip=off") {
+		t.Errorf("nested=false: %s", a)
+	}
+	rec.Spec.Nested = true
+	if a := strings.Join(mustArgs(t, d, rec, "/d", 1, "", "q"), " "); !strings.Contains(a, "kernel-irqchip=on") {
+		t.Errorf("a sandbox that asks for nested gets it: %s", a)
+	}
+	for _, has := range []bool{true, false} { // what the server hears is what args does
+		if d.whpxNested = has; d.Nested(true) != has || d.Nested(false) {
+			t.Errorf("Nested with whpxNested=%v", has)
+		}
+	}
 }
 
 // TestDiskArgs: sandbox disks bypass the host page cache (issue #21), with

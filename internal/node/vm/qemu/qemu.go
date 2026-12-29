@@ -114,6 +114,8 @@ const (
 
 // Driver implements vm.Driver, vm.Dialer, vm.Waiter and vm.Notifier.
 type Driver struct {
+	whpxNested bool // WHPX can run VMs inside VMs (KVM asks the host CPU itself)
+
 	opt      Options
 	virgl    string // render node for the OpenGL virtio-gpu ("" off)
 	qemu     string
@@ -283,6 +285,12 @@ func New(opt Options) (*Driver, error) {
 	if d.accel == "" {
 		d.accel = defaultAccel()
 	}
+	if d.accel == "whpx" {
+		v := bench.Virt(context.Background())
+		if d.whpxNested = v.Nested; !v.Nested {
+			opt.Logf("qemu: no VMs inside sandboxes on this machine: they need an Intel CPU, Windows 11 and QEMU 11.2 or newer (found %s)", v.QEMU)
+		}
+	}
 	if runtime.GOOS == "linux" { // seccomp: limit what a compromised qemu can do
 		out, _ := exec.Command(qemuBin, "-help").Output()
 		d.seccomp = bytes.Contains(out, []byte("\n-sandbox "))
@@ -318,6 +326,10 @@ func New(opt Options) (*Driver, error) {
 
 // Accel reports the accelerator in use ("kvm", "whpx" or "tcg").
 func (d *Driver) Accel() string { return d.accel }
+
+// Nested reports whether sandboxes get nested virtualization on a host that
+// was probed to have it: on Windows only as New found it (args).
+func (d *Driver) Nested(host bool) bool { return host && (d.accel != "whpx" || d.whpxNested) }
 
 func (d *Driver) Name() string                      { return "qemu" }
 func (d *Driver) Store() vm.Store                   { return d.store }
@@ -1554,7 +1566,16 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 			}
 		}
 	case "whpx":
-		a = append(a, "-accel", "whpx,kernel-irqchip=off", "-accel", "tcg")
+		irqchip := "off"
+		if d.whpxNested && (rec.Spec.Nested || !d.opt.NoNested) {
+			// Windows nests VMs only with its own interrupt controller. No CET:
+			// guests that use shadow stacks crash under load (qemu#5031).
+			irqchip = "on"
+			if cpu == "" {
+				cpu = "max,-cet-ss,-cet-ibt"
+			}
+		}
+		a = append(a, "-accel", "whpx,kernel-irqchip="+irqchip, "-accel", "tcg")
 	default:
 		a = append(a, "-accel", "tcg")
 	}

@@ -113,6 +113,11 @@ then restart the node. Without KVM the node runs VMs in software and is ranked b
 **Windows VMs are very slow.** Turn on "Windows Hypervisor Platform" in Windows
 features and reboot. `crowdvm-node bench` then reports `whpx` as the accelerator.
 
+**A Windows node gets no `--nested` sandboxes.** Install QEMU 11.2 or newer and restart
+the node. The node also needs Windows 11 and an Intel CPU. On AMD, VMs inside sandboxes
+crash too often. Sandboxes already running get `/dev/kvm` the next time you stop and
+resume them.
+
 **No base image.** A node without the image downloads it from the server before the
 first boot. If the server has none either, build it on one node and push it
 (`crowdvm-node image build`, then `image push`); see

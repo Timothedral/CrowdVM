@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/crowdvm/crowdvm/internal/mux"
+	"github.com/crowdvm/crowdvm/internal/node/bench"
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
 
@@ -133,6 +134,30 @@ func TestJoinBadToken(t *testing.T) {
 	cfg, _ := LoadConfig(t.TempDir())
 	if err := Join(context.Background(), cfg, srv.srv.URL, "wrong", proto.NodeInfo{}); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+// A node whose owner updated QEMU says so after its next start, with its rating unchanged.
+func TestRefreshVirt(t *testing.T) {
+	now := bench.Virt(context.Background())
+	if now.QEMU == "" {
+		t.Skip("needs QEMU")
+	}
+	h := start(t, nil)
+	refresh := func(stored proto.VirtInfo) proto.Benchmark {
+		h.node.mu.Lock()
+		h.node.bench.Virtualization = stored
+		h.node.mu.Unlock()
+		h.node.refreshVirt(context.Background())
+		h.node.mu.Lock()
+		defer h.node.mu.Unlock()
+		return h.node.bench
+	}
+	if b := refresh(proto.VirtInfo{Accel: now.Accel, Nested: !now.Nested, QEMU: "0.1"}); b.Virtualization != now || b.Tier != "gold" || b.Score != 600 {
+		t.Errorf("after a QEMU update: %+v %s %d, want %+v", b.Virtualization, b.Tier, b.Score, now)
+	}
+	if old := (proto.VirtInfo{Accel: "other"}); refresh(old).Virtualization != old {
+		t.Error("another accelerator needs a new benchmark")
 	}
 }
 

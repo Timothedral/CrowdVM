@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -134,4 +135,12 @@ func qemuVersion(ctx context.Context, bin string) string {
 		return v
 	}
 	return line
+}
+
+// nestedQEMU: QEMU can nest VMs on Windows from 11.2 on. 11.0 and 11.1 try,
+// and their VMs die at boot ("Unexpected VP exit code 4").
+func nestedQEMU(version string) bool {
+	var major, minor int
+	fmt.Sscanf(version, "%d.%d", &major, &minor)
+	return major > 11 || major == 11 && minor >= 2
 }

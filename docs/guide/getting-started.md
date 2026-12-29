@@ -83,6 +83,8 @@ and change what it shares.
 Requirements: x86-64 Windows 10/11, [QEMU for Windows](https://qemu.weilnetz.de) on
 the `PATH`, and the **Windows Hypervisor Platform** feature turned on (Settings → Optional
 features → More Windows features). Without it VMs run in software emulation.
+To run VMs inside sandboxes (`--nested`), the machine also needs Windows 11, an Intel CPU
+and QEMU 11.2 or newer. `crowdvm-node bench` then prints `whpx (nested: true)`.
 
 In PowerShell:
 

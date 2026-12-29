@@ -24,6 +24,10 @@ var (
 	procGetLogicalProcessorInfo = kernel32.NewProc("GetLogicalProcessorInformation")
 	winHvPlatform               = windows.NewLazySystemDLL("WinHvPlatform.dll")
 	procWHvGetCapability        = winHvPlatform.NewProc("WHvGetCapability")
+	procWHvCreatePartition      = winHvPlatform.NewProc("WHvCreatePartition")
+	procWHvSetPartitionProperty = winHvPlatform.NewProc("WHvSetPartitionProperty")
+	procWHvSetupPartition       = winHvPlatform.NewProc("WHvSetupPartition")
+	procWHvDeletePartition      = winHvPlatform.NewProc("WHvDeletePartition")
 )
 
 func hideWindow(cmd *exec.Cmd) {
@@ -186,8 +190,9 @@ func virt(ctx context.Context) proto.VirtInfo {
 	if procWHvGetCapability.Find() == nil {
 		var present, written uint32
 		hr, _, _ := procWHvGetCapability.Call(0 /* WHvCapabilityCodeHypervisorPresent */, uintptr(unsafe.Pointer(&present)), 4, uintptr(unsafe.Pointer(&written)))
-		if hr == 0 && present != 0 {
+		if int32(hr) == 0 && present != 0 {
 			v.Accel = "whpx"
+			v.Nested = nestedQEMU(v.QEMU) && whpxNested()
 			return v
 		}
 	}
@@ -195,4 +200,46 @@ func virt(ctx context.Context) proto.VirtInfo {
 		v.Accel = "tcg"
 	}
 	return v
+}
+
+// whpxNested sets up an empty VM the way QEMU does for nested virtualization.
+// Trying is the only reliable test: some Windows builds report the feature and
+// then refuse it. Not on AMD: about half of the inner VMs are reported to die
+// there (Hyper-V offers a TLB flush that it then refuses), and QEMU 11.2.0
+// has no fix. Not tried by us.
+func whpxNested() bool {
+	for _, p := range []*windows.LazyProc{procWHvCreatePartition, procWHvSetPartitionProperty, procWHvSetupPartition, procWHvDeletePartition} {
+		if p.Find() != nil {
+			return false
+		}
+	}
+	var vendor, written uint32
+	hr, _, _ := procWHvGetCapability.Call(0x1000 /* WHvCapabilityCodeProcessorVendor */, uintptr(unsafe.Pointer(&vendor)), 4, uintptr(unsafe.Pointer(&written)))
+	if int32(hr) != 0 || vendor != 1 /* WHvProcessorVendorIntel */ {
+		return false
+	}
+	features := struct {
+		banks uint32
+		bank  [2]uint64
+	}{banks: 2}
+	hr, _, _ = procWHvGetCapability.Call(0x1006 /* WHvCapabilityCodeProcessorFeaturesBanks */, uintptr(unsafe.Pointer(&features)), unsafe.Sizeof(features), uintptr(unsafe.Pointer(&written)))
+	if int32(hr) != 0 || features.bank[1]&(1<<6) == 0 /* NestedVirtSupport, which QEMU asks for */ {
+		return false
+	}
+	var part uintptr
+	if hr, _, _ := procWHvCreatePartition.Call(uintptr(unsafe.Pointer(&part))); int32(hr) != 0 {
+		return false
+	}
+	defer procWHvDeletePartition.Call(part)
+	for _, p := range []struct{ code, value uint32 }{
+		{0x1fff, 1}, // ProcessorCount
+		{0x1005, 2}, // LocalApicEmulationMode: x2APIC
+		{4, 1},      // NestedVirtualization
+	} {
+		if hr, _, _ := procWHvSetPartitionProperty.Call(part, uintptr(p.code), uintptr(unsafe.Pointer(&p.value)), 4); int32(hr) != 0 {
+			return false
+		}
+	}
+	hr, _, _ = procWHvSetupPartition.Call(part)
+	return int32(hr) == 0
 }
