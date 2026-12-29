@@ -35,7 +35,13 @@ CREATE INDEX IF NOT EXISTS credit_ledger_node ON credit_ledger(node_id, kind, cr
 		store.Migration{Version: 3, SQL: `ALTER TABLE node_evacuations ADD COLUMN reason TEXT NOT NULL DEFAULT 'owner';`},
 		// notified: the people concerned were told (outdated evacuations wait
 		// OutdatedNoticeDelay, as most nodes update themselves at once).
-		store.Migration{Version: 4, SQL: `ALTER TABLE node_evacuations ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;`})
+		store.Migration{Version: 4, SQL: `ALTER TABLE node_evacuations ADD COLUMN notified INTEGER NOT NULL DEFAULT 0;`},
+		// With the amounts in the index a sum reads no rows: with a million of
+		// them the first dashboard after a start took half a minute.
+		store.Migration{Version: 5, SQL: `
+DROP INDEX IF EXISTS credit_ledger_node;
+CREATE INDEX credit_ledger_node ON credit_ledger(node_id, kind, created_at, delta);
+CREATE INDEX credit_ledger_sums ON credit_ledger(wallet_id, kind, created_at, delta);`})
 }
 
 // MaxEvacuationGrace caps the grace period of an evacuation.
