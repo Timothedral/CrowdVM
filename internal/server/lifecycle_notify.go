@@ -6,6 +6,7 @@ package server
 // sandbox_id set, and are mailed to the owner's notification address.
 
 import (
+	"strings"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/server/store"
@@ -29,9 +30,16 @@ func (s *Server) notifySandbox(sb *Sandbox, kind, level string, window time.Dura
 			return
 		}
 	}
-	if _, err := s.DB.Exec(`INSERT INTO notices(id,wallet_id,user_id,kind,level,title,message,sandbox_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		"ntc_"+randToken(16), sb.Wallet(), sb.OwnerID, kind, level, title, msg, sb.ID, store.Now()); err != nil {
+	// It may have been deleted meanwhile (see clearSandboxErrorNotice).
+	res, err := s.DB.Exec(`INSERT INTO notices(id,wallet_id,user_id,kind,level,title,message,sandbox_id,created_at) SELECT ?,?,?,?,?,?,?,?,?
+		WHERE NOT (? AND EXISTS (SELECT 1 FROM sandboxes WHERE id=? AND deleted_at IS NOT NULL))`,
+		"ntc_"+randToken(16), sb.Wallet(), sb.OwnerID, kind, level, title, msg, sb.ID, store.Now(),
+		kind == "sandbox_error" || level == "warning" && !strings.HasPrefix(kind, "security"), sb.ID)
+	if err != nil {
 		s.Log.Warn("notice", "err", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
 		return
 	}
 	s.Log.Info("sandbox notice", "user", sb.OwnerID, "sandbox", sb.ID, "kind", kind)

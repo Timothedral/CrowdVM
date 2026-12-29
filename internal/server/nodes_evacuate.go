@@ -41,7 +41,11 @@ CREATE INDEX IF NOT EXISTS credit_ledger_node ON credit_ledger(node_id, kind, cr
 		store.Migration{Version: 5, SQL: `
 DROP INDEX IF EXISTS credit_ledger_node;
 CREATE INDEX credit_ledger_node ON credit_ledger(node_id, kind, created_at, delta);
-CREATE INDEX credit_ledger_sums ON credit_ledger(wallet_id, kind, created_at, delta);`})
+CREATE INDEX credit_ledger_sums ON credit_ledger(wallet_id, kind, created_at, delta);`},
+		// Warnings about sandboxes deleted before clearSandboxErrorNotice took them along.
+		store.Migration{Version: 6, SQL: `
+DELETE FROM notices WHERE (kind='sandbox_error' OR level='warning' AND kind NOT LIKE 'security%')
+	AND sandbox_id IN (SELECT id FROM sandboxes WHERE deleted_at IS NOT NULL);`})
 }
 
 // MaxEvacuationGrace caps the grace period of an evacuation.

@@ -60,11 +60,12 @@ func (s *Server) onSandboxError(id string) {
 
 // clearSandboxErrorNotice drops warnings whose condition ended: the error
 // ones once the sandbox left the error state, the failing-stop ones once
-// its stop no longer fails (also a refused stop of a running sandbox), all of them once it is deleted. Notices of
-// what happened (forced_stop, stop_forced) stay (bugs-r5-sonnet).
+// its stop no longer fails (also a refused stop of a running sandbox), all of
+// them once it is deleted. Notices of what happened (forced_stop, stop_forced)
+// and of possible attacks stay (bugs-r5-sonnet).
 func (s *Server) clearSandboxErrorNotice(id string) {
 	_, _ = s.DB.Exec(`DELETE FROM notices WHERE sandbox_id=? AND EXISTS (SELECT 1 FROM sandboxes b WHERE b.id=? AND (
-		b.deleted_at IS NOT NULL AND notices.kind IN ('sandbox_error','forced_stop_warning','stop_failing','stop_failing_warning')
+		b.deleted_at IS NOT NULL AND (notices.kind='sandbox_error' OR notices.level='warning' AND notices.kind NOT LIKE 'security%')
 		OR b.state!='error' AND notices.kind IN ('sandbox_error','forced_stop_warning')
 		OR NOT EXISTS (SELECT 1 FROM stops st WHERE st.id=b.stop_id AND st.status='failing') AND notices.kind IN ('stop_failing','stop_failing_warning')))`, id, id)
 }
