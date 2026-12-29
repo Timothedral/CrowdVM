@@ -311,6 +311,8 @@ type NodeInfo struct {
 	Spare bool `json:"spare,omitempty"`
 	// ManySpares: ... and several at a time. Nodes before 0.1.12 take one.
 	ManySpares bool `json:"manySpares,omitempty"`
+	// SharedCPU: the node knows VMSpec.SharedCPU.
+	SharedCPU bool `json:"sharedCpu,omitempty"`
 	// GPUs: the GPUs this node passes through to sandboxes (VFIO; node
 	// config gpu.passthrough, validated when the node starts). Only these
 	// make a node eligible for placement gpu, and only while one is free
@@ -475,6 +477,10 @@ type VMSpec struct {
 	// vCPUs are not booked; those of all such VMs together are at most what the
 	// node lends.
 	Spare bool `json:"spare,omitempty"`
+	// SharedCPU: no free vCPUs were left to book, so the VM runs on what the
+	// others leave idle, with a smaller part of the CPU when it gets short. Those
+	// of all such VMs together are at most what the node lends too.
+	SharedCPU bool `json:"sharedCpu,omitempty"`
 	// DirectPorts: guest ports the node publishes on its DirectHost from
 	// boot on (URL-012, see DirectPortsRequest). Ignored without DirectHost.
 	DirectPorts []DirectPort `json:"directPorts,omitempty"`
@@ -556,6 +562,8 @@ type VMStatus struct {
 	Hydrating bool `json:"hydrating,omitempty"`
 	// GPU: PCI address of the passthrough GPU the VM has (VMSpec.GPU).
 	GPU string `json:"gpu,omitempty"`
+	// SharedCPU: the VM runs without booked vCPUs (VMSpec.SharedCPU).
+	SharedCPU bool `json:"sharedCpu,omitempty"`
 }
 
 // StopRequest: POST /v1/vms/{id}/stop. Synchronous. The guest cleans unsaved

@@ -82,7 +82,7 @@ gpu=a100` (this replaces all labels; `--label ""` removes them all).
 
 Open **Statistics** in the dashboard sidebar (`/stats`). Select a machine to see only that one.
 CPU and memory use include everything running on the machine. Booked amounts are sandbox reservations.
-Look for idle CPU threads and free memory. Spare sandboxes and tasks can use both even when all vCPUs are booked.
+Ordinary sandboxes, spare sandboxes and tasks can use idle CPU even when all vCPUs are booked.
 With **All** selected, each chart shows every machine as a band of its own colour, with its current amount below. Point at a chart to see the amounts at another time.
 The page refreshes every 5 seconds. Starting with version 0.1.11, the server keeps one sample per minute for 7 days.
 
@@ -95,7 +95,7 @@ space. Change it with `join`/`run` flags or later:
 crowdvm-node config set cpus 8
 crowdvm-node config set memory 24G
 crowdvm-node config set disk 300G             # or auto
-crowdvm-node config set max-sandboxes 4      # default: cpus / 2
+crowdvm-node config set max-sandboxes 4      # default: cpus
 crowdvm-node config get                       # all settings
 ```
 
@@ -114,6 +114,14 @@ stall waiting for the disk (Linux I/O pressure), new sandboxes go to other nodes
 and none start here while memory is short. When two boots time out on your node within
 2 hours, new sandboxes go to other nodes first for the next hour. Running sandboxes
 are not moved.
+
+From `crowdvm-node` 0.1.15, `max-sandboxes` defaults to `cpus`. Even when all
+`cpus` vCPUs are booked, ordinary sandboxes can start on [idle CPU](sandboxes.md#shared-cpu).
+Older nodes require free vCPUs for ordinary sandboxes. The extra sandboxes can
+have up to `cpus` vCPUs in total. They count in full toward RAM, disk and
+`max-sandboxes`. Under full load their threads get about a third of the CPU time
+of booked threads on Linux and the same share on Windows. On Linux each runs in
+a systemd scope with a low `CPUWeight`, or without systemd at a niceness of 5.
 
 From `crowdvm-node` 0.1.12, several [spare sandboxes](sandboxes.md#spare-sandboxes)
 can run alongside the sandboxes that book your `cpus`. Together they have at most

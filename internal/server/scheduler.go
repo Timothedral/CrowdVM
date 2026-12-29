@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -147,21 +148,23 @@ const liveStates = `state IN ('provisioning','provisioned','cloning','ready','id
 
 // reservedOn sums the sizes of the sandboxes the server placed on a node.
 func (s *Server) reservedOn(nodeID string) proto.Usage {
-	return s.reservations(nodeID)[nodeID]
+	return s.reservations(nodeID)[nodeID].Usage
 }
 
 // reservations sums placed sandbox sizes per node, for one node or (nodeID
 // "") all of them, in one query. A sandbox's disk counts at the largest it
-// booted with (bugs-r17-opus 9). Spare sandboxes book no vCPUs.
-func (s *Server) reservations(nodeID string) map[string]proto.Usage {
-	out := map[string]proto.Usage{}
-	q := `SELECT node_id, size, COALESCE(json_extract(extra,'$.diskGiB'),0) AS disk, COALESCE(json_extract(placement,'$.spare'),0) AS spare, COUNT(*) FROM sandboxes WHERE node_id IS NOT NULL AND deleted_at IS NULL AND ` + liveStates
-	args := []any{}
+// booted with (bugs-r17-opus 9). Those on spare or shared CPU time book no vCPUs.
+func (s *Server) reservations(nodeID string) map[string]booking {
+	out := map[string]booking{}
+	q := `SELECT node_id, size, COALESCE(json_extract(extra,'$.diskGiB'),0) AS disk, COALESCE(json_extract(placement,'$.spare'),0) AS spare,
+		COALESCE(json_extract(extra,'$.sharedCpu'),0) AS shared, COALESCE(json_extract(extra,'$.placedAt'),0)>? AS starting, COUNT(*)
+		FROM sandboxes WHERE node_id IS NOT NULL AND deleted_at IS NULL AND ` + liveStates
+	args := []any{store.Now() - startingFor.Milliseconds()}
 	if nodeID != "" {
 		q += ` AND node_id=?`
 		args = append(args, nodeID)
 	}
-	rows, err := s.DB.Query(q+` GROUP BY node_id, size, disk, spare`, args...)
+	rows, err := s.DB.Query(q+` GROUP BY node_id, size, disk, spare, shared, starting`, args...)
 	if err != nil {
 		return out
 	}
@@ -169,27 +172,37 @@ func (s *Server) reservations(nodeID string) map[string]proto.Usage {
 	for rows.Next() {
 		var id, sz string
 		var disk, n int
-		var spare bool
-		if rows.Scan(&id, &sz, &disk, &spare, &n) != nil {
+		var spare, shared, starting bool
+		if rows.Scan(&id, &sz, &disk, &spare, &shared, &starting, &n) != nil {
 			continue
 		}
 		spec, _ := api.SizeByName(sz)
-		u := out[id]
-		if !spare {
-			u.VCPU += n * spec.VCPU
+		u, vcpu := out[id], n*spec.VCPU
+		switch {
+		case spare:
+		case shared:
+			u.shared += vcpu
+		default:
+			u.VCPU += vcpu
 		}
-		u.MemoryMiB += n * spec.MemoryMiB
-		u.DiskGiB += n * max(spec.DiskGiB, disk)
-		u.VMs += n
+		if starting && !spare {
+			u.starting += vcpu
+		}
+		mem, disk := n*spec.MemoryMiB, n*max(spec.DiskGiB, disk)
+		u.MemoryMiB, u.DiskGiB, u.VMs = u.MemoryMiB+mem, u.DiskGiB+disk, u.VMs+n
+		if spare {
+			u.spare.MemoryMiB, u.spare.DiskGiB, u.spare.VMs = u.spare.MemoryMiB+mem, u.spare.DiskGiB+disk, u.spare.VMs+n
+		}
 		out[id] = u
 	}
 	return out
 }
 
 type candidate struct {
-	node  *Node
-	score float64
-	hot   bool // its host is busy (score includes -hotPenalty)
+	node   *Node
+	score  float64
+	hot    bool // its host is busy (score includes -hotPenalty)
+	shared bool // it would book no vCPUs there (sched_shared.go)
 }
 
 // matchReason returns "" when n satisfies the placement, else why not.
@@ -238,9 +251,14 @@ func matchReason(n *Node, p Placement, owners []string) string {
 
 // pickNode chooses the best online node for req (caller holds schedMu).
 func (s *Server) pickNode(req schedReq) (*Node, error) {
+	c, err := s.pick(req)
+	return c.node, err
+}
+
+func (s *Server) pick(req schedReq) (best candidate, err error) {
 	online := s.nodes.online()
 	if len(online) == 0 {
-		return nil, ErrD(503, "out_of_capacity", "No node is online right now.", map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": "no_nodes", "full": []string{"no node is online"}})
+		return best, ErrD(503, "out_of_capacity", "No node is online right now.", map[string]any{"retryAfterSeconds": s.Cfg.RetryAfter, "reason": "no_nodes", "full": []string{"no node is online"}})
 	}
 	located := map[string]int{} // node -> best chain depth
 	held := map[string]int64{}  // node -> bytes of the chain it holds; "": of the whole chain
@@ -274,7 +292,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 	}
 	nodes, err := s.Nodes() // one query for the pool, not one per node
 	if err != nil {
-		return nil, err
+		return best, err
 	}
 	reserved := s.reservations("")
 	// After the reservations: one that has left meanwhile must not make room twice.
@@ -346,12 +364,16 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		}
 		for _, w := range req.Without {
 			if w.NodeID == id {
-				used, ll = without(w, used, ll)
+				used.Usage, ll = without(w, used.Usage, ll)
 			}
 		}
-		load, hot := 0.0, false
-		if why == "" {
-			load, hot, why = assess(capacity, used, req.Size, ll)
+		load, hot, shared := 0.0, false, false
+		switch {
+		case why != "":
+		case req.Placement.Spare:
+			load, hot, why = assess(capacity, used.Usage, req.Size, ll)
+		default:
+			load, hot, shared, why = n.fit(capacity, used, req.Size, ll)
 		}
 		if why != "" {
 			full = append(full, n.Name+": "+why)
@@ -369,6 +391,9 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		if hot {
 			score -= hotPenalty
 		}
+		if shared {
+			score -= sharedPenalty
+		}
 		if newest {
 			score += 1000
 		} else if ok {
@@ -380,7 +405,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		if req.ImageID != "" && slices.Contains(n.Info.Images, req.ImageID) {
 			score += 50
 		}
-		cands = append(cands, candidate{node: n, score: score, hot: hot})
+		cands = append(cands, candidate{node: n, score: score, hot: hot, shared: shared})
 	}
 	if len(cands) == 0 {
 		sort.Strings(full)
@@ -399,7 +424,7 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		if noRoom != "" {
 			details["noRoom"] = noRoom
 		}
-		return nil, ErrD(503, "out_of_capacity", msg, details)
+		return best, ErrD(503, "out_of_capacity", msg, details)
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].score != cands[j].score {
@@ -407,9 +432,9 @@ func (s *Server) pickNode(req schedReq) (*Node, error) {
 		}
 		return cands[i].node.ID < cands[j].node.ID
 	})
-	best := cands[0]
-	s.Log.Debug("placement", "node", best.node.Name, "score", int(best.score), "hot", best.hot, "candidates", len(cands), "size", req.Size.Name)
-	return best.node, nil
+	best = cands[0]
+	s.Log.Debug("placement", "node", best.node.Name, "score", int(best.score), "hot", best.hot, "sharedCpu", best.shared, "candidates", len(cands), "size", req.Size.Name)
+	return best, nil
 }
 
 // fullNodes is what pickNode's error says of each node that matches the request.
@@ -466,16 +491,16 @@ func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 	s.schedMu.Lock()
 	defer s.schedMu.Unlock()
 	req.Rekey = s.needsRekey(sbID)
-	n, err := s.pickNode(req)
+	best, err := s.pick(req)
 	if err != nil {
 		return nil, err
 	}
-	spec := req.Size
+	n, spec := best.node, req.Size
 	// neverUp until its guest answers (reconcileVM): until then the node holds
 	// nothing of it that is newer than its last save. boot.run: this server
 	// boots it (continueBoot).
-	res, err := s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true'),'$.boot',json_object('run',?)) WHERE id=? AND state NOT IN ('ready','idle','running')
-		AND (? OR node_id IS NULL AND state IN ('provisioning','cloning'))`, n.ID, state, spec.Name, store.Now(), s.startedAt, sbID, !req.Waiting)
+	res, err := s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true'),'$.boot',json_object('run',?),'$.sharedCpu',json(?),'$.placedAt',?) WHERE id=? AND state NOT IN ('ready','idle','running')
+		AND (? OR node_id IS NULL AND state IN ('provisioning','cloning'))`, n.ID, state, spec.Name, store.Now(), s.startedAt, strconv.FormatBool(best.shared), store.Now(), sbID, !req.Waiting)
 	if err != nil {
 		return nil, err
 	}

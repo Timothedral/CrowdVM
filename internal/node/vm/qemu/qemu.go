@@ -1349,9 +1349,12 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = sysProcAttr()
 	cmd.ExtraFiles = extra // fd 3 (QMP), fd 4 (NIC)
-	if rec.Spec.Spare {
+	switch {
+	case rec.Spec.Spare:
 		err = startIdle(cmd)
-	} else {
+	case rec.Spec.SharedCPU:
+		err = startLower(cmd, rec.Spec.Size.VCPU)
+	default:
 		err = cmd.Start()
 	}
 	logf.Close()

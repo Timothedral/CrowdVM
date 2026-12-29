@@ -102,11 +102,7 @@ func (s *Server) sparesFit(n *Node, used proto.Usage, sz api.SizeSpec, ll *liveL
 	}
 	room := n.capacity(true).VCPU - vcpu
 	if ll != nil {
-		threads := n.Info.Bench.CPU.Threads
-		if threads == 0 { // no benchmark yet
-			threads = n.capacity(true).VCPU
-		}
-		idle := int((1 - max(ll.CPU, ll.CPUAll)) * float64(threads))
+		idle := int((1 - max(ll.CPU, ll.CPUAll)) * float64(n.threads()))
 		if ll.CPUAll > spareMaxCPU { // the first one still starts, see spareRoom
 			idle = 0
 		}
@@ -214,10 +210,14 @@ func (s *Server) endSpareFor(sbID string, req schedReq) bool {
 func without(w *Sandbox, used proto.Usage, ll *liveLoad) (proto.Usage, *liveLoad) {
 	spec, _ := api.SizeByName(w.Size)
 	spec = diskSpec(w, spec)
-	used.MemoryMiB, used.DiskGiB, used.VMs = used.MemoryMiB-spec.MemoryMiB, used.DiskGiB-spec.DiskGiB, used.VMs-1
+	return less(used, proto.Usage{MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB, VMs: 1}, ll)
+}
+
+func less(used, gone proto.Usage, ll *liveLoad) (proto.Usage, *liveLoad) {
+	used.MemoryMiB, used.DiskGiB, used.VMs = used.MemoryMiB-gone.MemoryMiB, used.DiskGiB-gone.DiskGiB, used.VMs-gone.VMs
 	if ll != nil {
 		l := *ll
-		l.MemAvailMiB = min(l.MemAvailMiB+spec.MemoryMiB, l.MemTotalMiB)
+		l.MemAvailMiB = min(l.MemAvailMiB+gone.MemoryMiB, l.MemTotalMiB)
 		ll = &l
 	}
 	return used, ll

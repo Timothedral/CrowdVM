@@ -47,24 +47,45 @@ func sysProcAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: t
 //   - A systemd scope with cpu.idle, where systemd-run works: behind those too.
 func startIdle(cmd *exec.Cmd) error {
 	if run := idleScope(); run != nil {
-		cmd.Args = append(run, append([]string{cmd.Path}, cmd.Args[1:]...)...)
-		cmd.Path = run[0]
+		inScope(cmd, run)
 	}
-	return startAtIdle(cmd)
+	return startOnThread(cmd, func() error {
+		return unix.SchedSetAttr(0, &unix.SchedAttr{Size: unix.SizeofSchedAttr, Policy: unix.SCHED_IDLE}, 0)
+	})
 }
 
-func startAtIdle(cmd *exec.Cmd) error {
+// startLower starts cmd, a VM with vcpu vCPUs, with about a third of the CPU
+// weight per vCPU of the VMs that booked theirs. Unlike at idle it always gets
+// enough to stay connected. Those are all in the node's cgroup, which has weight
+// 100, so a systemd scope gets its part of that. Without systemd it is 5 nicer,
+// which programs that set the niceness of others (ananicy) may undo.
+func startLower(cmd *exec.Cmd, vcpu int) error {
+	if run := weightScope(); run != nil {
+		w := max(1, 100*vcpu/(3*runtime.NumCPU()))
+		inScope(cmd, append(run, fmt.Sprintf("--property=CPUWeight=%d", w), "--"))
+		return cmd.Start()
+	}
+	return startOnThread(cmd, func() error {
+		if p, err := unix.Getpriority(unix.PRIO_PROCESS, 0); err == nil { // the kernel's 20-nice
+			_ = unix.Setpriority(unix.PRIO_PROCESS, 0, min(20-p+5, 19))
+		}
+		return nil
+	})
+}
+
+// startOnThread starts cmd from a thread that prepare has changed; cmd inherits that.
+func startOnThread(cmd *exec.Cmd, prepare func() error) error {
 	done := make(chan error)
 	go func() {
-		// An unprivileged thread cannot leave SCHED_IDLE again. This one is
+		// An unprivileged thread cannot take that back. This one is
 		// never unlocked, so it ends with the goroutine.
 		runtime.LockOSThread()
 		if unix.Gettid() == os.Getpid() { // the main thread would stay, and it takes the signals
 			defer runtime.UnlockOSThread()
-			done <- startAtIdle(cmd) // on another one, as this is taken
+			done <- startOnThread(cmd, prepare) // on another one, as this is taken
 			return
 		}
-		err := unix.SchedSetAttr(0, &unix.SchedAttr{Size: unix.SizeofSchedAttr, Policy: unix.SCHED_IDLE}, 0)
+		err := prepare()
 		if err == nil {
 			err = cmd.Start()
 		}
@@ -75,21 +96,47 @@ func startAtIdle(cmd *exec.Cmd) error {
 
 // idleScope is the command that runs another one in place (same pid, same
 // files) in an idle scope; nil without a systemd (252 or later) that does it.
-var idleScope = sync.OnceValue(func() []string {
+// Weights only count between neighbours, so the scope must be one of this
+// process's own cgroup, where the other VMs are.
+var idleScope = sync.OnceValue(func() []string { return scope("--property=CPUWeight=idle", "--") })
+
+// weightScope is the same with a CPU weight, which follows with "--".
+var weightScope = sync.OnceValue(func() []string {
+	if scope("--property=CPUWeight=10", "--") == nil {
+		return nil
+	}
+	return scope()
+})
+
+func scope(args ...string) []string {
 	path, err := exec.LookPath("systemd-run")
 	if err != nil {
 		return nil
 	}
-	run := []string{path, "--scope", "--quiet", "--collect", "--property=CPUWeight=idle"}
+	run := []string{path, "--scope", "--quiet", "--collect", "--slice-inherit"}
 	if os.Geteuid() != 0 {
 		run = append(run, "--user")
 	}
-	run = append(run, "--")
-	if exec.Command(run[0], append(run[1:], "true")...).Run() != nil {
-		return nil
+	// From 254 on it replaces ${NAME} in the command, unless told not to.
+	if exec.Command(path, "--expand-environment=no", "--version").Run() == nil {
+		run = append(run, "--expand-environment=no")
+	}
+	run = append(run, args...)
+	if len(args) > 0 {
+		own, _ := os.ReadFile("/proc/self/cgroup")
+		its, err := exec.Command(run[0], append(run[1:], "cat", "/proc/self/cgroup")...).Output()
+		if err != nil || filepath.Dir(string(its)) != filepath.Dir(string(own)) {
+			return nil
+		}
 	}
 	return run[:len(run):len(run)]
-})
+}
+
+// inScope makes cmd run through run.
+func inScope(cmd *exec.Cmd, run []string) {
+	cmd.Args = append(run, append([]string{cmd.Path}, cmd.Args[1:]...)...)
+	cmd.Path = run[0]
+}
 
 // pidIsOurs reports whether pid is a live process whose command line
 // contains marker (guards against pid reuse before killing).

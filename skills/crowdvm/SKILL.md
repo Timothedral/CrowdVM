@@ -93,10 +93,8 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   Idle CPU is shared. Book only the RAM the job needs, as others cannot use it.
   Go up if the job runs out of RAM. Follow the size hint next time for similar work.
   `crowdvm limits` shows what you may start, `crowdvm nodes` the pool.
-- For CPU-heavy work that can wait and start over, use idle CPU even when all
-  vCPUs are booked: `crowdvm run --spare --push . -- make test`. RAM counts in
-  full. If another sandbox needs the room, the server erases yours (exit 125).
-  Run the same command again, without `--spare` if urgent.
+- Use `--node` only if you need that machine's GPU or files. A pinned request
+  waits for that machine even when others are idle.
 - A sandbox stops itself 1 hour after create or resume, and a job that runs longer
   dies with it. Pass `--ttl SECONDS` or `--no-auto-stop`, or run
   `crowdvm extend "$id" --hours 4`. Commands, SSH and services do not move the
@@ -181,15 +179,13 @@ send out only what fits now and run the rest here. Never wait for room.
 crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow, fitsSpare}'
 ```
 
-- Start up to `fitsNow` ordinary sandboxes of one size with `--fail-fast`. A smaller
-  size may fit if your first choice does not.
-- If none fit or you get `no_ready_machine`, check `fitsSpare`. Even when every
-  `fitsNow` is zero, you can try up to `fitsSpare` sandboxes with `--spare --fail-fast`.
-  Only use spare sandboxes for work you can restart. CrowdVM erases them when
-  ordinary sandboxes need room.
-- Run the rest locally, including pieces that hit `limit_reached` or `rate_limited`.
-- Both counts estimate what fits under your account limits. `fitsSpare` also depends
-  on how many CPU threads are idle. Don't add the counts. Check again before each batch.
+- Start up to `fitsNow` sandboxes of one size with `--fail-fast`. This includes idle
+  CPU even when all vCPUs are booked. Ordinary sandboxes keep their disks and snapshots.
+- If you get `no_ready_machine`, try a smaller size or run locally. Run work that hits
+  `limit_reached` or `rate_limited` locally.
+- `fitsSpare` estimates how many disposable sandboxes fit with `--spare`. They yield
+  CPU and CrowdVM erases them when ordinary sandboxes need their RAM (exit 125).
+- Both estimates include account limits. Don't add them. Check again before each batch.
 - Stop or delete each sandbox as soon as its piece is done.
 - `crowdvm nodes` shows the pool per node: free room, and live load in `--json`
   (`load.cpuBusy`, `load.hot`: the machine is busy with its owner's work or a stalled disk).

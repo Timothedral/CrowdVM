@@ -78,6 +78,7 @@ type NodeOptions struct {
 	// boot stub; a test runs the guest side itself).
 	GuestChannel bool
 	Spare        bool          // runs spare sandboxes
+	SharedCPU    bool          // runs sandboxes without booked vCPUs on idle CPU time
 	OneSpare     bool          // ... one at a time, like nodes before 0.1.12
 	FetchDelay   time.Duration // how long it downloads a snapshot
 	// NoDiskRekey: a guest-channel node whose guests cannot give a copy its
@@ -190,7 +191,7 @@ func StartFakeNode(serverURL string, o NodeOptions) (*FakeNode, error) {
 	if o.Gen != nil {
 		gen = *o.Gen
 	}
-	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, LANAddrs: o.LANAddrs, PeerPort: o.PeerPort, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, Paused: o.Paused, GuestChannel: o.GuestChannel, Spare: o.Spare, ManySpares: o.Spare && !o.OneSpare, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
+	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, LANAddrs: o.LANAddrs, PeerPort: o.PeerPort, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, Paused: o.Paused, GuestChannel: o.GuestChannel, Spare: o.Spare, SharedCPU: o.SharedCPU, ManySpares: o.Spare && !o.OneSpare, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
 	body, _ := json.Marshal(proto.RegisterRequest{JoinToken: o.JoinToken, Info: n.info})
 	resp, err := http.Post(n.server+"/node/v1/register", "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -995,7 +996,7 @@ func (n *FakeNode) handleCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	v := &fakeVM{spec: spec, base: spec.ParentID, status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, StartedAt: time.Now().UTC(),
+	v := &fakeVM{spec: spec, base: spec.ParentID, status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, StartedAt: time.Now().UTC(), SharedCPU: spec.SharedCPU,
 		Direct: map[string]string{"ssh": "127.0.0.1:2" + strconv.Itoa(len(n.vms)+1000)}, Hydrating: hydrating}, boots: 1}
 	n.publish(v, spec.DirectPorts)
 	n.vms[spec.SandboxID] = v

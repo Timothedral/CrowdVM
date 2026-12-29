@@ -38,6 +38,13 @@ func TestAssess(t *testing.T) {
 	if _, hot, _ := assess(c, proto.Usage{}, sz, &stall); !hot {
 		t.Fatal("memory stalls make a host hot")
 	}
+	// Tasks that wait for a CPU tell of a busy host only when its CPU is in use.
+	waits := *idle
+	for cpu, want := range map[float64]bool{0.3: false, 0.7: true} {
+		if waits.CPU, waits.CPUPressure = cpu, 40; waits.hot() != want {
+			t.Fatalf("CPU pressure at %v: hot is not %v", cpu, want)
+		}
+	}
 	// A saturated disk: idle CPU and free memory, but every task waits on I/O.
 	disk := *idle
 	disk.IOFull = 12
@@ -161,5 +168,20 @@ func TestBootBackoff(t *testing.T) {
 		if !s.bootTimedOut("n", sb, at(390+90*i)) {
 			t.Fatalf("timeout %d: sandboxes taking turns back the node off", i)
 		}
+	}
+}
+
+// Where RAM and vCPUs are both gone, RAM is what a request really waits for.
+func TestFitNamesTheRealLimit(t *testing.T) {
+	c := proto.Capacity{VCPU: 8, MemoryMiB: 16384, DiskGiB: 500}
+	n := &Node{Info: proto.NodeInfo{SharedCPU: true, Capacity: c}}
+	used := booking{Usage: proto.Usage{VCPU: 8, MemoryMiB: 16384}, shared: 8}
+	sz := api.SizeSpec{VCPU: 2, MemoryMiB: 4096, DiskGiB: 50}
+	if _, _, shared, why := n.fit(c, used, sz, &liveLoad{}); shared || why != "0 of 16 GB RAM free, 4 needed" {
+		t.Fatalf("shared %v: %q", shared, why)
+	}
+	used.MemoryMiB = 8192
+	if _, _, shared, why := n.fit(c, used, sz, &liveLoad{}); shared || why != "0 of 8 vCPUs free, 2 needed, and sandboxes with 8 more vCPUs share its CPU already" {
+		t.Fatalf("shared %v: %q", shared, why)
 	}
 }

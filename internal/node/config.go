@@ -270,7 +270,7 @@ func (c Config) Capacity() proto.Capacity {
 		cp.MemoryMiB = max(1024, int(total>>20)/2)
 	}
 	if cp.MaxSandboxes <= 0 {
-		cp.MaxSandboxes = max(1, cp.VCPU/2)
+		cp.MaxSandboxes = max(1, cp.VCPU)
 	}
 	return cp
 }

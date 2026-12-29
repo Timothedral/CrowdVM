@@ -2079,12 +2079,12 @@ Flags:
 
 ```text
 Show start limits, active sandboxes, credits and the sizes you can start.
-"N fit now" per size is how many sandboxes of that size you could start right
-now: free room in the pool, without overloaded nodes, capped by your account
-limits. It is an estimate (others start sandboxes too); --json has it as
-machineTypes[].fitsNow. "N with --spare" (fitsSpare) estimates how many
-sandboxes of that size could start now on idle CPU time. Start with
---fail-fast to learn at once when there is no room after all.
+"N fit now" (machineTypes[].fitsNow in --json) estimates how many sandboxes
+of that size you can start under your account limits. It excludes overloaded
+nodes and includes idle CPU even when all vCPUs are booked.
+"N with --spare" (fitsSpare) counts disposable sandboxes that yield CPU
+and are erased when an ordinary sandbox needs their RAM.
+Use --fail-fast to avoid waiting if the pool fills up.
 
 Usage:
   crowdvm limits [flags]

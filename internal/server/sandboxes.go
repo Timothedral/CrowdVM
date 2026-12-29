@@ -360,6 +360,9 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 		m["securing"] = true // removing a previous owner's credentials before ready
 	}
 	waitingJSON(sb, m)
+	if sharesCPU(sb) && sb.NodeID != "" {
+		m["sharedCpu"] = true
+	}
 	if sb.pausedReason() != "" {
 		m["statusMessage"] = s.pausedText(sb)
 	}

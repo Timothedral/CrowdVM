@@ -22,4 +22,6 @@ func sysProcAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: t
 
 func startIdle(cmd *exec.Cmd) error { return errors.New("spare sandboxes need Linux or Windows") }
 
+func startLower(cmd *exec.Cmd, _ int) error { return cmd.Start() }
+
 func pidIsOurs(pid int, marker string) bool { return false }

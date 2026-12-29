@@ -1,8 +1,8 @@
 package server
 
 // Load-aware placement. Reservations (the sizes of the sandboxes placed on a
-// node) stay the hard limit: a sandbox never goes where its size does not
-// fit what the owner shares. Within that, the scheduler goes by what the
+// node) stay the hard limit for RAM and disk: a sandbox never goes where its
+// size does not fit what the owner shares. Within that, the scheduler goes by what the
 // host really does, because a node is someone's machine and its owner's own
 // programs use it too:
 //
@@ -11,6 +11,8 @@ package server
 //   - score = free share of the bottleneck resource (CPU or memory) after
 //     the new sandbox, plus the mean free share as a tie-breaker;
 //   - a host short of memory takes nothing new (hard skip);
+//   - a node with no vCPUs left to book takes a sandbox while enough of its CPU
+//     is idle, for sharedPenalty points (sched_shared.go);
 //   - a hot host (CPU busy, tasks stalling on CPU or memory, or all tasks
 //     stalling on I/O) loses hotPenalty points: it is used only when no
 //     cool node fits, unless it holds the sandbox's newest snapshot (a
@@ -40,7 +42,8 @@ const (
 	loadFall       = 0.2              // ... of a lower one
 	loadStale      = 50 * time.Second // older load is ignored (past the 45 s node timeout)
 	hotCPU         = 0.90             // smoothed host CPU busy share: hot
-	hotCPUPressure = 25.0             // PSI cpu "some avg10" %: hot
+	hotCPUPressure = 25.0             // PSI cpu "some avg10" %: hot, from this busy share on:
+	hotCPUWaiting  = 0.6              // with idle threads left it is one program's own limit or a short burst
 	hotMemPressure = 10.0             // PSI memory "some avg10" %: hot
 	hotIOFull      = 5.0              // smoothed PSI io "full avg10" %: hot (sandboxes stall, boots time out)
 	memFloorMiB    = 512              // host memory kept free beyond a quarter of the new sandbox's
@@ -95,14 +98,15 @@ func smooth(old, v float64) float64 {
 // liveLoad is a fresh load reading for one placement.
 type liveLoad struct {
 	CPU                      float64 // smoothed busy share 0..1
-	CPUAll                   float64 // the latest reading, with what spare sandboxes use
+	CPUNow                   float64 // the latest reading
+	CPUAll                   float64 // ... with what spare sandboxes use
 	MemTotalMiB, MemAvailMiB int
 	CPUPressure, MemPressure float64 // PSI avg10 %, -1 unknown
 	IOPressure, IOFull       float64 // PSI io "some avg10" %, smoothed "full avg10" %; -1 unknown
 }
 
 func (l liveLoad) hot() bool {
-	return l.CPU >= hotCPU || l.CPUPressure >= hotCPUPressure || l.MemPressure >= hotMemPressure || l.IOFull >= hotIOFull
+	return l.CPU >= hotCPU || l.CPUPressure >= hotCPUPressure && l.CPU >= hotCPUWaiting || l.MemPressure >= hotMemPressure || l.IOFull >= hotIOFull
 }
 
 // liveLoad returns the node's load, nil when it reports none or it is stale.
@@ -116,7 +120,7 @@ func (c *NodeConn) liveLoad(now time.Time) *liveLoad {
 		return nil
 	}
 	h := c.load.last
-	ll := &liveLoad{CPU: c.load.cpu, CPUAll: h.CPUBusy + h.CPUSpare, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1, IOPressure: -1, IOFull: c.load.ioFull}
+	ll := &liveLoad{CPU: c.load.cpu, CPUNow: h.CPUBusy, CPUAll: h.CPUBusy + h.CPUSpare, MemTotalMiB: h.MemTotalMiB, MemAvailMiB: h.MemAvailMiB, CPUPressure: -1, MemPressure: -1, IOPressure: -1, IOFull: c.load.ioFull}
 	if h.CPUPressure != nil {
 		ll.CPUPressure = *h.CPUPressure
 	}
@@ -252,20 +256,19 @@ func (s *Server) fitsNow() (out, spare map[string]int) {
 		base, ll := reserved[n.ID], conn.liveLoad(now)
 		if n.Info.Spare {
 			for _, sz := range api.Sizes {
-				spare[sz.Name] += s.sparesFit(n, base, sz, ll)
+				spare[sz.Name] += s.sparesFit(n, base.Usage, sz, ll)
 			}
 		}
-		for _, sb := range s.sparesOn(n.ID) { // it ends for any of these
-			base, ll = without(sb, base, ll)
-		}
+		base.Usage, ll = less(base.Usage, base.spare, ll) // spare ones end for any of these
 		for _, sz := range api.Sizes {
 			used := base
 			for {
-				if _, hot, why := assess(n.capacity(true), used, sz, ll); why != "" || hot {
+				_, hot, shared, why := n.fit(n.capacity(true), used, sz, ll)
+				if why != "" || hot {
 					break
 				}
 				out[sz.Name]++
-				used.VCPU, used.MemoryMiB, used.DiskGiB, used.VMs = used.VCPU+sz.VCPU, used.MemoryMiB+sz.MemoryMiB, used.DiskGiB+sz.DiskGiB, used.VMs+1
+				used = used.with(sz, shared)
 			}
 		}
 	}

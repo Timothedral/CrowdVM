@@ -43,6 +43,26 @@ func TestSpareBooksNoCPU(t *testing.T) {
 	}
 }
 
+func TestSharedCPUBooksNoVCPUs(t *testing.T) {
+	fakeDrive(t, 5, 5000)
+	n := diskTestNode(t) // 8 vCPUs, 16 GiB, 3 sandboxes
+	n.cfg.Paused, n.cfg.DiskGiB = false, 2000
+	for i, c := range []struct {
+		vcpu   int
+		shared bool
+		ok     bool
+	}{{8, false, true}, {1, false, false}, {6, true, true}, {3, true, false}, {2, true, true}} {
+		s := spec(fmt.Sprint("bx_", i))
+		s.Size.VCPU, s.SharedCPU = c.vcpu, c.shared
+		if _, err := n.CreateVM(s); (err == nil) != c.ok {
+			t.Fatalf("VM %d %+v: %v", i, c, err)
+		}
+	}
+	if u := n.Usage(); u.VCPU != 8 || u.VMs != 3 {
+		t.Fatalf("usage %+v", u)
+	}
+}
+
 func TestSpareVMsShareWhatTheNodeLends(t *testing.T) {
 	fakeDrive(t, 5, 5000)
 	n := diskTestNode(t)

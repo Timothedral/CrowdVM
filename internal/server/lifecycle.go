@@ -9,6 +9,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -523,7 +524,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 	}
 	g.NoMonitoring = !sb.Monitoring
 	vs := proto.VMSpec{SandboxID: sb.ID, ImageID: sb.ImageID, ParentID: parent, Nested: sb.Nested, GPU: sb.Placement.GPU, NoSnapshots: !sb.SnapshotsEnabled,
-		Spare: sb.Placement.Spare, Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
+		Spare: sb.Placement.Spare, SharedCPU: sharesCPU(sb), Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
 	prep := &GuestPrep{Config: &g, Spec: &vs, Boot: o.Kind}
 	for _, h := range s.Hooks.PrepareGuest {
 		if err := h(ctx, sb, prep); err != nil {
@@ -842,6 +843,13 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 			})
 		}
 		return
+	}
+	// The machine may be of another boot than the latest placement: one that was
+	// adopted again, or that a stop overtook. While a boot runs the placement
+	// decides: a late report may still be about the machine before.
+	if (st.State == proto.VMRunning || st.State == proto.VMStarting) && st.SharedCPU != sharesCPU(sb) {
+		_, _ = s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.sharedCpu',json(?)) WHERE id=? AND node_id=? AND state NOT IN ('provisioning','provisioned','cloning')`,
+			strconv.FormatBool(st.SharedCPU), sb.ID, nodeID)
 	}
 	if len(st.Direct) > 0 && mustJSON(st.Direct) != mustJSON(sb.Direct) {
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET direct=? WHERE id=?`, mustJSON(st.Direct), sb.ID)

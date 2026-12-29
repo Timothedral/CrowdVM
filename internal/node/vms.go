@@ -73,7 +73,7 @@ func (n *Node) usageLocked() proto.Usage {
 	var u proto.Usage
 	for _, r := range n.vms {
 		if active(r.status.State) {
-			if !r.spec.Spare {
+			if !r.spec.Spare && !r.spec.SharedCPU {
 				u.VCPU += r.spec.Size.VCPU
 			}
 			u.MemoryMiB += r.spec.Size.MemoryMiB
@@ -135,7 +135,7 @@ func (n *Node) setState(r *vmRec, mut func(s *proto.VMStatus)) {
 	old := r.status
 	mut(&r.status)
 	r.status.Direct = r.directMap()
-	r.status.GPU = gpuOf(r.spec)
+	r.status.GPU, r.status.SharedCPU = gpuOf(r.spec), r.spec.SharedCPU
 	st := r.status
 	if old.State != st.State || old.Paused != st.Paused || old.GuestReady != st.GuestReady || old.Error != st.Error ||
 		old.GuestVersion != st.GuestVersion || old.Hydrating != st.Hydrating || !maps.Equal(old.Direct, st.Direct) {
@@ -192,14 +192,16 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 		defer n.saveWarmShape() // runs once n.mu is released
 	}
 	var w *warmVM
-	if spec.Guest.Channel == nil && !spec.Spare { // adopting hands the guest its config through this node
+	if spec.Guest.Channel == nil && !spec.Spare && !spec.SharedCPU { // adopting hands the guest its config through this node
 		w = n.takeWarmLocked(spec) // SIZE-012: its resources become the sandbox's
 	}
 	u := n.usageWithWarmLocked()
-	if spec.Spare { // it takes what the booked ones leave idle
+	if spec.Spare || spec.SharedCPU { // it takes what the booked ones leave idle
 		u.VCPU = 0
-		for _, r := range n.sparesLocked() {
-			u.VCPU += r.spec.Size.VCPU
+		for _, r := range n.vms {
+			if active(r.status.State) && r.spec.Spare == spec.Spare && r.spec.SharedCPU == spec.SharedCPU {
+				u.VCPU += r.spec.Size.VCPU
+			}
 		}
 	}
 	var why string
@@ -236,7 +238,7 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 		return proto.VMStatus{}, err
 	}
 	r := &vmRec{id: spec.SandboxID, spec: spec, lastSnap: time.Now(),
-		status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, GPU: gpuOf(spec)}}
+		status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, GPU: gpuOf(spec), SharedCPU: spec.SharedCPU}}
 	r.bootCtx, r.abort = context.WithCancel(n.ctx)
 	n.vms[spec.SandboxID] = r
 	st := r.status

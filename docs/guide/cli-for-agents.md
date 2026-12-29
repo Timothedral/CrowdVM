@@ -161,26 +161,24 @@ node with room instead of failing.
 
 ## Using what is free
 
-Check what fits before you split the work. For example, `small (0 fit now, 2 with --spare)`
-means two small sandboxes may still start on idle CPU time.
+Check what fits before you split the work.
 
 ```sh
 crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow, fitsSpare}'
 ```
 
-- Start up to `fitsNow` ordinary sandboxes of one size with `--fail-fast`. A smaller
-  size may fit if your first choice does not.
-- If none fit or you get `no_ready_machine`, check `fitsSpare`. Even when every
-  `fitsNow` is zero, you can try up to `fitsSpare` sandboxes with `--spare --fail-fast`.
-  Only use spare sandboxes for work you can restart. CrowdVM erases them when
-  ordinary sandboxes need room.
-- Run the rest locally, including pieces that hit `limit_reached` or `rate_limited`.
-- Both counts estimate what fits under your account limits. `fitsSpare` also depends
-  on how many CPU threads are idle. Don't add the counts. Check again before each batch.
+- Start up to `fitsNow` sandboxes of one size with `--fail-fast`. This includes idle
+  CPU even when all vCPUs are booked. Ordinary sandboxes keep their disks and snapshots.
+- If you get `no_ready_machine`, try a smaller size or run locally. Run work that hits
+  `limit_reached` or `rate_limited` locally.
+- `fitsSpare` estimates how many disposable sandboxes fit with `--spare`. They yield
+  CPU and CrowdVM erases them when ordinary sandboxes need their RAM (exit 125).
+- Both estimates include account limits. Don't add them. Check again before each batch.
 
 ## Placement
 
-Most work runs anywhere. When it does not, say what it needs:
+Use `--node` only if you need that machine's GPU or files. A pinned request
+waits for that machine even when others are idle. Otherwise, specify what the job needs.
 
 ```sh
 crowdvm new --gpu                       # a node whose owner passes a GPU through (VFIO)

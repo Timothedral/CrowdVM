@@ -271,22 +271,33 @@ a home directory, ports and your environment. Use `crowdvm run` or `crowdvm new`
 for untrusted code, servers on fixed ports, GPUs or more than 7 GB of RAM.
 Use `crowdvm new` if you need to copy results back.
 
+## Shared CPU
+
+`crowdvm new` and `crowdvm run` use free vCPUs first. When too few are free,
+CrowdVM can start an ordinary sandbox on idle CPU without a flag. `fitsNow` in
+`crowdvm limits` includes this room. The sandbox keeps its disk and snapshots.
+CrowdVM never ends it to make room for another sandbox.
+
+The node must have all the requested RAM and disk.
+It needs at least one idle thread per two requested vCPUs. CrowdVM counts
+sandboxes started in the last minute as using all their vCPUs. Together,
+sandboxes on shared CPU can have at most as many vCPUs as the node lends.
+
+Look for `"sharedCpu": true` in the sandbox JSON. When everyone wants the whole
+CPU, each thread gets at most about a third of the CPU time a booked thread gets on
+Linux. On Windows they get equal shares.
+
 ## Spare sandboxes
 
-Booked vCPUs are idle most of the time. A spare sandbox runs on that idle CPU time:
+Use `--spare` only for work you can discard and restart, such as a test shard.
 
 ```sh
 crowdvm run --spare --type 8c4g --push . -- make -j8 test
 ```
 
-`crowdvm new --spare` works too, and so does `"spare": true` in the API. Use it for work that
-needs CPU and can be started again: test shards, compiling, rendering, compression.
+You can also use `crowdvm new --spare` or `"spare": true` in the API.
 
-- It books no vCPUs, so it also starts on a node whose vCPUs are all taken, and it never
-  keeps another sandbox waiting for them. When other sandboxes or the node's owner want the
-  whole CPU, it gets only a small part (7 to 16 % when measured), for as long as that lasts. A busy neighbour
-  notices it a little: a compile job took about 10 % longer next to a spare sandbox of the
-  same size, and more than 50 % longer next to an ordinary one.
+- A spare sandbox books no vCPUs and yields CPU to other work.
 - A machine can run several spare sandboxes at once. Together they can have at most
   as many vCPUs as the machine lends (`cpus`). Nodes running `crowdvm-node` older than 0.1.12
   run only one at a time. Windows requires 0.1.11 or later.
@@ -296,7 +307,7 @@ needs CPU and can be started again: test shards, compiling, rendering, compressi
 - A spare sandbox starts only when at least a fifth of the machine's CPU is idle.
   If less is idle, the request waits or fails with `--fail-fast`. CPU time used by
   running spare sandboxes counts as busy.
-- RAM and disk count in full. When an ordinary sandbox needs room, only as many spare
+- RAM and disk count in full. When an ordinary sandbox needs RAM, only as many spare
   sandboxes end as needed, first those waiting for tasks, then the newest. Their disks
   are erased. `crowdvm run --spare` exits with 125 if this happens. Copy results out as
   you go if losing them would hurt.

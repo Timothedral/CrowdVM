@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/api"
+	"github.com/crowdvm/crowdvm/internal/proto"
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
 
@@ -130,4 +131,17 @@ func (s *Server) FitsWithout(size string, ids ...string) bool {
 	defer s.HoldPlacement()()
 	_, err := s.pickNode(req)
 	return err == nil
+}
+
+// ForgetPlacements: as if the latest placement was a while ago.
+func (s *Server) ForgetPlacements() {
+	_, _ = s.DB.Exec(`UPDATE sandboxes SET extra=json_remove(extra,'$.placedAt')`)
+}
+
+func (s *Server) Reserved(nodeID string) proto.Usage { return s.reservedOn(nodeID) }
+
+// NotifyLate: a notice that was on its way when sandbox id was deleted.
+func (s *Server) NotifyLate(id, kind string) {
+	sb, _ := s.SandboxByID(id)
+	s.notifySandbox(sb, kind, "warning", 0, "t", "m")
 }

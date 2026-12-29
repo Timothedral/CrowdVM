@@ -34,6 +34,10 @@ func startIdle(cmd *exec.Cmd) error {
 	return cmd.Start()
 }
 
+// startLower starts cmd like any other VM: below the normal class it would get
+// nothing at all while the others want the whole CPU.
+func startLower(cmd *exec.Cmd, _ int) error { return cmd.Start() }
+
 func pidIsOurs(pid int, marker string) bool { return false }
 
 func init() {

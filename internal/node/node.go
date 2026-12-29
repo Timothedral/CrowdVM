@@ -284,6 +284,7 @@ func (n *Node) Info() proto.NodeInfo {
 		DiskRekey:    n.guestChannel(), // this node's guest re-keys copies
 		Spare:        n.drv.Name() == "qemu" && (runtime.GOOS == "linux" || runtime.GOOS == "windows"),
 		ManySpares:   true,
+		SharedCPU:    true,
 		GPUs:         gpus, VirGL: vg != nil && vg.VirGL(),
 		Paused: ps.Paused, PauseReason: ps.Reason,
 	}
