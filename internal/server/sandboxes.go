@@ -857,7 +857,7 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 		return nil, err
 	}
 	if req.Spare {
-		if req.Placement.GPU || req.Nested || req.Placement.Nested || req.Snapshots.Value {
+		if req.Placement.GPU || req.Placement.SharedGPU != "" || req.Nested || req.Placement.Nested || req.Snapshots.Value {
 			return nil, Err(400, "invalid_spare", "A spare sandbox has no GPU, no nested virtualization and no snapshots.")
 		}
 		req.Placement.Spare, req.Snapshots = true, OptBool{Set: true}
@@ -1132,6 +1132,9 @@ func (s *Server) createSandbox(c *Ctx, req *CreateSandboxRequest, raw []byte) (m
 					}
 					if fitsSpare {
 						msg, d["fitsSpare"] = msg+spareHint, true
+					}
+					if s.fitsSharedGPU(sb.ID, sreq) {
+						msg, d["fitsSharedGpu"] = msg+sharedGPUHint, true
 					}
 					err = ErrD(503, "no_ready_machine", msg, d)
 				} else {

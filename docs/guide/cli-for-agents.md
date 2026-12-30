@@ -177,11 +177,13 @@ crowdvm limits --json | jq -c '.machineTypes[] | {type, fitsNow, fitsSpare}'
 
 ## Placement
 
-Use `--node` only if you need that machine's GPU or files. A pinned request
-waits for that machine even when others are idle. Otherwise, specify what the job needs.
+Request the GPU features you need. Pinning with `--node` makes the job wait for
+one machine even when others are idle.
 
 ```sh
-crowdvm new --gpu                       # a node whose owner passes a GPU through (VFIO)
+crowdvm new --shared-gpu                # Vulkan and OpenGL
+crowdvm new --shared-gpu=opengl         # OpenGL is enough, so more nodes qualify
+crowdvm new --gpu                       # a whole GPU for CUDA or benchmarks
 crowdvm new --nested                    # KVM inside the sandbox (Android emulators, VMs)
 crowdvm new --min-tier gold             # a fast node (see Node owner guide)
 crowdvm new --category cpu=high         # a minimum benchmark level for one dimension
@@ -189,10 +191,14 @@ crowdvm new --node-label site=berlin    # labels the node owners set
 crowdvm nodes                           # what the pool has
 ```
 
-`--gpu` is placement: the sandbox lands only on a node whose owner passed a GPU through
-with VFIO, and only while that GPU is free (one sandbox per GPU). The sandbox then has
-that GPU to itself. A node's own GPU that is not passed through, or its virgl 3D
-desktop, does not count (see the Node owner guide).
+Use `--shared-gpu` for rendering, screenshots, WebGL/WebGPU, headless game clients
+and graphics tests. The node's screen and other sandboxes can use the same card.
+Speed and video memory vary. See [Rendering with a shared GPU](sandboxes.md#rendering-with-a-shared-gpu)
+for Vulkan setup and how to check the driver.
+
+Use `--gpu` only for CUDA or benchmarks that need the whole card. The sandbox
+waits for a free GPU and gets it to itself via VFIO. Choose one GPU flag on
+`new`, `run`, `fork` or `resume`. You cannot combine them.
 
 ## Updates
 

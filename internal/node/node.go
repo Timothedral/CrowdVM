@@ -66,6 +66,7 @@ type Node struct {
 	vms       map[string]*vmRec
 	bench     proto.Benchmark
 	infoDirty bool
+	lastShare bool // the last info had a SharedGPU
 	sess      *yamux.Session
 	client    *http.Client
 	connected chan struct{} // closed while connected
@@ -270,6 +271,10 @@ func (n *Node) Info() proto.NodeInfo {
 	gpus := n.gpusLocked()
 	n.mu.Unlock()
 	vg, _ := n.drv.(interface{ VirGL() bool })
+	share := n.sharedGPU()
+	if share != nil && len(b.GPUs) > 0 {
+		share.Model = b.GPUs[0].Model
+	}
 	ps := c.EffectivePause(time.Now())
 	return proto.NodeInfo{
 		NodeID: c.NodeID, Name: c.NodeName(), Version: Version, Gen: compat.NodeGen,
@@ -285,9 +290,16 @@ func (n *Node) Info() proto.NodeInfo {
 		Spare:        n.drv.Name() == "qemu" && (runtime.GOOS == "linux" || runtime.GOOS == "windows"),
 		ManySpares:   true,
 		SharedCPU:    true,
-		GPUs:         gpus, VirGL: vg != nil && vg.VirGL(),
+		GPUs:         gpus, VirGL: vg != nil && vg.VirGL(), SharedGPU: share,
 		Paused: ps.Paused, PauseReason: ps.Reason,
 	}
+}
+
+func (n *Node) sharedGPU() *proto.SharedGPU {
+	if d, ok := n.drv.(interface{ SharedGPU() *proto.SharedGPU }); ok {
+		return d.SharedGPU()
+	}
+	return nil
 }
 
 // Run connects to the server (reconnecting with backoff) and runs the
@@ -601,14 +613,14 @@ func (n *Node) heartbeatPayload(withInfo bool) proto.Heartbeat {
 	ps.Until = time.Time{}
 	n.mu.Lock()
 	// e.g. the disk filled up, or the schedule crossed a boundary
-	withInfo = withInfo || n.infoDirty || cp != n.lastCap || ps != n.lastPause
+	withInfo = withInfo || n.infoDirty || (n.sharedGPU() != nil) != n.lastShare || cp != n.lastCap || ps != n.lastPause
 	n.infoDirty = false
 	n.mu.Unlock()
 	if withInfo {
 		info := n.Info()
 		hb.Info = &info
 		n.mu.Lock()
-		n.lastCap = info.Capacity
+		n.lastCap, n.lastShare = info.Capacity, info.SharedGPU != nil
 		n.lastPause = PauseState{Paused: info.Paused, Reason: info.PauseReason}
 		n.mu.Unlock()
 	}

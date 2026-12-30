@@ -324,6 +324,15 @@ type NodeInfo struct {
 	// guest for 3D desktops and EGL/OpenGL apps. No CUDA or compute, and
 	// not what placement gpu asks for.
 	VirGL bool `json:"virgl,omitempty"`
+	// SharedGPU: the GPU sandboxes with placement sharedGpu use while the node
+	// keeps it for its own screen. nil: none that works.
+	SharedGPU *SharedGPU `json:"sharedGpu,omitempty"`
+}
+
+// SharedGPU is a GPU that several sandboxes and the node use at once. No CUDA.
+type SharedGPU struct {
+	Model  string `json:"model,omitempty"`
+	Vulkan bool   `json:"vulkan,omitempty"` // else OpenGL only
 }
 
 // PassthroughGPU is a GPU a node hands to one VM at a time through VFIO,
@@ -488,6 +497,9 @@ type VMSpec struct {
 	// passes one of its free NodeInfo.GPUs through, or answers 503
 	// out_of_capacity when none is free.
 	GPU bool `json:"gpu,omitempty"`
+	// SharedGPU ("vulkan", with OpenGL, or "opengl"): the sandbox uses this node's
+	// GPU next to the node itself and other sandboxes (NodeInfo.SharedGPU).
+	SharedGPU string `json:"sharedGpu,omitempty"`
 	// GPUDevices is set by the node, never by the server: the PCI
 	// functions (one GPU's IOMMU group) the VM gets through VFIO.
 	GPUDevices []string `json:"gpuDevices,omitempty"`

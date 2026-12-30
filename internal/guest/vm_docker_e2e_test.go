@@ -49,17 +49,19 @@ func e2eDir(t *testing.T) string {
 func newVMEnv(t *testing.T, opts ...func(*qemu.Options)) *vmEnv {
 	t.Helper()
 	img := os.Getenv("CROWDVM_E2E_IMAGE")
-	if os.Getenv("CROWDVM_E2E") != "1" || img == "" || runtime.GOOS != "linux" {
+	bin, cli := os.Getenv("CROWDVM_E2E_GUEST"), "" // built already: for a machine without Go
+	if os.Getenv("CROWDVM_E2E") != "1" || img == "" || runtime.GOOS != "linux" && bin == "" {
 		t.Skip("set CROWDVM_E2E=1 and CROWDVM_E2E_IMAGE=<crowdvm qcow2>")
 	}
 	dir := e2eDir(t)
-	bin := filepath.Join(dir, "crowdvm-guest")
-	if err := buildStatic(t, "./cmd/crowdvm-guest", bin); err != nil {
-		t.Fatal(err)
-	}
-	cli := filepath.Join(dir, "crowdvm")
-	if buildStatic(t, "./cmd/crowdvm", cli) != nil {
-		cli = ""
+	if bin == "" {
+		bin, cli = filepath.Join(dir, "crowdvm-guest"), filepath.Join(dir, "crowdvm")
+		if err := buildStatic(t, "./cmd/crowdvm-guest", bin); err != nil {
+			t.Fatal(err)
+		}
+		if buildStatic(t, "./cmd/crowdvm", cli) != nil {
+			cli = ""
+		}
 	}
 	o := qemu.Options{DataDir: filepath.Join(dir, "node"), GuestBinary: bin, CLIBinary: cli,
 		BootTimeout: 3 * time.Minute, Logf: t.Logf}
@@ -181,13 +183,16 @@ mkdir -p ~/proj/dist && echo d > ~/proj/dist/out && printf 'dist/\n' > ~/proj/.c
 }
 
 // TestVMHold boots one VM from CROWDVM_E2E_IMAGE and keeps it for manual
-// probing: "addr token" goes to $CROWDVM_E2E_HOLD; delete the file to end.
+// probing (CROWDVM_E2E_VIRGL=1: with a shared GPU): "addr token" goes to $CROWDVM_E2E_HOLD; delete the file to end.
 func TestVMHold(t *testing.T) {
 	hold := os.Getenv("CROWDVM_E2E_HOLD")
 	if hold == "" {
 		t.Skip("set CROWDVM_E2E_HOLD=<file>")
 	}
 	e := newVMEnv(t)
+	if gpu := e.d.SharedGPU(); os.Getenv("CROWDVM_E2E_VIRGL") == "1" && gpu != nil {
+		e.sharedGPU = map[bool]string{true: "vulkan", false: "opengl"}[gpu.Vulkan]
+	}
 	g := e.start("hold1", "", proto.BootCreate, proto.GuestConfig{})
 	if err := os.WriteFile(hold, []byte(g.addr+" "+g.tok+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -217,4 +222,36 @@ func TestVMVirGL(t *testing.T) {
 		t.Errorf("virtio-gpu without virgl: %s", out)
 	}
 	e.stop("gl1", "gl1s", true)
+}
+
+// CROWDVM_E2E_VIRGL=1: a sandbox with a shared GPU renders on this machine's GPU,
+// with OpenGL and, once Mesa's Vulkan drivers are installed, Vulkan.
+func TestVMSharedGPU(t *testing.T) {
+	if os.Getenv("CROWDVM_E2E_VIRGL") != "1" {
+		t.Skip("set CROWDVM_E2E_VIRGL=1 (needs a render node and QEMU with virglrenderer)")
+	}
+	e := newVMEnv(t)
+	gpu := e.d.SharedGPU()
+	if gpu == nil {
+		t.Fatal("this machine shares no GPU (see the log)")
+	}
+	e.sharedGPU = map[bool]string{true: "vulkan", false: "opengl"}[gpu.Vulkan]
+	g := e.start("sg1", "", proto.BootCreate, proto.GuestConfig{})
+	if out := g.sh("ls -l /dev/dri/renderD128"); !strings.HasPrefix(out, "crw-rw-rw-") {
+		t.Errorf("render node: %s", out)
+	}
+	out := g.sh(`unset DISPLAY; sudo apt-get update -qq >/dev/null 2>&1
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mesa-utils mesa-vulkan-drivers vulkan-tools >/dev/null 2>&1
+eglinfo -B -p surfaceless 2>&1 | grep renderer; vulkaninfo --summary 2>&1 | grep deviceName`)
+	t.Logf("guest:\n%s", out)
+	if !strings.Contains(out, "virgl (") || gpu.Vulkan && !strings.Contains(out, "Venus (") {
+		t.Errorf("no hardware rendering: %s", out)
+	}
+	// Stop and resume keep it.
+	ref := e.stop("sg1", "sg1s", false)
+	g = e.start("sg1", ref.ID, proto.BootResume, proto.GuestConfig{})
+	if out := g.sh("unset DISPLAY; eglinfo -B -p surfaceless 2>&1 | grep renderer"); !strings.Contains(out, "virgl (") {
+		t.Errorf("after resume: %s", out)
+	}
+	e.stop("sg1", "sg1t", true)
 }

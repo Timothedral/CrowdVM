@@ -93,6 +93,8 @@ type Options struct {
 	// VirGL: "on" or a /dev/dri/renderD* path gives every VM an OpenGL
 	// virtio-gpu rendered on this machine's GPU (egl-headless); checked in New.
 	VirGL string
+	// ShareGPU: "" (on when it works), "off", or a /dev/dri/renderD* path.
+	ShareGPU string
 
 	// DiskCache ("none" | "writeback") and DiskAIO ("io_uring" | "native" |
 	// "threads") override how sandbox disks are opened (Linux only; see
@@ -117,7 +119,9 @@ type Driver struct {
 	whpxNested bool // WHPX can run VMs inside VMs (KVM asks the host CPU itself)
 
 	opt      Options
-	virgl    string // render node for the OpenGL virtio-gpu ("" off)
+	virgl    string                   // render node for the OpenGL virtio-gpu ("" off)
+	gpu      atomic.Pointer[gpuShare] // shared with sandboxes (gpushare.go); nil: none
+	gpuSeen  chan struct{}            // closed after the first look for one
 	qemu     string
 	accel    string
 	seccomp  bool
@@ -321,6 +325,8 @@ func New(opt Options) (*Driver, error) {
 	}
 	d.adoptAll()
 	st.gcOrphans(true)
+	d.gpuSeen = make(chan struct{})
+	go d.watchGPU(qemuBin, opt.ShareGPU)
 	return d, nil
 }
 
@@ -388,6 +394,9 @@ func (d *Driver) start(spec proto.VMSpec, create func(*machine) error) error {
 	}
 	if len(spec.GPUDevices) > 0 && d.accel != "kvm" {
 		return fmt.Errorf("qemu: GPU passthrough needs KVM (accel is %s)", d.accel)
+	}
+	if _, err := d.gpuFor(spec.SharedGPU); err != nil {
+		return err
 	}
 	d.mu.Lock()
 	if d.vms[id] != nil {
@@ -1547,16 +1556,29 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		mem = 2048
 	}
 	display := "none"
-	if d.virgl != "" {
+	share, err := d.gpuFor(rec.Spec.SharedGPU)
+	if err != nil {
+		return nil, err
+	}
+	if share != nil {
+		display = share.display()
+	} else if d.virgl != "" {
 		display = "egl-headless,rendernode=" + esc(d.virgl)
 	}
-	machine, balloon := hostArgs(runtime.GOOS, d.opt.MemMerge && len(rec.Spec.GPUDevices) == 0)
+	vulkan := share != nil && share.vulkan
+	machine, balloon := hostArgs(runtime.GOOS, d.opt.MemMerge && len(rec.Spec.GPUDevices) == 0 && !vulkan)
+	if vulkan {
+		machine += ",memory-backend=ram0" // the GPU's renderer maps the guest's RAM
+	}
 	a := []string{
 		"-name", esc("crowdvm-" + rec.Spec.SandboxID),
 		"-nodefaults", "-no-user-config", "-display", display,
 		"-machine", machine,
 		"-smp", strconv.Itoa(max(rec.Spec.Size.VCPU, 1)),
 		"-m", strconv.Itoa(mem),
+	}
+	if vulkan {
+		a = append(a, "-object", fmt.Sprintf("memory-backend-memfd,id=ram0,size=%dM,share=on", mem))
 	}
 	cpu := d.opt.CPU
 	switch d.accel {
@@ -1590,7 +1612,12 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		a = append(a, "-action", "reboot=shutdown")
 	}
 	if d.seccomp {
-		a = append(a, "-sandbox", seccompArg)
+		arg := seccompArg
+		if vulkan { // one render process per guest program, in its own process group;
+			// the filter sets no_new_privs, so none can gain rights
+			arg = strings.NewReplacer("spawn=deny", "spawn=allow", "elevateprivileges=deny", "elevateprivileges=allow").Replace(arg)
+		}
+		a = append(a, "-sandbox", arg)
 	}
 	netdev := fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:%d", port, proto.GuestPort)
 	nic := "virtio-net-pci,netdev=net0"
@@ -1637,7 +1664,9 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 	} else if balloon {
 		a = append(a, "-device", "virtio-balloon-pci,free-page-reporting=on")
 	}
-	if d.virgl != "" {
+	if share != nil {
+		a = append(a, "-device", share.device())
+	} else if d.virgl != "" {
 		a = append(a, "-device", "virtio-gpu-gl-pci")
 	}
 	a = append(a,

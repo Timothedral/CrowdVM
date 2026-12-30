@@ -80,10 +80,27 @@ func (s *Server) spareRoom(n *Node, req schedReq, ll *liveLoad) (vcpu int, why s
 // spareHint goes with an answer that a request has no room.
 const spareHint = " If you can start over, retry now with --spare (API: \"spare\": true) to use idle CPU time. CrowdVM erases a spare sandbox when an ordinary one needs room."
 
+// sharedGPUHint: a request for a GPU of its own has no room, a shared one is free.
+const sharedGPUHint = " To render only (Vulkan or OpenGL, no CUDA), retry now with --shared-gpu and without --node (API: \"placement\": {\"sharedGpu\": \"vulkan\"})."
+
+// fitsSharedGPU: req asks for a GPU of its own, has no room and would start now
+// on a shared one, on any node.
+func (s *Server) fitsSharedGPU(sbID string, req schedReq) bool {
+	if !req.Placement.GPU {
+		return false
+	}
+	req.Placement.GPU, req.Placement.SharedGPU, req.Placement.Node = false, "vulkan", ""
+	req.Rekey = s.needsRekey(sbID)
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	_, err := s.pickNode(req)
+	return err == nil
+}
+
 // fitsSpare: req, of sandbox sbID, has no room and would start now as a spare one.
 // Who asks cannot know: booked vCPUs say nothing about how busy they are.
 func (s *Server) fitsSpare(sbID string, req schedReq) bool {
-	if p := req.Placement; p.Spare || p.GPU || p.Nested {
+	if p := req.Placement; p.Spare || p.GPU || p.SharedGPU != "" || p.Nested {
 		return false
 	}
 	req.Placement.Spare, req.Rekey = true, s.needsRekey(sbID)

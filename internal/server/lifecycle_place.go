@@ -348,6 +348,9 @@ func waitingJSON(sb *Sandbox, m map[string]any) {
 			m["statusMessage"] = m["statusMessage"].(string) + spareHint + " Then delete this one, which still waits."
 		}
 	}
+	if m["waitingForCapacity"] == true && sb.Placement.GPU {
+		m["statusMessage"] = m["statusMessage"].(string) + " To render only (Vulkan or OpenGL, no CUDA), a shared GPU is enough: --shared-gpu."
+	}
 	if v, ok := layerWaits.Load(sb.ID); ok && sb.starting() {
 		m["waitingForSnapshot"] = v
 		m["statusMessage"] = "Waiting for snapshot " + v.(string) + " to finish uploading to the server from the node that holds it."

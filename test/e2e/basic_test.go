@@ -196,7 +196,7 @@ func testCreate(t *testing.T, c *cluster) {
 	// Placement that cannot be satisfied fails fast.
 	for _, args := range [][]string{
 		{"--type", "xlarge"},
-		{"--min-tier", "platinum"},
+		{"--min-tier", "platinum", "--node-label", "zone=nowhere"}, // some machines are platinum
 		{"--node-label", "zone=nowhere"},
 		{"--gpu", "--category", "cpu=extreme"},
 	} {

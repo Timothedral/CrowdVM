@@ -28,9 +28,10 @@ import (
 )
 
 type vmEnv struct {
-	t   *testing.T
-	d   *qemu.Driver
-	img string
+	sharedGPU string
+	t         *testing.T
+	d         *qemu.Driver
+	img       string
 }
 
 type guestAPI struct {
@@ -113,7 +114,7 @@ func (e *vmEnv) start(id, parent string, boot proto.BootKind, g proto.GuestConfi
 	e.t.Helper()
 	g.SandboxID, g.Token, g.Hostname, g.Boot, g.FirstBoot = id, "tok-"+id, id, boot, boot == proto.BootCreate
 	spec := proto.VMSpec{SandboxID: id, ImageID: "img", ParentID: parent,
-		Size: proto.Size{Name: "t", VCPU: 2, MemoryMiB: 2048, DiskGiB: 10}, Guest: g}
+		Size: proto.Size{Name: "t", VCPU: 2, MemoryMiB: 2048, DiskGiB: 10}, Guest: g, SharedGPU: e.sharedGPU}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	if err := e.d.Start(ctx, spec); err != nil {

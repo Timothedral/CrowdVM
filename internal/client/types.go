@@ -179,6 +179,7 @@ type CreateSandboxRequest struct {
 // benchmark levels, or to one node.
 type Placement struct {
 	GPU        bool              `json:"gpu,omitempty"`
+	SharedGPU  string            `json:"sharedGpu,omitempty"` // "vulkan" (OpenGL too) or "opengl"
 	Nested     bool              `json:"nested,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	MinTier    string            `json:"minTier,omitempty"`

@@ -112,10 +112,12 @@ type NetConfig struct {
 // GPUConfig: Passthrough lists the PCI addresses of GPUs given to one VM at
 // a time through VFIO (checked when the node starts). VirGL ("" off, "on",
 // or a /dev/dri/renderD* path) gives every VM an OpenGL virtio-gpu rendered
-// on this machine's GPU.
+// on this machine's GPU. Share ("" on, "off", or a /dev/dri/renderD* path)
+// lets sandboxes that ask for it use this machine's GPU next to its screen.
 type GPUConfig struct {
 	Passthrough []string `json:"passthrough,omitempty"`
 	VirGL       string   `json:"virgl,omitempty"`
+	Share       string   `json:"share,omitempty"`
 }
 
 // ServerAddr returns the server's host:port (port defaulted from the scheme).
@@ -290,7 +292,7 @@ func (c Config) SnapshotEvery() (d time.Duration, ok bool) {
 // ConfigKeys lists the keys accepted by Get/Set (CLI `config get/set`).
 var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-reserve",
 	"disk-cache", "disk-aio", "disk-mbps", "disk-iops", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "peer-port", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
-	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl"}
+	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl", "gpu.share"}
 
 // Get returns a config value by CLI key.
 func (c Config) Get(key string) (string, error) {
@@ -390,6 +392,11 @@ func (c Config) Get(key string) (string, error) {
 			return "off", nil
 		}
 		return c.GPU.VirGL, nil
+	case "gpu.share":
+		if c.GPU.Share == "" {
+			return "on", nil
+		}
+		return c.GPU.Share, nil
 	}
 	return "", fmt.Errorf("unknown key %q (keys: %s)", key, strings.Join(ConfigKeys, ", "))
 }
@@ -597,6 +604,17 @@ func (c *Config) Set(key, val string) error {
 			c.GPU.VirGL = v
 		default:
 			err = fmt.Errorf("gpu.virgl: want on, off or a /dev/dri/renderD* path, got %q", val)
+		}
+	case "gpu.share":
+		switch v := strings.TrimSpace(val); {
+		case v == "" || v == "on" || v == "true":
+			c.GPU.Share = ""
+		case v == "off" || v == "false":
+			c.GPU.Share = "off"
+		case strings.HasPrefix(v, "/dev/dri/"):
+			c.GPU.Share = v
+		default:
+			err = fmt.Errorf("gpu.share: want on, off or a /dev/dri/renderD* path, got %q", val)
 		}
 	default:
 		_, err = c.Get(key)

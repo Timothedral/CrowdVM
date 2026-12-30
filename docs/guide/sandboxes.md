@@ -287,6 +287,31 @@ Look for `"sharedCpu": true` in the sandbox JSON. When everyone wants the whole
 CPU, each thread gets at most about a third of the CPU time a booked thread gets on
 Linux. On Windows they get equal shares.
 
+## Rendering with a shared GPU
+
+`crowdvm new --shared-gpu` gives you Vulkan and OpenGL while the node's screen
+and other sandboxes keep using the GPU. If OpenGL is enough, use
+`--shared-gpu=opengl` to include Windows nodes too. Sharing gives you no
+guaranteed speed or video memory. CUDA, OptiX and `nvidia-smi` are unavailable.
+
+**OpenGL** works off-screen with EGL right away. OpenGL apps in a window
+on the virtual desktop (Xvfb/VNC) still render in software.
+
+**Vulkan** needs a driver. Inside the sandbox, install it and the tools to check it.
+
+```sh
+sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+sudo apt-get install -y vulkan-tools
+vulkaninfo --summary
+```
+
+Look for `Virtio-GPU Venus (<card>)` in the device list. `llvmpipe` is a software
+renderer.
+
+In a 1280×720 Vulkan test with a heavy pixel shader and 2 vCPUs, an Intel HD 520
+laptop ran at 49 fps in the sandbox and 6 fps in software. A GTX 1050 Ti ran at
+322 fps in the sandbox, 311 fps directly on the node and 7 fps in software.
+
 ## Spare sandboxes
 
 Use `--spare` only for work you can discard and restart, such as a test shard.

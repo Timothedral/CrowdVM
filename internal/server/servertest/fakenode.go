@@ -36,6 +36,7 @@ type NodeOptions struct {
 	Bench    *proto.Benchmark // default: silver tier, no GPU
 	// PassthroughGPUs: GPUs the node can hand to VMs (VFIO).
 	PassthroughGPUs []proto.PassthroughGPU
+	SharedGPU       *proto.SharedGPU
 	Images          []string
 	LANAddrs        []string // reported private addresses
 	PeerPort        int      // reported port for peers (POST /v1/peer/grant: see Routes)
@@ -191,7 +192,7 @@ func StartFakeNode(serverURL string, o NodeOptions) (*FakeNode, error) {
 	if o.Gen != nil {
 		gen = *o.Gen
 	}
-	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, LANAddrs: o.LANAddrs, PeerPort: o.PeerPort, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, Paused: o.Paused, GuestChannel: o.GuestChannel, Spare: o.Spare, SharedCPU: o.SharedCPU, ManySpares: o.Spare && !o.OneSpare, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
+	n.info = proto.NodeInfo{Name: o.Name, Version: "fake", Gen: gen, OS: "linux", Arch: "amd64", Driver: "fake", Labels: o.Labels, Bench: bench, Capacity: o.Capacity, Images: o.Images, LANAddrs: o.LANAddrs, PeerPort: o.PeerPort, DirectHost: o.DirectHost, LazyChain: o.LazyChain, GPUs: o.PassthroughGPUs, SharedGPU: o.SharedGPU, Paused: o.Paused, GuestChannel: o.GuestChannel, Spare: o.Spare, SharedCPU: o.SharedCPU, ManySpares: o.Spare && !o.OneSpare, DiskRekey: o.GuestChannel && !o.NoDiskRekey}
 	body, _ := json.Marshal(proto.RegisterRequest{JoinToken: o.JoinToken, Info: n.info})
 	resp, err := http.Post(n.server+"/node/v1/register", "application/json", bytes.NewReader(body))
 	if err != nil {

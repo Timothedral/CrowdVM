@@ -345,11 +345,33 @@ number moves the port. Restart the node after a change.
 
 ## GPUs
 
-The benchmark lists your GPUs, but a sandbox only gets one you pass through to it.
-Once you pass GPUs through, the server and the dashboard count and show only those.
-`crowdvm new --gpu` lands only on nodes with a free passed-through GPU, one sandbox per
-GPU. Passthrough uses VFIO, so the GPU belongs to the sandbox while it runs: your desktop
-can't use it, so lend a second GPU, not the one your screen runs on. Linux only.
+### Share your GPU
+
+Sharing is on by default when your machine supports it. Sandboxes that request
+`--shared-gpu` can render while your screen and other sandboxes use the same GPU.
+Their graphics commands run in your graphics driver, increasing the attack surface.
+A heavy job can make your screen stutter.
+
+- **Linux** shares Vulkan and OpenGL. You need QEMU's `virtio-gpu-gl` and
+  `egl-headless` modules, virglrenderer, a `/dev/dri/renderD*` device the node user
+  can open and a Vulkan driver for the card. The NVIDIA driver works. On Arch and
+  CachyOS, `qemu-full` includes `qemu-hw-display-virtio-gpu-pci-gl`,
+  `qemu-ui-egl-headless` and `virglrenderer`.
+- **Windows** shares OpenGL only (up to 4.2 in our tests). You need QEMU 11.2
+  and a card that supports Direct3D 11. Sandboxes can request it with
+  `--shared-gpu=opengl`.
+
+To turn sharing off, run `crowdvm-node config set gpu.share off`. On Linux, replace
+`off` with a device path such as `/dev/dri/renderD128` to choose a GPU. Restart the
+node after either change. Sandboxes that already share the GPU keep it until they
+stop. If sharing is unavailable, look for
+`sandboxes cannot share this machine's GPU:` in the node log.
+
+### GPU passthrough
+
+For CUDA, `crowdvm new --gpu` requests a whole GPU. Only one sandbox can use it
+at a time. VFIO passthrough takes the GPU away from your desktop, so lend a second
+GPU and keep the one that drives your screen. Passthrough is Linux only.
 
 1. Turn the IOMMU on: VT-d (Intel) or AMD-Vi/IOMMU in the firmware, and boot with
    `intel_iommu=on iommu=pt` (Intel) or `amd_iommu=on iommu=pt` (AMD).
@@ -369,11 +391,12 @@ and says which device and what to change, for example
 `gpu.passthrough 0000:0b:00.0: it is bound to nvidia, not vfio-pci`. Unset it with
 `crowdvm-node config set gpu.passthrough ""`.
 
-**3D desktops without passthrough:** `crowdvm-node config set gpu.virgl on` gives every
-sandbox a virtio-gpu with OpenGL that renders on your GPU (virgl). The sandbox sees
-`/dev/dri/renderD128`; your GPU stays yours. It gives OpenGL/EGL, not CUDA, and does
-not count as `--gpu`. Needs a render node your user can open and a QEMU with
-virglrenderer; the node checks both at start.
+### OpenGL for every sandbox
+
+You rarely need `crowdvm-node config set gpu.virgl on`. It gives every sandbox
+OpenGL via virgl, even when it did not request a shared GPU. It requires a render
+device the node user can open and QEMU with virglrenderer. The node checks both
+at startup.
 
 ## Credits
 

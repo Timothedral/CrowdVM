@@ -683,6 +683,34 @@ func mustArgs(t *testing.T, d *Driver, rec vmRecord, dir string, port int, netSo
 	return a
 }
 
+// A shared GPU: Vulkan needs shared RAM and a looser seccomp filter, and only
+// the sandbox that asked gets either.
+func TestSharedGPUArgs(t *testing.T) {
+	d := &Driver{store: &store{dir: "/data"}, accel: "kvm", seccomp: true}
+	rec := vmRecord{Spec: proto.VMSpec{SandboxID: "sb", SharedGPU: "vulkan", Size: proto.Size{VCPU: 4, MemoryMiB: 8192}}, Disk: "disks/a.qcow2"}
+	args := func() string { return strings.Join(mustArgs(t, d, rec, "/data/vms/sb", 4242, "", "q"), " ") }
+	d.gpu.Store(&gpuShare{node: "/dev/dri/renderD128", vulkan: true})
+	a := args()
+	for _, want := range []string{"-display egl-headless,rendernode=/dev/dri/renderD128", "virtio-gpu-gl-pci,venus=on,blob=on,hostmem=4G",
+		"memory-backend-memfd,id=ram0,size=8192M,share=on", ",memory-backend=ram0", "elevateprivileges=allow,spawn=allow,resourcecontrol=deny"} {
+		if !strings.Contains(a, want) {
+			t.Errorf("vulkan args lack %q:\n%s", want, a)
+		}
+	}
+	rec.Spec.SharedGPU = "opengl" // keeps the strict filter, also where Vulkan works
+	if a = args(); !strings.Contains(a, "-device virtio-gpu-gl-pci ") || strings.Contains(a, "venus") || strings.Contains(a, "ram0") || !strings.Contains(a, "spawn=deny") {
+		t.Errorf("opengl only: %s", a)
+	}
+	d.gpu.Store(&gpuShare{node: "/dev/dri/renderD128"})
+	if _, err := d.gpuFor("vulkan"); err == nil {
+		t.Error("vulkan on an OpenGL node")
+	}
+	rec.Spec.SharedGPU = ""
+	if a = args(); !strings.Contains(a, "-display none") || strings.Contains(a, "virtio-gpu") {
+		t.Errorf("a sandbox that did not ask: %s", a)
+	}
+}
+
 func TestGPUArgs(t *testing.T) {
 	d := &Driver{store: &store{dir: "/data"}, accel: "kvm"}
 	rec := vmRecord{Spec: proto.VMSpec{SandboxID: "sb", Size: proto.Size{VCPU: 4, MemoryMiB: 8192},

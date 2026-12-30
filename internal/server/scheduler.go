@@ -18,10 +18,13 @@ import (
 // Placement is the CrowdVM extension field "placement" of create, resume and
 // fork: hard requirements on the node that hosts the sandbox.
 type Placement struct {
-	GPU     bool              `json:"gpu,omitempty"`     // node must have a GPU
-	Nested  bool              `json:"nested,omitempty"`  // node must support nested virtualization
-	Labels  map[string]string `json:"labels,omitempty"`  // node labels that must match exactly
-	MinTier string            `json:"minTier,omitempty"` // bronze < silver < gold < platinum
+	GPU bool `json:"gpu,omitempty"` // node must have a GPU
+	// SharedGPU: "vulkan" (OpenGL too) or "opengl": a GPU that the node and other
+	// sandboxes use at the same time (proto.NodeInfo.SharedGPU).
+	SharedGPU string            `json:"sharedGpu,omitempty"`
+	Nested    bool              `json:"nested,omitempty"`  // node must support nested virtualization
+	Labels    map[string]string `json:"labels,omitempty"`  // node labels that must match exactly
+	MinTier   string            `json:"minTier,omitempty"` // bronze < silver < gold < platinum
 	// Categories: minimum benchmark level per dimension, e.g. {"cpu":"high","disk":"medium"}.
 	Categories map[string]string `json:"categories,omitempty"`
 	Node       string            `json:"node,omitempty"` // pin to a node id or name
@@ -36,12 +39,12 @@ type Placement struct {
 }
 
 func (p Placement) empty() bool {
-	return !p.GPU && !p.Nested && len(p.Labels) == 0 && p.MinTier == "" && len(p.Categories) == 0 && p.Node == "" && p.Trust == "" && !p.Spare
+	return !p.GPU && p.SharedGPU == "" && !p.Nested && len(p.Labels) == 0 && p.MinTier == "" && len(p.Categories) == 0 && p.Node == "" && p.Trust == "" && !p.Spare
 }
 
 // samePlacement compares placements; nil and empty maps are equal.
 func samePlacement(a, b Placement) bool {
-	return a.GPU == b.GPU && a.Nested == b.Nested && a.MinTier == b.MinTier && a.Node == b.Node && a.Trust == b.Trust && a.Spare == b.Spare &&
+	return a.GPU == b.GPU && a.SharedGPU == b.SharedGPU && a.Nested == b.Nested && a.MinTier == b.MinTier && a.Node == b.Node && a.Trust == b.Trust && a.Spare == b.Spare &&
 		maps.Equal(a.Labels, b.Labels) && maps.Equal(a.Categories, b.Categories)
 }
 
@@ -51,6 +54,12 @@ var levelRank = map[string]int{"none": 0, "low": 1, "medium": 2, "high": 3, "ext
 func (p Placement) validate() error {
 	if p.Spare {
 		return Err(400, "invalid_placement", "spare is a field of the create request, not of placement.")
+	}
+	if p.SharedGPU != "" && p.SharedGPU != "vulkan" && p.SharedGPU != "opengl" {
+		return Err(400, "invalid_placement", "placement.sharedGpu must be vulkan or opengl.")
+	}
+	if p.SharedGPU != "" && p.GPU {
+		return Err(400, "invalid_placement", "Choose placement.gpu (a GPU of its own) or placement.sharedGpu, not both.")
 	}
 	if p.Trust != "" && p.Trust != "own" && p.Trust != "trusted" && p.Trust != "any" {
 		return Err(400, "invalid_placement", "placement.trust must be own, trusted or any.")
@@ -225,6 +234,11 @@ func matchReason(n *Node, p Placement, owners []string) string {
 			return "GPU present but not configured for passthrough"
 		}
 		return "no GPU"
+	}
+	if g := n.Info.SharedGPU; p.SharedGPU != "" && g == nil {
+		return "shares no GPU"
+	} else if p.SharedGPU == "vulkan" && !g.Vulkan {
+		return "shares its GPU for OpenGL only"
 	}
 	if p.Nested && !n.Info.Bench.Virtualization.Nested {
 		return "no nested virtualization"
@@ -447,9 +461,13 @@ func fullNodes(err error) []string {
 	return full
 }
 
-// whyFull is ": " and the first of fullNodes for a message, else "".
+// whyFull is ": " and the first of fullNodes for a message, or why no node matches,
+// else "".
 func whyFull(err error) string {
 	full := fullNodes(err)
+	if e := (*api.Error)(nil); len(full) == 0 && errors.As(err, &e) {
+		full, _ = e.Err.Details["nodes"].([]string)
+	}
 	if len(full) > 5 {
 		full = append(slices.Clone(full[:5]), fmt.Sprintf("and %d more", len(full)-5))
 	}

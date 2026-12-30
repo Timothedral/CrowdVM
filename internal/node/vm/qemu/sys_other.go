@@ -10,6 +10,8 @@ import (
 	"syscall"
 )
 
+func canShareGPU() error { return errors.New("needs Linux or Windows") }
+
 func defaultAccel() string { return "tcg" }
 
 func qmpEndpoint(dir string) (arg, network, addr string, err error) {

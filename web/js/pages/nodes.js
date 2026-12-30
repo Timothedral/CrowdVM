@@ -176,6 +176,7 @@ async function detail(ctx) {
       ['Disk', cats.disk, b.disk && [`read ${num(b.disk.readMBps)} MB/s`, `write ${num(b.disk.writeMBps)} MB/s`,
         b.disk.sustainedWriteMBps ? `sustains ${num(b.disk.sustainedWriteMBps)} MB/s` : b.disk.syncWriteP99Ms ? `flush ${num(b.disk.syncWriteP99Ms, 1)} ms` : null]],
       ['Network', cats.network, b.network && [`${num(b.network.downMbps)} Mbps down`, `${num(b.network.upMbps)} Mbps up`, `${num(b.network.latencyMs, 1)} ms`, b.network.via]],
+      ['Shared GPU', info.sharedGpu ? '' : 'none', info.sharedGpu && [info.sharedGpu.model, info.sharedGpu.vulkan ? 'Vulkan and OpenGL' : 'OpenGL']],
       ['GPU', gpus.length ? cats.gpu : 'none', gpus.length ? gpus.map((g) => `${g.model}${pt.length ? ' (passed through)' : g.vramMiB ? ` (${gib(g.vramMiB)} GiB)` : ''}`) : null],
     ];
     patch(body, [n, mine, manage], () => [

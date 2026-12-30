@@ -2122,6 +2122,7 @@ export interface DataRetentionUpdateRequest {
 /** Hard requirements on the node that hosts the sandbox (CrowdVM extension). */
 export interface Placement {
   gpu?: boolean;
+  sharedGpu?: "vulkan" | "opengl";
   nested?: boolean;
   labels?: Record<string, string>;
   minTier?: "bronze" | "silver" | "gold" | "platinum";

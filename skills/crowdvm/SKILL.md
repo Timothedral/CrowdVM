@@ -93,8 +93,10 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   Idle CPU is shared. Book only the RAM the job needs, as others cannot use it.
   Go up if the job runs out of RAM. Follow the size hint next time for similar work.
   `crowdvm limits` shows what you may start, `crowdvm nodes` the pool.
-- Use `--node` only if you need that machine's GPU or files. A pinned request
-  waits for that machine even when others are idle.
+- Use `--shared-gpu` for rendering, screenshots, WebGL/WebGPU, headless game
+  clients and graphics tests. If OpenGL is enough, `--shared-gpu=opengl` fits
+  more nodes. Use `--gpu` only for CUDA or benchmarks that need the whole card.
+  Don't pin `--node` just to get a GPU. It waits even when other nodes are idle.
 - A sandbox stops itself 1 hour after create or resume, and a job that runs longer
   dies with it. Pass `--ttl SECONDS` or `--no-auto-stop`, or run
   `crowdvm extend "$id" --hours 4`. Commands, SSH and services do not move the
@@ -277,8 +279,8 @@ Debug with `crowdvm status`, `crowdvm notices`, `crowdvm info ID`, `crowdvm ps I
   `crowdvm credits`.
 - Private URLs, desktop links and `cvm_` keys are secrets. Keep them out of logs,
   commits and public places.
-- [references/cli.md](references/cli.md): every command and flag, placement (`--gpu`,
-  `--nested`, `--node`), snapshots, environments, integrated agents, API keys.
+- [references/cli.md](references/cli.md): every command and flag, placement
+  (`--shared-gpu`, `--gpu`, `--nested`, `--node`), snapshots, environments, integrated agents, API keys.
 - [references/in-sandbox.md](references/in-sandbox.md): the machine, network, env
   vars, what a snapshot keeps, systemd and pre-stop examples, desktop.
 - [references/api.md](references/api.md): the HTTP API and the docs endpoints.

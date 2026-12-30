@@ -26,6 +26,7 @@ type sandboxFlags struct {
 	env, labels            []string
 	// placement (CrowdVM extension)
 	gpu, nested            bool
+	sharedGPU              string
 	node, minTier          string
 	nodeLabels, categories []string
 }
@@ -40,8 +41,8 @@ func (s *sandboxFlags) placement() (*client.Placement, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &client.Placement{GPU: s.gpu, Nested: s.nested, Node: s.node, MinTier: s.minTier, Labels: labels, Categories: cats}
-	if !p.GPU && !p.Nested && p.Node == "" && p.MinTier == "" && len(labels) == 0 && len(cats) == 0 {
+	p := &client.Placement{GPU: s.gpu, SharedGPU: s.sharedGPU, Nested: s.nested, Node: s.node, MinTier: s.minTier, Labels: labels, Categories: cats}
+	if !p.GPU && p.SharedGPU == "" && !p.Nested && p.Node == "" && p.MinTier == "" && len(labels) == 0 && len(cats) == 0 {
 		return nil, nil
 	}
 	return p, nil
@@ -72,6 +73,9 @@ func (s *sandboxFlags) bind(cmd *cobra.Command, lifecycle bool) {
 	f.BoolVar(&s.noEnv, "no-env", false, "give the sandbox none of your secrets")
 	f.BoolVar(&s.failFast, "fail-fast", false, "fail with no_ready_machine instead of waiting for capacity")
 	f.BoolVar(&s.gpu, "gpu", false, "placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself")
+	f.StringVar(&s.sharedGPU, "shared-gpu", "", "placement: hardware rendering on a GPU that the node's screen and other sandboxes use too, no CUDA; "+
+		"Vulkan and OpenGL, or --shared-gpu=opengl when OpenGL is enough (more nodes)")
+	f.Lookup("shared-gpu").NoOptDefVal = "vulkan"
 	f.BoolVar(&s.nested, "nested", false, "placement: run on a node with nested virtualization (KVM inside the sandbox)")
 	f.StringVar(&s.node, "node", "", "placement: run on this node (id or name, see: crowdvm nodes)")
 	f.StringArrayVar(&s.nodeLabels, "node-label", nil, "placement: node label KEY=VALUE that must match (repeatable)")

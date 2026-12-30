@@ -14,6 +14,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func canShareGPU() error { return nil }
+
 func defaultAccel() string {
 	f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
 	if err != nil {

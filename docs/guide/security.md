@@ -207,8 +207,13 @@ A node runs VMs for everyone on the server. CrowdVM limits what those VMs can do
 your machine:
 
 - **Hardware virtualization.** Each sandbox is a QEMU VM (KVM on Linux, Windows
-  Hypervisor Platform on Windows). A guest reaches your machine only through a bug in
-  QEMU or the hypervisor. Keep both up to date.
+  Hypervisor Platform on Windows). Keep QEMU and the hypervisor up to date.
+- **[GPU sharing](node-owners.md#share-your-gpu).** When sandboxes share your GPU,
+  your graphics driver runs their graphics commands. This increases the attack
+  surface, and a heavy job can make your screen stutter. To disable sharing, run
+  `crowdvm-node config set gpu.share off` and restart the node. Sandboxes that already
+  share the GPU keep it until they stop. For Vulkan, QEMU may also start helper processes,
+  so its system call filter is looser for these sandboxes. The helpers cannot gain more rights.
 - **No access to your files.** The VM sees its own disk and a small read-only config
   drive, nothing else.
 - **Resource caps.** VMs get only the CPUs, RAM and disk you share

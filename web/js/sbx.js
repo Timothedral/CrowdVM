@@ -126,6 +126,7 @@ export async function createSandboxDialog(ctx, preset = {}) {
     nodeList.map(normalizeNode).map((n) => h('option', { value: n.id, disabled: !n.online }, `${n.name || n.id}${n.online ? '' : ' (offline)'}${n.info.benchmark.tier ? ` · ${n.info.benchmark.tier}` : ''}`)));
   const tierSel = h('select.select', [['', 'Any tier'], ['silver', 'Silver or better'], ['gold', 'Gold or better'], ['platinum', 'Platinum only']].map(([v, l]) => h('option', { value: v }, l)));
   const gpu = h('input', { type: 'checkbox' });
+  const sharedGpu = h('input', { type: 'checkbox' });
   const nested = h('input', { type: 'checkbox' });
   const labels = h('textarea.textarea.mono', { rows: 2, placeholder: 'task=checkout\nowner=ci' });
   const envVars = h('textarea.textarea.mono', { rows: 2, placeholder: 'FEATURE_FLAG=1' });
@@ -144,7 +145,8 @@ export async function createSandboxDialog(ctx, preset = {}) {
         h('div.fields',
           field('Node', nodeSel, 'Pin to one contributor machine.'),
           field('Minimum node tier', tierSel, 'From each node’s benchmark.'),
-          h('label.check', gpu, h('div', h('div.t', 'Needs a GPU'), h('div.d', 'Only nodes that report a GPU.'))),
+          h('label.check', gpu, h('div', h('div.t', 'Needs its own GPU'), h('div.d', 'For CUDA. No other sandbox can use it.'))),
+          h('label.check', sharedGpu, h('div', h('div.t', 'Needs graphics'), h('div.d', 'Vulkan and OpenGL on a shared GPU.'))),
           h('label.check', nested, h('div', h('div.t', 'Needs nested virtualization'), h('div.d', 'For Docker-in-VM tools like Firecracker or KVM.')))),
         h('div.fields',
           field('Labels', labels, 'One key=value per line.'),
@@ -169,6 +171,7 @@ export async function createSandboxDialog(ctx, preset = {}) {
           if (nodeSel.value) placement.node = nodeSel.value;
           if (tierSel.value) placement.minTier = tierSel.value;
           if (gpu.checked) placement.gpu = true;
+          else if (sharedGpu.checked) placement.sharedGpu = 'vulkan';
           if (nested.checked) placement.nested = true;
           if (Object.keys(placement).length) b.placement = placement;
           const l = parseKV(labels.value, 'Labels'); if (Object.keys(l).length) b.labels = l;

@@ -1839,27 +1839,28 @@ Usage:
   crowdvm fork ID [flags]
 
 Flags:
-      --category stringArray     placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
-  -e, --env stringArray          per-sandbox variable KEY=VALUE (repeatable)
-      --environment string       environment to start from (see: crowdvm env list)
-      --fail-fast                fail with no_ready_machine instead of waiting for capacity
-      --gpu                      placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
-  -h, --help                     help for fork
-      --label stringArray        label KEY=VALUE (repeatable; added to CROWDVM_LABEL)
-      --min-tier string          placement: minimum node tier: bronze, silver, gold or platinum
-      --name string              display name of the fork
-      --nested                   placement: run on a node with nested virtualization (KVM inside the sandbox)
-      --new-key                  give the copy a disk key of its own instead of the source's (see the security guide): its first start re-encrypts the whole disk, which takes a while. Encrypted disks only; ignored for others
-      --no-auto-stop             never stop automatically
-      --no-env                   give the sandbox none of your secrets
-      --no-monitoring            keep no command output, process list or metrics
-      --no-snapshots             never snapshot; stopping erases the sandbox
-      --node string              placement: run on this node (id or name, see: crowdvm nodes)
-      --node-label stringArray   placement: node label KEY=VALUE that must match (repeatable)
-      --snapshots                snapshot even when your account default is off (crowdvm config get snapshots)
-      --ttl int                  seconds until auto-stop, counted from start (default 3600)
-      --type string              machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
-      --wait                     wait until the fork is ready
+      --category stringArray           placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
+  -e, --env stringArray                per-sandbox variable KEY=VALUE (repeatable)
+      --environment string             environment to start from (see: crowdvm env list)
+      --fail-fast                      fail with no_ready_machine instead of waiting for capacity
+      --gpu                            placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
+  -h, --help                           help for fork
+      --label stringArray              label KEY=VALUE (repeatable; added to CROWDVM_LABEL)
+      --min-tier string                placement: minimum node tier: bronze, silver, gold or platinum
+      --name string                    display name of the fork
+      --nested                         placement: run on a node with nested virtualization (KVM inside the sandbox)
+      --new-key                        give the copy a disk key of its own instead of the source's (see the security guide): its first start re-encrypts the whole disk, which takes a while. Encrypted disks only; ignored for others
+      --no-auto-stop                   never stop automatically
+      --no-env                         give the sandbox none of your secrets
+      --no-monitoring                  keep no command output, process list or metrics
+      --no-snapshots                   never snapshot; stopping erases the sandbox
+      --node string                    placement: run on this node (id or name, see: crowdvm nodes)
+      --node-label stringArray         placement: node label KEY=VALUE that must match (repeatable)
+      --shared-gpu string[="vulkan"]   placement: hardware rendering on a GPU that the node's screen and other sandboxes use too, no CUDA; Vulkan and OpenGL, or --shared-gpu=opengl when OpenGL is enough (more nodes)
+      --snapshots                      snapshot even when your account default is off (crowdvm config get snapshots)
+      --ttl int                        seconds until auto-stop, counted from start (default 3600)
+      --type string                    machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
+      --wait                           wait until the fork is ready
 ```
 
 ## crowdvm forward
@@ -2179,36 +2180,37 @@ Examples:
   id=$(crowdvm new --json | jq -r 'select(.event=="ready") | .id')
 
 Flags:
-      --category stringArray     placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
-      --count int                with --from: create this many sandboxes at once (default 1)
-  -e, --env stringArray          per-sandbox variable KEY=VALUE (repeatable)
-      --environment string       environment to start from (see: crowdvm env list)
-      --fail-fast                fail with no_ready_machine instead of waiting for capacity
-      --file stringArray         write SANDBOX_PATH=LOCAL_FILE before ready (repeatable)
-      --fleet string             let the sandbox's own key (CROWDVM_API_KEY) create and manage these sandboxes: prefix=NAME_PREFIX,label=KEY=VALUE,max=N,vcpus=N,ttl=DURATION (prefix or label required)
-      --from string              start from a saved snapshot name or share code
-      --gpu                      placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
-  -h, --help                     help for new
-      --host stringArray         host PORT (private URL) or PORT:public (repeatable)
-      --label stringArray        label KEY=VALUE (repeatable; added to CROWDVM_LABEL)
-      --min-tier string          placement: minimum node tier: bronze, silver, gold or platinum
-      --name string              display name
-      --nested                   placement: run on a node with nested virtualization (KVM inside the sandbox)
-      --new-key                  give the copy a disk key of its own instead of the source's (see the security guide): its first start re-encrypts the whole disk, which takes a while. Encrypted disks only; ignored for others
-      --no-auto-stop             never stop automatically
-      --no-env                   give the sandbox none of your secrets
-      --no-monitoring            keep no command output, process list or metrics
-      --no-snapshots             never snapshot; stopping erases the sandbox
-      --no-wait                  return after the create is accepted
-      --node string              placement: run on this node (id or name, see: crowdvm nodes)
-      --node-label stringArray   placement: node label KEY=VALUE that must match (repeatable)
-      --personal                 bill your personal account even when an org is active
-      --setup-file string        local shell script to run once after the sandbox is ready (64KB)
-      --snapshots                snapshot even when your account default is off (crowdvm config get snapshots)
-      --spare                    use only CPU time that other sandboxes leave idle, for work that can be started again: no vCPUs are booked, and the sandbox ends (without a snapshot) when its machine is needed
-      --ttl int                  seconds until auto-stop, counted from start (default 3600)
-      --type string              machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
-      --visibility string        org sandboxes: private or shared
+      --category stringArray           placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
+      --count int                      with --from: create this many sandboxes at once (default 1)
+  -e, --env stringArray                per-sandbox variable KEY=VALUE (repeatable)
+      --environment string             environment to start from (see: crowdvm env list)
+      --fail-fast                      fail with no_ready_machine instead of waiting for capacity
+      --file stringArray               write SANDBOX_PATH=LOCAL_FILE before ready (repeatable)
+      --fleet string                   let the sandbox's own key (CROWDVM_API_KEY) create and manage these sandboxes: prefix=NAME_PREFIX,label=KEY=VALUE,max=N,vcpus=N,ttl=DURATION (prefix or label required)
+      --from string                    start from a saved snapshot name or share code
+      --gpu                            placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
+  -h, --help                           help for new
+      --host stringArray               host PORT (private URL) or PORT:public (repeatable)
+      --label stringArray              label KEY=VALUE (repeatable; added to CROWDVM_LABEL)
+      --min-tier string                placement: minimum node tier: bronze, silver, gold or platinum
+      --name string                    display name
+      --nested                         placement: run on a node with nested virtualization (KVM inside the sandbox)
+      --new-key                        give the copy a disk key of its own instead of the source's (see the security guide): its first start re-encrypts the whole disk, which takes a while. Encrypted disks only; ignored for others
+      --no-auto-stop                   never stop automatically
+      --no-env                         give the sandbox none of your secrets
+      --no-monitoring                  keep no command output, process list or metrics
+      --no-snapshots                   never snapshot; stopping erases the sandbox
+      --no-wait                        return after the create is accepted
+      --node string                    placement: run on this node (id or name, see: crowdvm nodes)
+      --node-label stringArray         placement: node label KEY=VALUE that must match (repeatable)
+      --personal                       bill your personal account even when an org is active
+      --setup-file string              local shell script to run once after the sandbox is ready (64KB)
+      --shared-gpu string[="vulkan"]   placement: hardware rendering on a GPU that the node's screen and other sandboxes use too, no CUDA; Vulkan and OpenGL, or --shared-gpu=opengl when OpenGL is enough (more nodes)
+      --snapshots                      snapshot even when your account default is off (crowdvm config get snapshots)
+      --spare                          use only CPU time that other sandboxes leave idle, for work that can be started again: no vCPUs are booked, and the sandbox ends (without a snapshot) when its machine is needed
+      --ttl int                        seconds until auto-stop, counted from start (default 3600)
+      --type string                    machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
+      --visibility string              org sandboxes: private or shared
 ```
 
 ## crowdvm nodes
@@ -2826,21 +2828,22 @@ Usage:
   crowdvm resume ID [flags]
 
 Flags:
-      --category stringArray     placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
-  -e, --env stringArray          per-sandbox variable KEY=VALUE (repeatable)
-      --environment string       environment to start from (see: crowdvm env list)
-      --fail-fast                fail with no_ready_machine instead of waiting for capacity
-      --gpu                      placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
-  -h, --help                     help for resume
-      --min-tier string          placement: minimum node tier: bronze, silver, gold or platinum
-      --nested                   placement: run on a node with nested virtualization (KVM inside the sandbox)
-      --no-auto-stop             never stop automatically
-      --no-env                   give the sandbox none of your secrets
-      --no-wait                  return when the resume is accepted
-      --node string              placement: run on this node (id or name, see: crowdvm nodes)
-      --node-label stringArray   placement: node label KEY=VALUE that must match (repeatable)
-      --ttl int                  seconds until auto-stop, counted from start (default 3600)
-      --type string              machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
+      --category stringArray           placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
+  -e, --env stringArray                per-sandbox variable KEY=VALUE (repeatable)
+      --environment string             environment to start from (see: crowdvm env list)
+      --fail-fast                      fail with no_ready_machine instead of waiting for capacity
+      --gpu                            placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
+  -h, --help                           help for resume
+      --min-tier string                placement: minimum node tier: bronze, silver, gold or platinum
+      --nested                         placement: run on a node with nested virtualization (KVM inside the sandbox)
+      --no-auto-stop                   never stop automatically
+      --no-env                         give the sandbox none of your secrets
+      --no-wait                        return when the resume is accepted
+      --node string                    placement: run on this node (id or name, see: crowdvm nodes)
+      --node-label stringArray         placement: node label KEY=VALUE that must match (repeatable)
+      --shared-gpu string[="vulkan"]   placement: hardware rendering on a GPU that the node's screen and other sandboxes use too, no CUDA; Vulkan and OpenGL, or --shared-gpu=opengl when OpenGL is enough (more nodes)
+      --ttl int                        seconds until auto-stop, counted from start (default 3600)
+      --type string                    machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
 ```
 
 ## crowdvm run
@@ -2865,26 +2868,27 @@ Examples:
   crowdvm run --from ci-base --type xlarge --push . -- make -j16 test
 
 Flags:
-      --category stringArray     placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
-      --cwd string               working directory, relative to /home/user
-  -e, --env stringArray          per-sandbox variable KEY=VALUE (repeatable)
-      --environment string       environment to start from (see: crowdvm env list)
-      --fail-fast                fail with no_ready_machine instead of waiting for capacity
-      --from string              start from a saved snapshot or share code
-      --gpu                      placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
-  -h, --help                     help for run
-      --keep                     keep the sandbox afterwards (it stops 15 minutes later)
-      --label stringArray        label KEY=VALUE (repeatable; added to CROWDVM_LABEL)
-      --min-tier string          placement: minimum node tier: bronze, silver, gold or platinum
-      --nested                   placement: run on a node with nested virtualization (KVM inside the sandbox)
-      --no-env                   give the sandbox none of your secrets
-      --node string              placement: run on this node (id or name, see: crowdvm nodes)
-      --node-label stringArray   placement: node label KEY=VALUE that must match (repeatable)
-      --personal                 bill your personal account
-      --push string              copy this local directory in first and run there
-      --spare                    use only CPU time that other sandboxes leave idle, for work that can be started again: no vCPUs are booked, and the sandbox ends (without a snapshot) when its machine is needed
-      --timeout int              stop after this many seconds and exit 124 (0 = no limit)
-      --type string              machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
+      --category stringArray           placement: minimum benchmark level DIM=LEVEL, e.g. cpu=high (low|medium|high|extreme; repeatable)
+      --cwd string                     working directory, relative to /home/user
+  -e, --env stringArray                per-sandbox variable KEY=VALUE (repeatable)
+      --environment string             environment to start from (see: crowdvm env list)
+      --fail-fast                      fail with no_ready_machine instead of waiting for capacity
+      --from string                    start from a saved snapshot or share code
+      --gpu                            placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself
+  -h, --help                           help for run
+      --keep                           keep the sandbox afterwards (it stops 15 minutes later)
+      --label stringArray              label KEY=VALUE (repeatable; added to CROWDVM_LABEL)
+      --min-tier string                placement: minimum node tier: bronze, silver, gold or platinum
+      --nested                         placement: run on a node with nested virtualization (KVM inside the sandbox)
+      --no-env                         give the sandbox none of your secrets
+      --node string                    placement: run on this node (id or name, see: crowdvm nodes)
+      --node-label stringArray         placement: node label KEY=VALUE that must match (repeatable)
+      --personal                       bill your personal account
+      --push string                    copy this local directory in first and run there
+      --shared-gpu string[="vulkan"]   placement: hardware rendering on a GPU that the node's screen and other sandboxes use too, no CUDA; Vulkan and OpenGL, or --shared-gpu=opengl when OpenGL is enough (more nodes)
+      --spare                          use only CPU time that other sandboxes leave idle, for work that can be started again: no vCPUs are booked, and the sandbox ends (without a snapshot) when its machine is needed
+      --timeout int                    stop after this many seconds and exit 124 (0 = no limit)
+      --type string                    machine size: small, default, large, xlarge, or custom <vcpu>c<GiB>g like 8c10g
 ```
 
 ## crowdvm scp

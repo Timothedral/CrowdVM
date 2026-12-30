@@ -83,6 +83,7 @@ func (a *Agent) Boot(ctx context.Context) {
 	if !a.unpriv && fresh {
 		hugePages("/sys/kernel/mm/transparent_hugepage/enabled")
 		a.setHostname()
+		openGPU("/run/udev/rules.d", "/dev/dri")
 		acceptAptLabels("/etc/apt/apt.conf.d")
 		if a.cfg.Boot == proto.BootCreate || a.cfg.Boot == proto.BootFork {
 			a.newMachineID()
@@ -175,6 +176,18 @@ func (a *Agent) waitSSHReady(ctx context.Context) {
 	case <-a.sshReady:
 	case <-ctx.Done():
 	case <-time.After(30 * time.Second):
+	}
+}
+
+// openGPU lets every user of the sandbox render on its GPU, also one whose driver
+// loads later: "user" is in no render group, and a running session joins none.
+func openGPU(rules, dri string) {
+	if os.MkdirAll(rules, 0o755) == nil {
+		_ = os.WriteFile(filepath.Join(rules, "99-crowdvm-gpu.rules"), []byte(`SUBSYSTEM=="drm", KERNEL=="renderD*", MODE="0666"`+"\n"), 0o644)
+	}
+	nodes, _ := filepath.Glob(filepath.Join(dri, "renderD*"))
+	for _, n := range nodes {
+		_ = os.Chmod(n, 0o666)
 	}
 }
 

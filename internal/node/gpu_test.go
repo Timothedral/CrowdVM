@@ -112,6 +112,21 @@ func TestPCIList(t *testing.T) {
 	}
 }
 
+func TestShareGPUConfig(t *testing.T) {
+	var c Config
+	for val, want := range map[string]string{"off": "off", "on": "on", "/dev/dri/renderD129": "/dev/dri/renderD129"} {
+		if err := c.Set("gpu.share", val); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := c.Get("gpu.share"); got != want {
+			t.Errorf("gpu.share %s: %q", val, got)
+		}
+	}
+	if c.Set("gpu.share", "maybe") == nil {
+		t.Error("bad gpu.share accepted")
+	}
+}
+
 // One VM per passthrough GPU; usage, status and NodeInfo show it.
 func TestGPUAllocation(t *testing.T) {
 	h := start(t, nil)

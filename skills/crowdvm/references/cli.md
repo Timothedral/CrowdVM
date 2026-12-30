@@ -270,7 +270,9 @@ Placement flags (on `new`, `fork`, `resume`, `run`):
 
 | Flag | Meaning |
 |---|---|
-| `--gpu` | A node with a GPU (only nodes that pass one through) |
+| `--shared-gpu` | Vulkan and OpenGL on a shared GPU (`placement.sharedGpu: "vulkan"`) |
+| `--shared-gpu=opengl` | OpenGL is enough, so Windows nodes also qualify (`placement.sharedGpu: "opengl"`) |
+| `--gpu` | Whole GPU via VFIO for CUDA or benchmarks that need the whole card (`placement.gpu`). Cannot combine with `--shared-gpu` |
 | `--nested` | Nested virtualization (KVM inside the sandbox) |
 | `--min-tier bronze\|silver\|gold\|platinum` | Minimum node tier |
 | `--category DIM=LEVEL` | Minimum benchmark level, e.g. `cpu=high` (`low\|medium\|high\|extreme`; repeatable) |

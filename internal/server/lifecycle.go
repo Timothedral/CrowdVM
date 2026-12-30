@@ -523,7 +523,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 		g.Files, g.SetupScript = sb.Files, sb.SetupScript
 	}
 	g.NoMonitoring = !sb.Monitoring
-	vs := proto.VMSpec{SandboxID: sb.ID, ImageID: sb.ImageID, ParentID: parent, Nested: sb.Nested, GPU: sb.Placement.GPU, NoSnapshots: !sb.SnapshotsEnabled,
+	vs := proto.VMSpec{SandboxID: sb.ID, ImageID: sb.ImageID, ParentID: parent, Nested: sb.Nested, GPU: sb.Placement.GPU, SharedGPU: sb.Placement.SharedGPU, NoSnapshots: !sb.SnapshotsEnabled,
 		Spare: sb.Placement.Spare, SharedCPU: sharesCPU(sb), Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
 	prep := &GuestPrep{Config: &g, Spec: &vs, Boot: o.Kind}
 	for _, h := range s.Hooks.PrepareGuest {

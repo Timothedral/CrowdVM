@@ -43,7 +43,7 @@ type warmVM struct {
 func (n *Node) warmShapePath() string { return filepath.Join(n.cfg.DataDir, "warm.json") }
 
 func warmMatch(shape *proto.VMSpec, spec proto.VMSpec) bool {
-	return shape != nil && spec.ParentID == "" && spec.Net == nil && !spec.GPU && spec.ImageID == shape.ImageID &&
+	return shape != nil && spec.ParentID == "" && spec.Net == nil && !spec.GPU && spec.SharedGPU == "" && spec.ImageID == shape.ImageID &&
 		spec.Size == shape.Size && spec.Nested == shape.Nested
 }
 
@@ -56,7 +56,7 @@ func (n *Node) noteWarmShapeLocked(spec proto.VMSpec) bool {
 		// (bugs-r14-opus 7).
 		return n.clearWarmShapeLocked()
 	}
-	if spec.ParentID != "" || spec.Net != nil || spec.GPU || spec.Spare || spec.SharedCPU || spec.ImageID == "" || warmMatch(n.warmShape, spec) {
+	if spec.ParentID != "" || spec.Net != nil || spec.GPU || spec.SharedGPU != "" || spec.Spare || spec.SharedCPU || spec.ImageID == "" || warmMatch(n.warmShape, spec) {
 		return false
 	}
 	n.warmShape = &proto.VMSpec{ImageID: spec.ImageID, Size: spec.Size, Nested: spec.Nested}

@@ -36,6 +36,7 @@ func init() {
 			ServerAddr:  cfg.ServerAddr(),
 			ServerURL:   cfg.Server,
 			VirGL:       cfg.GPU.VirGL,
+			ShareGPU:    cfg.GPU.Share,
 			DiskCache:   cfg.DiskCache,
 			DiskAIO:     cfg.DiskAIO,
 			DiskMBps:    cfg.DiskMBps,

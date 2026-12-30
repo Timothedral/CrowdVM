@@ -31,7 +31,7 @@ commands local. Details: the ` + "`" + `crowdvm` + "`" + ` skill (` + "`" + `cro
 - Network: sandboxes reach the internet over TCP and DNS; other UDP is refused unless the server admin opened its destination
 - URL for a port: ` + "`" + `crowdvm host "$id" 3000` + "`" + ` (opens on the team's LAN or Tailscale)
 - Untrusted code or other people's work: add ` + "`" + `--no-env` + "`" + `; one sandbox per end user
-- ` + "`" + `crowdvm limits --json` + "`" + `: ` + "`" + `machineTypes[].fitsNow` + "`" + ` includes idle CPU. Use ` + "`" + `--fail-fast` + "`" + ` up to that count for one size. Run the rest locally. Avoid ` + "`" + `--node` + "`" + ` unless you need its GPU or files. It waits even if other nodes are idle.
+- ` + "`" + `crowdvm limits --json` + "`" + `: ` + "`" + `machineTypes[].fitsNow` + "`" + ` includes idle CPU. Use ` + "`" + `--fail-fast` + "`" + ` up to that count for one size. Run the rest locally. Use ` + "`" + `--shared-gpu` + "`" + ` for rendering and ` + "`" + `--gpu` + "`" + ` only for CUDA or benchmarks that need the whole card. Avoid ` + "`" + `--node` + "`" + ` unless you need that specific machine. It waits even if other nodes are idle.
 - Other agents may share this account: set ` + "`" + `export CROWDVM_LABEL=agent=<unique name>` + "`" + ` first. Every sandbox you create gets that label, ` + "`" + `crowdvm list --label agent=<name>` + "`" + ` shows yours, and stop and delete refuse sandboxes without it. Never stop or delete a sandbox you did not create
 - Always pass the sandbox id. When done: ` + "`" + `crowdvm stop "$id"` + "`" + ` (keeps the disk; ` + "`" + `crowdvm resume "$id"` + "`" + ` later) or ` + "`" + `crowdvm delete "$id" --yes` + "`" + ` (erases it)
 `
