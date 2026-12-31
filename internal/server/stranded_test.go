@@ -37,6 +37,71 @@ func storedLayer(t *testing.T, env *servertest.Env, n *servertest.FakeNode, id s
 	return l
 }
 
+func TestResumeWaitsForSnapshotUploadProgress(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		t.Run(map[bool]string{false: "uploading", true: "queued-behind-another-layer"}[queued], func(t *testing.T) {
+			t.Cleanup(server.SetChainUploadTimeout(700 * time.Millisecond))
+			env, a, b := twoNodes(t, servertest.NodeOptions{NoUpload: true, UploadOnRequest: true})
+			id, head := lazyStop(t, env)
+			parent, _, _, _ := snapRow(t, env, head)
+			streamSnapshot(t, env, a, parent, time.Millisecond, 1)
+			layer := head
+			if queued {
+				other := createSandbox(t, env, env.AdminKey, map[string]any{"placement": map[string]any{"node": "a"}})
+				env.WaitState(env.AdminKey, other, "ready")
+				var err error
+				if layer, err = a.PeriodicSnapshot(other); err != nil {
+					t.Fatal(err)
+				}
+			}
+			resumeWaitingForSnapshot(t, env, id, head)
+			streamSnapshot(t, env, a, layer, 40*time.Millisecond, 30)
+			if queued {
+				streamSnapshot(t, env, a, head, time.Millisecond, 1)
+			}
+			env.WaitState(env.AdminKey, id, "ready")
+			if !b.HasSnapshot(head) {
+				t.Fatal("resumed without the stop snapshot")
+			}
+		})
+	}
+}
+
+func TestResumeGivesUpWithoutSnapshotUploadProgress(t *testing.T) {
+	for _, offline := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stalled", true: "node-offline"}[offline], func(t *testing.T) {
+			t.Cleanup(server.SetChainUploadTimeout(1500 * time.Millisecond))
+			grace := server.HolderOfflineGrace
+			server.HolderOfflineGrace = 100 * time.Millisecond
+			t.Cleanup(func() { server.HolderOfflineGrace = grace })
+			env, a, _ := twoNodes(t, servertest.NodeOptions{NoUpload: true, UploadOnRequest: true})
+			id, head := lazyStop(t, env)
+			parent, _, _, _ := snapRow(t, env, head)
+			streamSnapshot(t, env, a, parent, time.Millisecond, 1)
+			resumeWaitingForSnapshot(t, env, id, head)
+
+			want := "was never uploaded"
+			if offline {
+				a.Disconnect()
+				want = "the node that holds it is offline"
+			}
+			r := env.WaitState(env.AdminKey, id, "error")
+			if msg := r.Str("sandbox.error"); !strings.HasPrefix(msg, "snapshot_unavailable:") || !strings.Contains(msg, want) {
+				t.Fatalf("resume failure: %s", r)
+			}
+		})
+	}
+}
+
+func resumeWaitingForSnapshot(t *testing.T, env *servertest.Env, id, layer string) {
+	t.Helper()
+	r := env.Do(env.AdminKey, "POST", "/api/v1/sandboxes/"+id+"/resume", map[string]any{"placement": map[string]any{"node": "b"}})
+	if r.Status != 202 {
+		t.Fatalf("resume: %s", r)
+	}
+	env.WaitFor(env.AdminKey, "/api/v1/sandboxes/"+id, "sandbox.waitingForSnapshot", 5*time.Second, layer)
+}
+
 // N1: the node restarts while it uploads a stopped sandbox's chain (a
 // periodic layer, a save's live layer and the stop layer). While it is
 // offline, a resume elsewhere answers 409 snapshot_unavailable at once.

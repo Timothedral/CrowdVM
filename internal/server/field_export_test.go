@@ -126,6 +126,12 @@ func SetSavingTimeout(d time.Duration) func() {
 	return func() { savingTimeout = old }
 }
 
+func SetChainUploadTimeout(d time.Duration) func() {
+	old := chainUploadTimeout
+	chainUploadTimeout = d
+	return func() { chainUploadTimeout = old }
+}
+
 // SetChainTouch sets chainTouch and returns the restore function (tests).
 func SetChainTouch(d time.Duration) func() {
 	old := chainTouch

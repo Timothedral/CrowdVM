@@ -612,6 +612,9 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 // chainTouch is how often a boot that waits for its disk says so (a var for the test).
 var chainTouch = time.Minute
 
+// chainUploadTimeout is how long a boot can wait without upload progress.
+var chainUploadTimeout = 30 * time.Minute
+
 // ensureChain makes the node hold snapshot parent and its ancestors,
 // waiting for uploads when another node made them.
 func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, parent string, lazy bool) error {
@@ -645,7 +648,7 @@ func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, p
 	}()
 	defer layerWaits.Delete(sbID)
 	for _, id := range missing {
-		deadline := time.Now().Add(30 * time.Minute)
+		lastProgress := store.Now()
 		var asked, offlineSince time.Time
 		for {
 			sn, err := s.SnapshotByID(id)
@@ -656,8 +659,11 @@ func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, p
 				break
 			}
 			layerWaits.Store(sbID, id)
-			if time.Now().After(deadline) {
-				return fmt.Errorf("snapshot_unavailable: %s was never uploaded", id)
+			if cut := store.Now() - chainUploadTimeout.Milliseconds(); lastProgress < cut {
+				lastProgress = max(lastProgress, s.snapshotUploadProgress(id))
+				if lastProgress < cut {
+					return fmt.Errorf("snapshot_unavailable: %s was never uploaded", id)
+				}
 			}
 			// Only the node that took it holds it: ask that node to upload
 			// it (a no-op while it does), and give up soon when it is
