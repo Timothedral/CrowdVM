@@ -98,6 +98,9 @@ func (d *Driver) watchGPU(qemuBin, want string) {
 		case <-time.After(wait):
 		}
 		g, err := findShare(d.ctx, qemuBin, d.shareNodes(want), len(d.opt.GPUCards) > 0)
+		if d.ctx.Err() != nil {
+			return
+		}
 		if g != nil {
 			d.gpu.Store(g)
 			d.opt.Logf("qemu: sandboxes can share this machine's GPU (Vulkan: %v)", g.vulkan)

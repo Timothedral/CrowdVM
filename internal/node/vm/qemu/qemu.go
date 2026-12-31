@@ -329,7 +329,7 @@ func New(opt Options) (*Driver, error) {
 	d.adoptAll()
 	st.gcOrphans(true)
 	d.gpuSeen = make(chan struct{})
-	go d.watchGPU(qemuBin, opt.ShareGPU)
+	d.guards.Go(func() { d.watchGPU(qemuBin, opt.ShareGPU) })
 	return d, nil
 }
 
