@@ -1247,7 +1247,6 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	}
 	if reason == "gpu_needed" { // likewise a new one (moveOffGPU)
 		_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", true)
-		_ = s.SetSandboxExtra(sb.ID, "gpuMoveAt", nil)
 		_ = s.SetSandboxExtra(sb.ID, "gpuMovedAt", store.Now()) // noticeSandbox
 	}
 	now := store.Now()
@@ -1291,8 +1290,15 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	_ = s.SetSandboxExtra(sb.ID, "stopErrored", errored && !force) // do not ask its guest
 	// Guest answering at the request: the first attempt runs a pre-flight save.
 	_ = s.SetSandboxExtra(sb.ID, "stopPreflight", sb.Usable() && sb.Health != "degraded" && sb.SnapshotsEnabled)
-	if _, ok := s.transition(sb.ID, nil, api.StateArchiving, map[string]any{"stop_id": id, "archive_after": nil}); !ok {
+	sets := map[string]any{"stop_id": id, "archive_after": nil}
+	if reason == "gpu_needed" { // refuseStop may call it off
+		delete(sets, "archive_after")
+	}
+	if _, ok := s.transition(sb.ID, nil, api.StateArchiving, sets); !ok {
 		return nil, Err(409, "sandbox_stopping", "The sandbox changed state; retry.")
+	}
+	if reason == "gpu_needed" { // not before it is archiving: gpuCards
+		_ = s.SetSandboxExtra(sb.ID, "gpuMoveAt", nil)
 	}
 	s.closeRun(sb.ID) // archiving is not metered (LIFE-005)
 	s.Go(func(ctx context.Context) { s.runStop(ctx, sb.ID, id) })
@@ -1716,7 +1722,7 @@ func (s *Server) finishStop(sb *Sandbox, op *stopOp, snapID string, forced bool)
 		s.errorHoldEnded(sb.ID)
 	}
 	s.transition(sb.ID, []string{api.StateArchiving}, api.StateArchived,
-		map[string]any{"stopped_at": now, "agent_state": "", "health": "ok", "health_reason": nil, "degraded_since": nil, "error": nil},
+		map[string]any{"stopped_at": now, "archive_after": nil, "agent_state": "", "health": "ok", "health_reason": nil, "degraded_since": nil, "error": nil},
 		Event{Type: EvSandboxArchived})
 	s.afterStopResume(sb.ID) // LIFE-014: a resume arrived while it stopped
 	// Its room is free: who waits for some need not wait for the reaper.

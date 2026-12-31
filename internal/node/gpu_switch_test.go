@@ -173,4 +173,57 @@ func TestGPUSwitch(t *testing.T) {
 	if err := create("w2", true); err != nil {
 		t.Fatal(err)
 	}
+
+	// While a failed VM takes its GPU back, the driver still reports the failure.
+	e.waitState(t, "w2", proto.VMRunning)
+	n.stopWatch(n.rec("w2"))
+	fail("w2")
+	atMove, goOn = make(chan struct{}), make(chan struct{})
+	n.gpuSwitch.host.helper = func(ctx context.Context, a ...string) (string, error) {
+		close(atMove)
+		<-goOn
+		return move(ctx, a...)
+	}
+	again := make(chan error, 1)
+	go func() { _, err := n.RestartVM(context.Background(), "w2"); again <- err }()
+	<-atMove
+	n.onDriverStatus(proto.VMStatus{SandboxID: "w2", State: proto.VMError, Error: "died"})
+	refused("s6", false)
+	close(goOn)
+	if err := <-again; err != nil {
+		t.Fatal(err)
+	}
+	n.gpuSwitch.host.helper = move
+	refused("s6", false)
+	if err := n.DestroyVM(context.Background(), "w2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A delete that waited for a VM that got no GPU is not about the next one.
+	never := &vmRec{id: "s7", spec: spec("s7"), status: proto.VMStatus{State: proto.VMStarting}}
+	never.op.Lock()
+	n.mu.Lock()
+	n.vms["s7"] = never
+	n.mu.Unlock()
+	go func() { gone <- n.DestroyVM(context.Background(), "s7") }()
+	time.Sleep(50 * time.Millisecond)
+	n.mu.Lock()
+	delete(n.vms, "s7")
+	n.mu.Unlock()
+	if err := create("s7", false); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, "s7", proto.VMRunning)
+	never.op.Unlock()
+	if err := <-gone; err != nil || n.rec("s7") == nil || e.vmState("s7").State != proto.VMRunning {
+		t.Fatalf("a delete from before took it: %v", err)
+	}
+
+	// One that gets no GPU leaves what was there: a stopped VM with its disk.
+	fail("s7")
+	was := n.rec("s7")
+	inUse = true
+	if err := create("s7", false); err == nil || n.rec("s7") != was {
+		t.Fatalf("%v", err)
+	}
 }

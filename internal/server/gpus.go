@@ -41,6 +41,7 @@ type gpuCard struct {
 	whole   string      // the sandbox that has it to itself
 	sharers []string    // the sandboxes that share it
 	stuck   int         // how many of all these do not make way (reapGPUs)
+	told    bool        // some know that they have to, or do so now
 	used    proto.Usage // their sizes
 	held    *gpuWaiter  // the one in line that gets it next
 }
@@ -55,7 +56,7 @@ type gpuWaiter struct {
 func (s *Server) gpuQueue() (out []*gpuWaiter) {
 	rows, err := s.DB.Query(`SELECT id, COALESCE(json_extract(extra,'$.pendingBoot.since'),0) AS since, size, owner_id, COALESCE(org_id,''), placement, COALESCE(disk,'')='luks', COALESCE(json_extract(extra,'$.pendingBoot.parent'),'') FROM sandboxes
 		WHERE deleted_at IS NULL AND node_id IS NULL AND state IN ('provisioning','cloning') AND json_extract(extra,'$.pendingBoot.kind') IS NOT NULL
-		AND json_extract(placement,'$.gpu')=1 ORDER BY since, id`)
+		AND json_extract(placement,'$.gpu')=1 AND COALESCE(json_extract(extra,'$.pendingBoot.deadline'),0)>=? ORDER BY since, id`, store.Now())
 	if err != nil {
 		return nil
 	}
@@ -91,15 +92,16 @@ func (s *Server) gpuCards(nodes []*Node, queue []*gpuWaiter) map[string][]*gpuCa
 	if len(cards) == 0 {
 		return cards
 	}
-	rows, err := s.DB.Query(`SELECT id, node_id, size, snapshots_enabled, COALESCE(json_extract(extra,'$.sharedCpu'),0), COALESCE(json_extract(placement,'$.gpu'),0), COALESCE(json_extract(extra,'$.gpuCard'),'') AS card FROM sandboxes
+	rows, err := s.DB.Query(`SELECT id, node_id, size, snapshots_enabled, COALESCE(json_extract(extra,'$.sharedCpu'),0), COALESCE(json_extract(placement,'$.gpu'),0), COALESCE(json_extract(extra,'$.gpuCard'),'') AS card,
+		json_extract(extra,'$.gpuMoveAt') IS NOT NULL OR state='archiving' AND COALESCE(json_extract(extra,'$.stopReason'),'')='gpu_needed' FROM sandboxes
 		WHERE node_id IS NOT NULL AND deleted_at IS NULL AND ` + liveStates + ` AND (json_extract(placement,'$.gpu')=1 OR card<>'') ORDER BY card='', id`)
 	if err != nil {
 		return cards
 	}
 	for rows.Next() {
 		var id, node, size, addr string
-		var whole, saved, sharedCPU bool
-		if rows.Scan(&id, &node, &size, &saved, &sharedCPU, &whole, &addr) != nil {
+		var whole, saved, sharedCPU, told bool
+		if rows.Scan(&id, &node, &size, &saved, &sharedCPU, &whole, &addr, &told) != nil {
 			continue
 		}
 		// A node that does not switch GPUs may be too old to take the one it is
@@ -123,17 +125,18 @@ func (s *Server) gpuCards(nodes []*Node, queue []*gpuWaiter) map[string][]*gpuCa
 		if whole || !saved {
 			c.stuck++
 		}
+		c.told = c.told || told
 		spec, _ := api.SizeByName(size)
 		if !sharedCPU {
 			c.used.VCPU += spec.VCPU
 		}
-		c.used.MemoryMiB, c.used.VMs = c.used.MemoryMiB+spec.MemoryMiB, c.used.VMs+1
+		c.used.MemoryMiB, c.used.DiskGiB, c.used.VMs = c.used.MemoryMiB+spec.MemoryMiB, c.used.DiskGiB+spec.DiskGiB, c.used.VMs+1
 	}
 	rows.Close()
 	if len(queue) == 0 {
 		return cards
 	}
-	online, haveCurrent, now := s.nodes.online(), s.currentNodeOnline(), time.Now()
+	online, haveCurrent, now, reserved := s.nodes.online(), s.currentNodeOnline(), time.Now(), s.reservations("")
 	for _, w := range queue {
 		var best *gpuCard
 		least, encrypted := 0, w.req.encrypted(s)
@@ -142,14 +145,26 @@ func (s *Server) gpuCards(nodes []*Node, queue []*gpuWaiter) map[string][]*gpuCa
 				matchReason(n, w.req.Placement, w.req.Owners) != "" || !n.everFits(n.capacity(false), w.req.Size) {
 				continue
 			}
-			short := 0 // its owner's programs use the memory
-			if online[n.ID].liveLoad(now).lowMemory(w.req.Size) {
-				short = 1 << 20
-			}
+			ll, ahead := online[n.ID].liveLoad(now), kept(cards[n.ID], schedReq{ID: w.id, Since: w.since})
 			for _, c := range cards[n.ID] {
-				// The one that is free soonest. Fewest sandboxes first: a GPU that
-				// empties stays the one it holds.
-				if t := short + c.stuck<<10 + c.users(); c.held == nil && (best == nil || t < least) {
+				if c.held != nil {
+					continue
+				}
+				// The one that is free soonest, on a node with room once it is.
+				// One whose sandboxes were told stays the one, unless another is
+				// free now: else a node that is short now and then has them all told
+				// over and over, and nobody moves.
+				t, u, l := c.stuck<<10+2*c.users(), reserved[n.ID], ll
+				u.Usage, l = less(u.Usage, c.used, l)
+				u.VCPU += ahead.VCPU - c.used.VCPU
+				u.MemoryMiB, u.VMs = u.MemoryMiB+ahead.MemoryMiB, u.VMs+ahead.VMs
+				if _, _, _, why := n.fit(n.capacity(true), u, w.req.Size, l); why != "" {
+					t += 1 << 20
+				}
+				if c.told {
+					t = 1
+				}
+				if best == nil || t < least {
 					best, least = c, t
 				}
 			}

@@ -92,34 +92,32 @@ func (n *Node) prepareGPU(spec proto.VMSpec) error {
 }
 
 // retakeGPU gets r (its op held) its GPU back before a restart: another VM may
-// have it since r failed, and this machine's driver since a reboot. undo gives it
-// back.
-func (n *Node) retakeGPU(r *vmRec) (undo func(), err error) {
-	undo = func() {}
+// have it since r failed, and this machine's driver since a reboot. It stays
+// r's until release, also when the driver still reports r as failed.
+func (n *Node) retakeGPU(r *vmRec) (release func(), err error) {
 	spec := r.spec
 	if !spec.GPU && spec.GPUCard == "" {
-		return undo, nil
+		return func() {}, nil
 	}
 	n.mu.Lock()
-	if old := r.status.State; !active(old) {
+	if !active(r.status.State) {
 		spec.GPUCard = firstNonEmpty(spec.GPUCard, gpuOf(spec))
 		if err := n.takeGPULocked(&spec); err != nil {
 			n.mu.Unlock()
-			return undo, err
-		}
-		r.status.State = proto.VMStarting // counts as its user from now on
-		undo = func() {
-			n.mu.Lock()
-			r.status.State = old
-			n.mu.Unlock()
+			return func() {}, err
 		}
 	}
+	r.gpuHeld = true
 	n.mu.Unlock()
-	if err := n.prepareGPU(spec); err != nil {
-		undo()
-		return func() {}, &capacityError{err.Error()}
+	release = func() {
+		n.mu.Lock()
+		r.gpuHeld = false
+		n.mu.Unlock()
 	}
-	return undo, nil
+	if err := n.prepareGPU(spec); err != nil {
+		return release, &capacityError{err.Error()}
+	}
+	return release, nil
 }
 
 // gpuLoop offers each GPU once it has been moved both ways and shown what it
@@ -205,7 +203,7 @@ func (n *Node) checkSwitchGPU(ctx context.Context, addr string) error {
 // gpusInUseLocked (n.mu held): the GPUs that VMs have to themselves.
 func (n *Node) gpusInUseLocked() (out []string) {
 	for _, r := range n.vms {
-		if g := gpuOf(r.spec); g != "" && active(r.status.State) {
+		if g := gpuOf(r.spec); g != "" && r.hasGPU() {
 			out = append(out, g)
 		}
 	}

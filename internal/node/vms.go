@@ -30,6 +30,7 @@ type vmRec struct {
 	spec     proto.VMSpec
 	status   proto.VMStatus
 	op       sync.Mutex
+	gpuHeld  bool               // its GPU stays its own whatever the driver reports (Node.mu, retakeGPU)
 	cancel   context.CancelFunc // watcher + guest events
 	bootCtx  context.Context    // canceled by DestroyVM to abort a pull/boot
 	abort    context.CancelFunc
@@ -237,6 +238,7 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 		n.mu.Unlock()
 		return proto.VMStatus{}, err
 	}
+	old := n.vms[spec.SandboxID]
 	r := &vmRec{id: spec.SandboxID, spec: spec, lastSnap: time.Now(),
 		status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, GPU: gpuOf(spec), SharedCPU: spec.SharedCPU}}
 	r.bootCtx, r.abort = context.WithCancel(n.ctx)
@@ -248,7 +250,9 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	if err != nil {
 		r.abort()
 		n.mu.Lock()
-		delete(n.vms, r.id)
+		if delete(n.vms, r.id); old != nil {
+			n.vms[r.id] = old // its disk is still here
+		}
 		n.mu.Unlock()
 	}
 	r.op.Unlock()
@@ -767,12 +771,12 @@ func (n *Node) RestartVM(ctx context.Context, id string) (proto.VMStatus, error)
 	if full { // it would lose what the guest had not written, for nothing
 		return proto.VMStatus{}, errDrivePaused
 	}
-	undo, err := n.retakeGPU(r)
+	release, err := n.retakeGPU(r)
+	defer release()
 	if err != nil {
 		return proto.VMStatus{}, err
 	}
 	if err := n.drv.Restart(ctx, id); err != nil {
-		undo()
 		return proto.VMStatus{}, err
 	}
 	n.setState(r, func(s *proto.VMStatus) {
@@ -792,17 +796,31 @@ func (n *Node) RestartVM(ctx context.Context, id string) (proto.VMStatus, error)
 // DestroyVM kills the VM and deletes its overlay. Idempotent.
 func (n *Node) DestroyVM(ctx context.Context, id string) error {
 	r := n.rec(id)
-	if r != nil {
+	for r != nil {
 		if r.abort != nil {
 			r.abort()
 		}
 		r.op.Lock()
-		defer r.op.Unlock()
-		n.stopWatch(r)
+		n.mu.Lock()
+		cur := n.vms[id]
+		again := cur != nil && active(cur.status.State)
+		n.mu.Unlock()
+		if cur == r {
+			defer r.op.Unlock()
+			n.stopWatch(r)
+			break
+		}
+		r.op.Unlock()
+		if cur == nil || again { // r never started (prepareGPU), and this is not about a VM created since
+			return nil
+		}
+		r = cur // the one before r
 	}
 	err := n.drv.Destroy(ctx, id)
 	n.mu.Lock()
-	delete(n.vms, id)
+	if n.vms[id] == r {
+		delete(n.vms, id)
+	}
 	n.mu.Unlock()
 	n.saveSpecs()
 	if r != nil {

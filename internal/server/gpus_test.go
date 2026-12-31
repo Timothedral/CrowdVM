@@ -252,6 +252,7 @@ func TestGPUMoveNeverForced(t *testing.T) {
 	for range 200 {
 		e.n.FailNext("POST /v1/vms/" + s1 + "/snapshot")
 	}
+	ends := e.get(s1).Str("sandbox.archiveAfter")
 	w := e.create(whole).Str("sandbox.id")
 	e.Eventually("a stop was tried", func() bool { e.S.Reap(); return e.n.Called("POST /v1/vms/" + s1 + "/snapshot") })
 	server.GPUMoveNotice = time.Hour
@@ -269,6 +270,13 @@ func TestGPUMoveNeverForced(t *testing.T) {
 	})
 	if n, ok := compat.ParseNotice(e.Do(e.AdminKey, "GET", "/api/v1/sandboxes/"+s1+"/commands/7", nil).Header.Get(compat.NoticeHeader)); !ok || n.Kind != compat.NoticeMoving {
 		t.Errorf("notice: %+v", n)
+	}
+	if got := e.get(s1).Str("sandbox.archiveAfter"); got != ends {
+		t.Errorf("ends at %s, before %s", got, ends)
+	}
+	runs := 0
+	if err := e.S.DB.QueryRow(`SELECT COUNT(*) FROM sandbox_runs WHERE sandbox_id=? AND ended_at IS NULL`, s1).Scan(&runs); err != nil || runs != 1 {
+		t.Errorf("metered by %d runs (%v)", runs, err)
 	}
 	e.end(s1)
 	e.WaitState(e.AdminKey, w, "ready")
@@ -319,5 +327,88 @@ func TestWholeGPUWaitEnds(t *testing.T) {
 	e.Eventually("refused once", func() bool { e.S.Reap(); return strings.Count(strings.Join(e.n.Calls(), " "), "POST /v1/vms ")+1 >= 2 })
 	if got := deadline(); got != "" && got != want {
 		t.Errorf("waits until %s, before %s", got, want)
+	}
+}
+
+// kept: the GPUs that the line holds, of all nodes.
+func (e gpuEnv) kept() (out []string) {
+	for _, n := range e.Do(e.AdminKey, "GET", "/api/v1/nodes", nil).Get("nodes").([]any) {
+		for _, c := range n.(map[string]any)["gpuCards"].([]any) {
+			if c := c.(map[string]any); c["kept"] == true {
+				out = append(out, c["address"].(string))
+			}
+		}
+	}
+	return out
+}
+
+func (e gpuEnv) other(memGiB int) *servertest.FakeNode {
+	return e.StartNode(servertest.NodeOptions{Name: "m", PassthroughGPUs: []proto.PassthroughGPU{{Address: "m", Shared: &proto.SharedGPU{Vulkan: true}}},
+		Capacity: proto.Capacity{VCPU: 64, MemoryMiB: memGiB << 10, DiskGiB: 4000, MaxSandboxes: 40}})
+}
+
+func on(node string, p map[string]any) map[string]any {
+	out := map[string]any{"node": node}
+	for k, v := range p {
+		out[k] = v
+	}
+	return out
+}
+
+// A free GPU on a node without the memory for it is of no use to the line.
+func TestWholeGPULineHoldsOneWithRoom(t *testing.T) {
+	e := gpuNode(t, 20, "a")
+	e.other(256)
+	e.up(e.create(on("n", nil), "type", "4c16g"))
+	s := e.up(e.create(on("m", share)))
+	w := e.create(whole, "type", "4c12g").Str("sandbox.id")
+	e.Eventually("in line", func() bool { return e.get(w).Get("sandbox.gpuQueuePlace") == 1. })
+	if got := e.kept(); len(got) != 1 || got[0] != "m" {
+		t.Fatalf("holds %v", got)
+	}
+	e.end(s)
+	e.WaitState(e.AdminKey, w, "ready")
+}
+
+// Once told, the sandboxes of one GPU make way, not those of another by turns.
+func TestWholeGPULineKeepsToOne(t *testing.T) {
+	defer func(a, b time.Duration) { server.GPUShareFor, server.GPUMoveNotice = a, b }(server.GPUShareFor, server.GPUMoveNotice)
+	server.GPUShareFor, server.GPUMoveNotice = 0, time.Hour
+	e := gpuNode(t, 256, "a")
+	m := e.other(256)
+	sb := map[string]string{"a": e.up(e.create(on("n", share))), "m": e.up(e.create(on("m", share)))}
+	w := e.create(whole).Str("sandbox.id")
+	e.Eventually("in line", func() bool { return e.get(w).Get("sandbox.gpuQueuePlace") == 1. })
+	e.S.Reap()
+	first := e.kept()[0]
+	at := e.get(sb[first]).Str("sandbox.gpuMoveAt")
+	if at == "" {
+		t.Fatal("not told")
+	}
+	node, other := map[string]*servertest.FakeNode{"a": e.n, "m": m}[first], map[string]string{"a": "m", "m": "a"}[first]
+	node.SetLoad(&proto.HostLoad{MemTotalMiB: 65536, MemAvailMiB: 100})
+	e.Eventually("short of memory", func() bool {
+		return e.create(on(map[string]string{"a": "n", "m": "m"}[first], nil), "failFast", true).Status == 503
+	})
+	e.S.Reap()
+	if got := e.kept(); got[0] != first || e.get(sb[first]).Str("sandbox.gpuMoveAt") != at || e.get(sb[other]).Str("sandbox.gpuMoveAt") != "" {
+		t.Fatalf("first %s, then %v", first, got)
+	}
+}
+
+// Whoever waited too long does not start hours later, out of the blue.
+func TestWholeGPUWaitIsOver(t *testing.T) {
+	e := gpuNode(t, 256, "a")
+	w1 := e.up(e.create(whole))
+	w2, w3 := e.create(whole).Str("sandbox.id"), e.create(whole).Str("sandbox.id")
+	e.Eventually("in line", func() bool { return e.get(w3).Get("sandbox.gpuQueuePlace") == 2. })
+	if _, err := e.S.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra,'$.pendingBoot.deadline',1) WHERE id=?`, w2); err != nil {
+		t.Fatal(err)
+	}
+	e.end(w1)
+	e.WaitState(e.AdminKey, w3, "ready")
+	e.S.Reap()
+	if r := e.get(w2); r.Str("sandbox.state") != "cancelled" {
+		t.Fatalf("%s", r)
 	}
 }

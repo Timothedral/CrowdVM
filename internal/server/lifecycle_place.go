@@ -130,7 +130,8 @@ func (s *Server) queueBoot(id string, pb pendingBoot) bool { return s.queueBootF
 // queueBootFrom is queueBoot for a boot that node did not take ("" = always).
 // It does nothing when the sandbox came up or left that node meanwhile: a node
 // that returns may report the machine of the boot at this moment. Nor does it
-// resume_after_stop when a stop called that off (requestStopLocked).
+// resume_after_stop when a stop called that off (requestStopLocked), or a user
+// resumed it already.
 func (s *Server) queueBootFrom(id, node string, pb pendingBoot) bool {
 	now := store.Now()
 	if pb.Since == 0 {
@@ -146,9 +147,13 @@ func (s *Server) queueBootFrom(id, node string, pb pendingBoot) bool {
 	if pb.State == "" || pb.State == api.StateProvisioned { // only a machine makes it provisioned, and nothing places it then
 		pb.State = api.StateProvisioning
 	}
-	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra, '$.pendingBoot', json(?)), node_id=NULL, state=?, error=NULL, updated_at=? WHERE id=?
+	more := ""
+	if pb.Reason == "resume_after_stop" { // its time starts again
+		more = fmt.Sprintf(", stopped_at=NULL, archive_after=%d+ttl_seconds*1000", now)
+	}
+	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra, '$.pendingBoot', json(?)), node_id=NULL, state=?, error=NULL, updated_at=?`+more+` WHERE id=?
 		AND (?='' OR node_id=? AND state IN ('provisioning','provisioned','cloning','error'))
-		AND (?<>'resume_after_stop' OR json_extract(extra,'$.resumeAfterStop') AND deleted_at IS NULL)`, mustJSON(pb), pb.State, now, id, node, node, pb.Reason)
+		AND (?<>'resume_after_stop' OR json_extract(extra,'$.resumeAfterStop') AND state='archived' AND deleted_at IS NULL)`, mustJSON(pb), pb.State, now, id, node, node, pb.Reason)
 	if err != nil {
 		return false
 	}
@@ -190,12 +195,15 @@ func (s *Server) tryPlace(id string) bool {
 	req := schedReq{Since: pb.Since, Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(chainFrom), ImageID: sb.ImageID, Exclude: exclude, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
 	req.Resume, req.Refused, req.Tried, req.Waiting = pb.Kind == proto.BootResume, pb.Refused, pb.Tried, true
 	var placeErr error
-	if pb.Prefer != "" {
+	over := sb.Placement.GPU && store.Now() > pb.Deadline // a GPU that comes free now is for the next in line
+	if over {
+		placeErr = errors.New("its wait is over")
+	} else if pb.Prefer != "" {
 		req.Only = pb.Prefer
 		_, placeErr = s.placeSandbox(id, pb.State, req)
 		req.Only = ""
 	}
-	if pb.Prefer == "" || placeErr != nil {
+	if !over && (pb.Prefer == "" || placeErr != nil) {
 		_, placeErr = s.placeSandbox(id, pb.State, req)
 	}
 	if errors.Is(placeErr, errInUse) {
@@ -483,11 +491,6 @@ func (s *Server) afterStopResume(id string) {
 		s.evacuationResume(sb, from)
 		return
 	}
-	sets := map[string]any{"error": nil, "stopped_at": nil, "archive_after": nil}
-	if sb.TTLSeconds != nil {
-		sets["archive_after"] = store.Now() + int64(*sb.TTLSeconds)*1000
-	}
-	_ = s.updateSandbox(id, sets)
 	kind, first := proto.BootResume, false
 	if sb.HeadSnapshotID == "" && !sb.FirstBootDone {
 		kind, first = proto.BootCreate, true
@@ -497,7 +500,6 @@ func (s *Server) afterStopResume(id string) {
 		pb.Deadline = store.Now() + GPUWait.Milliseconds()
 	}
 	if !s.queueBoot(id, pb) {
-		_ = s.updateSandbox(id, map[string]any{"stopped_at": store.Now(), "archive_after": nil})
 		return
 	}
 	s.recordStart(sb.Wallet(), sb.OwnerID)

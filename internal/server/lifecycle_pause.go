@@ -116,18 +116,19 @@ func (s *Server) machineRuns(ctx context.Context, node *NodeConn, id string) boo
 // refuseStop keeps a stop waiting after a failed save: the sandbox stays
 // usable and unmetered while the reaper retries.
 func (s *Server) refuseStop(sb *Sandbox, op *stopOp, msg string) {
-	_, _ = s.DB.Exec(`UPDATE stops SET status='failing', error=?, last_attempt_at=? WHERE id=?`, msg, store.Now(), op.ID)
-	if cur, err := s.SandboxByID(sb.ID); err == nil && movesOffGPU(cur) && !op.Forced {
+	defer s.sbLocks.Lock(sb.ID)() // a user's stop may join this one (requestStopLocked)
+	if cur, err := s.SandboxByID(sb.ID); err == nil && movesOffGPU(cur) && cur.StopID == op.ID {
 		// Nobody asked for this stop: the sandbox goes on, and reapGPUs tells it again.
 		_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", nil)
 		_ = s.SetSandboxExtra(sb.ID, "gpuMovedAt", nil)
-		if cur.State == api.StateArchiving {
-			s.transition(sb.ID, []string{api.StateArchiving}, readyState(cur), nil)
+		_, _ = s.DB.Exec(`UPDATE stops SET status='superseded', error=?, ended_at=? WHERE id=?`, msg, store.Now(), op.ID)
+		if _, ok := s.transition(sb.ID, []string{api.StateArchiving}, readyState(cur), nil); ok {
+			s.ensureRun(sb.ID)
 		}
-		s.cancelRefusedStop(cur)
 		s.Log.Warn("a sandbox stays on a GPU that is needed whole: its save failed", "sandbox", sb.ID, "err", msg)
 		return
 	}
+	_, _ = s.DB.Exec(`UPDATE stops SET status='failing', error=?, last_attempt_at=? WHERE id=?`, msg, store.Now(), op.ID)
 	s.pauseBilling(sb.ID, pauseStopRefused)
 	if sb.State == api.StateArchiving {
 		s.transition(sb.ID, []string{api.StateArchiving}, readyState(sb), map[string]any{"archive_after": nil})

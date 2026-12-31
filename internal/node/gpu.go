@@ -234,7 +234,7 @@ func (n *Node) gpusLocked() []proto.PassthroughGPU {
 	out := slices.Clone(n.gpus)
 	for i := range out {
 		for _, r := range n.vms {
-			if active(r.status.State) && gpuOf(r.spec) == out[i].Address {
+			if r.hasGPU() && gpuOf(r.spec) == out[i].Address {
 				out[i].InUse = r.id
 			}
 		}
@@ -242,10 +242,13 @@ func (n *Node) gpusLocked() []proto.PassthroughGPU {
 	return out
 }
 
+// hasGPU (Node.mu held): the GPU of r's spec, if any, is taken.
+func (r *vmRec) hasGPU() bool { return r.gpuHeld || active(r.status.State) }
+
 // sharersLocked (n.mu held) counts the VMs that share the GPU at addr.
 func (n *Node) sharersLocked(addr string) (k int) {
 	for _, r := range n.vms {
-		if active(r.status.State) && r.spec.SharedGPU != "" && r.spec.GPUCard == addr {
+		if r.hasGPU() && r.spec.SharedGPU != "" && r.spec.GPUCard == addr {
 			k++
 		}
 	}
