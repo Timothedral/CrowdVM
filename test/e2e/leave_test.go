@@ -17,12 +17,16 @@ func testLeave(t *testing.T, c *cluster) {
 		c.nodeCmd(t, n, 30*time.Second, "config", "set", "offer", v)
 	}
 	defer offer(n2, "full")
-	// Not pinned with --node: a pinned one could not move.
-	c.nodeCmd(t, n1, 30*time.Second, "config", "set", "paused", "true")
-	time.Sleep(time.Second)
-	id := c.newSandbox(t, "--fail-fast")
-	c.nodeCmd(t, n1, 30*time.Second, "config", "set", "paused", "false")
-	expect(t, c.nodeOf(t, id) == n2.id, "runs on %s", c.nodeOf(t, id))
+	onNode2 := func() string { // not pinned with --node: a pinned one could not move
+		t.Helper()
+		c.nodeCmd(t, n1, 30*time.Second, "config", "set", "paused", "true")
+		defer c.nodeCmd(t, n1, 30*time.Second, "config", "set", "paused", "false")
+		time.Sleep(time.Second)
+		id := c.newSandbox(t, "--fail-fast")
+		expect(t, c.nodeOf(t, id) == n2.id, "runs on %s", c.nodeOf(t, id))
+		return id
+	}
+	id := onNode2()
 	c.sh(t, id, "echo precious > /home/user/work; sync")
 	r := c.cli(t, "exec", id, "--detach", "--json=false", "sleep 3000")
 	pid := strings.TrimSpace(r.ok(t).out)
@@ -51,19 +55,22 @@ func testLeave(t *testing.T, c *cluster) {
 	r = c.execR(t, id, "true")
 	expect(t, !strings.Contains(r.err, "moved"), "said twice: %v", r)
 
-	// Now the other way, without a grace period.
+	c.deleteSandbox(t, id)
+
+	// Without a grace period. Node 2 again: node 1 has the lane's main sandbox.
 	offer(n2, "half")
 	waitFor(t, 30*time.Second, 200*time.Millisecond, "node 2 takes sandboxes again, with half its size", func() (bool, string) {
 		n := c.cli(t, "nodes", "info", n2.id).ok(t).last()
 		return get(n, "node.disabled") == false && get(n, "node.capacity.vcpu") == 4.0, gets(n, "node.capacity.vcpu")
 	})
+	id = onNode2()
+	c.sh(t, id, "echo precious > /home/user/work; sync")
 	t0 = time.Now()
-	offer(n1, "off")
-	defer offer(n1, "full")
-	waitFor(t, 2*time.Minute, 200*time.Millisecond, "node 1 is free", func() (bool, string) { return qemuPID(id) == 0 || c.nodeOf(t, id) == n2.id, "" })
+	offer(n2, "off")
+	waitFor(t, 2*time.Minute, 200*time.Millisecond, "node 2 is free", func() (bool, string) { return qemuPID(id) == 0 || c.nodeOf(t, id) == n1.id, "" })
 	t.Logf("off now: the machine was free after %s", time.Since(t0).Round(100*time.Millisecond))
-	waitFor(t, 3*time.Minute, time.Second, "moved back to node 2", func() (bool, string) {
-		return c.nodeOf(t, id) == n2.id && c.state(t, id) == "ready", c.state(t, id)
+	waitFor(t, 3*time.Minute, time.Second, "moved to node 1", func() (bool, string) {
+		return c.nodeOf(t, id) == n1.id && c.state(t, id) == "ready", c.state(t, id)
 	})
 	expect(t, strings.Contains(c.sh(t, id, "cat /home/user/work"), "precious"), "the file is gone")
 	c.deleteSandbox(t, id)
