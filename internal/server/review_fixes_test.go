@@ -78,33 +78,92 @@ func TestRefusedStopKeepsSandboxUsable(t *testing.T) {
 	}
 }
 
-// LIFE-040: an unresponsive sandbox pauses billing and notifies its owner.
+// degrade lets the guest of sandbox id stop answering. The boot's own "guest
+// ready" event can arrive after a heartbeat already made the sandbox ready:
+// report "not answering" until it sticks.
+func degrade(env *servertest.Env, node *servertest.FakeNode, id string) (r *servertest.Resp) {
+	env.Eventually("degraded", func() bool {
+		node.SetVMState(id, proto.VMRunning, false, "")
+		time.Sleep(50 * time.Millisecond)
+		r = env.Do(env.AdminKey, "GET", "/api/v1/sandboxes/"+id, nil)
+		return r.Str("sandbox.health") == "degraded"
+	})
+	return r
+}
+
+// LIFE-040: an unresponsive sandbox pauses billing at once. One that answers
+// again within a minute is no news for its owner.
 func TestNotAnsweringPausesBilling(t *testing.T) {
 	env := servertest.New(t)
 	node := env.StartNode(servertest.NodeOptions{})
 	key := env.AdminKey
 	id := createSandbox(t, env, key, nil)
 	env.WaitState(key, id, "ready")
-	// The boot's own "guest ready" event can arrive after a heartbeat already
-	// made the sandbox ready: report "not answering" until it sticks.
-	var r *servertest.Resp
-	env.Eventually("degraded", func() bool {
-		node.SetVMState(id, proto.VMRunning, false, "")
-		time.Sleep(50 * time.Millisecond)
-		r = env.Do(key, "GET", "/api/v1/sandboxes/"+id, nil)
-		return r.Str("sandbox.health") == "degraded"
-	})
-	if r.Str("sandbox.billingPaused") != "not_answering" {
+	if r := degrade(env, node, id); r.Str("sandbox.billingPaused") != "not_answering" {
 		t.Fatalf("billing not paused: %s", r)
 	}
-	n := env.Do(key, "GET", "/api/v1/notices", nil)
-	if !strings.Contains(string(n.Body), "not_answering") {
-		t.Fatalf("no notice: %s", n)
-	}
+	env.S.Reap()
 	node.SetVMState(id, proto.VMRunning, true, "")
-	r = env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.health", 5*time.Second, "ok")
+	r := env.WaitFor(key, "/api/v1/sandboxes/"+id, "sandbox.health", 5*time.Second, "ok")
 	if r.Get("sandbox.billingPaused") != nil {
 		t.Fatalf("pause kept after recovery: %s", r)
+	}
+	env.S.Reap()
+	if n := noticeCount(t, env, id, "not_answering"); n != 0 {
+		t.Fatalf("%d notices about a short silence", n)
+	}
+}
+
+// The owner of a sandbox that stays silent is told once per silence.
+func TestLongSilenceMakesOneNotice(t *testing.T) {
+	defer server.SetSilentNotice(300 * time.Millisecond)()
+	env := servertest.New(t)
+	node := env.StartNode(servertest.NodeOptions{})
+	id := createSandbox(t, env, env.AdminKey, nil)
+	env.WaitState(env.AdminKey, id, "ready")
+	for silence := 1; silence <= 2; silence++ {
+		degrade(env, node, id)
+		env.Eventually("the notice", func() bool { return noticeCount(t, env, id, "not_answering") == silence })
+		time.Sleep(400 * time.Millisecond) // the server's own reaper runs meanwhile
+		env.S.Reap()
+		if n := noticeCount(t, env, id, "not_answering"); n != silence {
+			t.Fatalf("%d notices after %d silences", n, silence)
+		}
+		node.SetVMState(id, proto.VMRunning, true, "")
+		env.WaitFor(env.AdminKey, "/api/v1/sandboxes/"+id, "sandbox.health", 5*time.Second, "ok")
+	}
+	// Silent before the server restarted: it may have answered since, so its
+	// node gets the time to say so.
+	node.Disconnect()
+	env.WaitState(env.AdminKey, id, "error")
+	set(t, env, `UPDATE sandboxes SET state='ready', error=NULL, health='degraded', health_reason='guest_unreachable', degraded_since=? WHERE id=?`, time.Now().Add(-time.Hour).UnixMilli(), id)
+	env.S.Reap()
+	if err := node.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	env.WaitFor(env.AdminKey, "/api/v1/sandboxes/"+id, "sandbox.health", 5*time.Second, "ok")
+	if n := noticeCount(t, env, id, "not_answering"); n != 2 {
+		t.Fatalf("%d notices: one for a silence that nobody checked", n)
+	}
+}
+
+// After 3 days in error a sandbox is stopped. The notice suggests a resume only
+// when there is a snapshot, also one that this very stop took.
+func TestErrorHoldNoticeOffersResumeOnlyWithSnapshot(t *testing.T) {
+	for _, saved := range []bool{true, false} {
+		env := servertest.New(t)
+		env.StartNode(servertest.NodeOptions{HeartbeatInterval: time.Hour}) // a report would heal the sandbox
+		id := createSandbox(t, env, env.AdminKey, map[string]any{"snapshots": saved})
+		env.WaitState(env.AdminKey, id, "ready")
+		set(t, env, `UPDATE sandboxes SET state='error', error='boom', extra=json_set(extra,'$.errorSince',?) WHERE id=?`, time.Now().Add(-73*time.Hour).UnixMilli(), id)
+		env.WaitState(env.AdminKey, id, "archived")
+		var msg string
+		if err := env.S.DB.QueryRow(`SELECT message FROM notices WHERE sandbox_id=? AND kind='forced_stop'`, id).Scan(&msg); err != nil {
+			t.Fatal(err)
+		}
+		if has := head(env, id) != ""; has != saved || strings.Contains(msg, "crowdvm resume") != saved {
+			t.Fatalf("saved=%v, head %v: %s", saved, has, msg)
+		}
 	}
 }
 

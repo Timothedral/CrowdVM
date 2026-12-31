@@ -22,6 +22,8 @@ import (
 
 const errorHold = 3 * 24 * time.Hour
 
+const errorHoldExpired = "error_hold_expired" // stopReason
+
 func init() {
 	RegisterFeature("lifecycle_holds", func(s *Server) error {
 		s.Bus.Subscribe(func(e Event) {
@@ -83,6 +85,22 @@ func (s *Server) awaitsNode(sb *Sandbox) bool {
 	return c == nil || time.Since(c.connectedAt) < nodeBackGrace
 }
 
+// errorHoldEnded tells the owner of sandbox id that it was stopped. Only at the
+// end of that stop: it may have saved the disk, and only then is there something
+// to resume.
+func (s *Server) errorHoldEnded(id string) {
+	sb, err := s.SandboxByID(id)
+	if err != nil {
+		return
+	}
+	next := "It has no snapshot, so there is nothing to resume. Delete it with crowdvm delete " + id + "."
+	if sb.HeadSnapshotID != "" {
+		next = "Resume it with crowdvm resume " + id + "."
+	}
+	s.notifySandbox(sb, "forced_stop", "error", errorHold, "Sandbox stopped after 3 days in error",
+		"The sandbox "+sb.Name+" was in error for 3 days and was stopped. "+next)
+}
+
 // reapHolds runs from the reaper.
 func (s *Server) reapHolds() {
 	s.expireSaves()
@@ -111,9 +129,7 @@ func (s *Server) reapHolds() {
 				continue // its node is away, or just back and about to report it
 			}
 			if h.since < endAt {
-				s.notifySandbox(sb, "forced_stop", "error", errorHold, "Sandbox stopped after 3 days in error",
-					"The sandbox "+sb.Name+" was in error for 3 days and was stopped. Resume it with crowdvm resume "+sb.ID+".")
-				_, _ = s.requestStop(sb, false, "error_hold_expired") // saves the disk of a failed machine
+				_, _ = s.requestStop(sb, false, errorHoldExpired) // saves the disk of a failed machine
 				continue
 			}
 			s.notifySandbox(sb, "forced_stop_warning", "warning", errorHold, "Sandbox will be stopped in 1 day",

@@ -923,9 +923,9 @@ func (s *Server) reconcileVM(nodeID string, st proto.VMStatus, fromEvent bool) {
 			case sb.Usable() && fromEvent && sb.Health != "degraded":
 				driveMu.Lock()
 				defer driveMu.Unlock()
-				if cur, done := s.transition(sb.ID, usableStates, sb.State, map[string]any{"health": "degraded", "health_reason": "guest_unreachable", "degraded_since": now},
+				if _, done := s.transition(sb.ID, usableStates, sb.State, map[string]any{"health": "degraded", "health_reason": "guest_unreachable", "degraded_since": now},
 					Event{Type: EvSandboxDegraded, Reason: "guest_unreachable"}); done {
-					s.notAnswering(cur) // LIFE-040: billing pauses, owner notified
+					s.pauseBilling(sb.ID, pauseNotAnswering) // LIFE-040; reapSilent tells the owner
 				}
 			}
 		}
@@ -1691,6 +1691,9 @@ func (s *Server) finishStop(sb *Sandbox, op *stopOp, snapID string, forced bool)
 	delete(s.activity, sb.ID)
 	s.activityMu.Unlock()
 	_ = s.SetSandboxExtra(sb.ID, "billingPaused", nil)
+	if sb.Extra["stopReason"] == errorHoldExpired {
+		s.errorHoldEnded(sb.ID)
+	}
 	s.transition(sb.ID, []string{api.StateArchiving}, api.StateArchived,
 		map[string]any{"stopped_at": now, "agent_state": "", "health": "ok", "health_reason": nil, "degraded_since": nil, "error": nil},
 		Event{Type: EvSandboxArchived})
@@ -1797,6 +1800,7 @@ AND ((s.state='archiving' AND st.status IN ('failing','pending','completed')) OR
 	s.markUnconnected()
 	s.rebuildLost()
 	s.reapHolds()
+	s.reapSilent()
 	// Boot timeout (boots waiting for capacity have their own deadline).
 	rows, err = s.DB.Query(`SELECT id FROM sandboxes WHERE deleted_at IS NULL AND node_id IS NOT NULL AND state IN ('provisioning','provisioned','cloning') AND updated_at<? AND COALESCE(health_reason,'')<>?`, now-int64(20*time.Minute/time.Millisecond), proto.PausedDiskFull)
 	if err == nil {

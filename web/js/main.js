@@ -1,5 +1,5 @@
 // App shell: session, routing, sidebar, keyboard shortcuts.
-import { h, icon, btn, initials, num } from './dom.js';
+import { h, icon, btn, initials, num, plural } from './dom.js';
 import { api, auth, setUnauthorizedHandler, setOrgScope } from './api.js';
 import { openMenu, modal, toastErr, toast, brand, empty, errorBox } from './ui.js';
 
@@ -146,15 +146,25 @@ function drawNotices() {
     out.push(h('div.notice.err', icon('alert'), h('div', h('b', 'This account is closed. '), 'Sandboxes are stopped and changes are refused.',
       me.purgeAt ? ` Its data is deleted on ${new Date(me.purgeAt).toLocaleDateString()}. ` : ' ', h('a', { href: '/account' }, 'Reopen it'))));
   }
-  const shown = session.notices.slice(0, 3);
-  for (const n of shown) {
-    const lv = { error: 'err', warning: 'warn' }[n.level];
-    out.push(h('div.notice', { class: lv || '' }, icon(lv ? 'alert' : 'info'),
-      h('div.grow', n.title ? h('b', n.title, '. ') : null, n.message, n.sandboxId ? [' ', h('a', { href: `/sandboxes/${n.sandboxId}` }, 'Open sandbox')] : null),
-      btn('', { kind: 'ghost', size: 'sm', ico: 'x', title: 'Dismiss', onClick: () => dismiss(n.id) })));
+  const text = (n) => [n.message, n.sandboxId ? [' ', h('a', { href: `/sandboxes/${n.sandboxId}` }, 'Open sandbox')] : null];
+  const groups = new Map(); // notices that say the same are one
+  for (const n of session.notices) {
+    const key = `${n.kind} ${n.title}`;
+    groups.set(key, [...(groups.get(key) || []), n]);
   }
-  if (session.notices.length > shown.length) {
-    out.push(h('div.row.end.small', h('span.muted', `${session.notices.length - shown.length} more notices`), btn('Dismiss all', { kind: 'ghost', size: 'sm', onClick: () => dismiss() })));
+  const open = [...shell.notices.querySelectorAll('details[open]')].map((d) => d.dataset.key);
+  const shown = [...groups].slice(0, 3);
+  for (const [key, ns] of shown) {
+    const n = ns[0], lv = { error: 'err', warning: 'warn' }[n.level];
+    out.push(h('div.notice', { class: lv || '' }, icon(lv ? 'alert' : 'info'),
+      ns.length > 1
+        ? h('details.more.grow', { 'data-key': key, open: open.includes(key) }, h('summary', icon('chevron', 'sm'), `${n.title || n.kind} (${ns.length})`), h('div.stack', ns.map((x) => h('div', text(x)))))
+        : h('div.grow', n.title ? h('b', n.title, '. ') : null, text(n)),
+      btn('', { kind: 'ghost', size: 'sm', ico: 'x', title: ns.length > 1 ? `Dismiss these ${ns.length}` : 'Dismiss', onClick: () => dismiss(ns.map((x) => x.id)) })));
+  }
+  const rest = session.notices.length - shown.reduce((sum, [, ns]) => sum + ns.length, 0);
+  if (rest) {
+    out.push(h('div.row.end.small', h('span.muted', plural(rest, 'more notice')), btn('Dismiss all', { kind: 'ghost', size: 'sm', onClick: () => dismiss() })));
   }
   if (enforced && bal != null && bal < 2 && !session.notices.some((n) => /credit|grace|balance|billing/.test(n.kind))) {
     out.push(h('div.notice', { class: bal <= 0 ? 'err' : 'warn' }, icon('alert'), h('div',
@@ -164,12 +174,13 @@ function drawNotices() {
   shell.notices.replaceChildren(...out);
 }
 
-async function dismiss(id) {
+async function dismiss(ids) {
   try {
-    await api.post(id ? `/notices/${encodeURIComponent(id)}/dismiss` : '/notices/dismiss-all', {});
-    session.notices = id ? session.notices.filter((n) => n.id !== id) : [];
+    if (ids) await Promise.all(ids.map((id) => api.post(`/notices/${encodeURIComponent(id)}/dismiss`, {})));
+    else await api.post('/notices/dismiss-all', {});
+    session.notices = ids ? session.notices.filter((n) => !ids.includes(n.id)) : [];
     drawNotices();
-  } catch (e) { toastErr(e); }
+  } catch (e) { toastErr(e); refreshShell(); }
 }
 
 function drawSidebar() {
@@ -328,4 +339,6 @@ function showShortcuts() {
 // ---------------- boot ----------------
 await loadSession();
 render();
-if (session.me) setInterval(() => { if (!document.hidden && shell) refreshShell(); }, 30000);
+const refresh = () => { if (!document.hidden && shell) refreshShell(); };
+setInterval(refresh, 30000);
+addEventListener('focus', refresh); // at once: another tab may have dismissed a notice

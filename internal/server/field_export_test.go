@@ -67,6 +67,14 @@ func SetNodeBackGrace(d time.Duration) func() {
 	return func() { nodeBackGrace = old }
 }
 
+// SetSilentNotice sets silentNotice and returns the restore function (tests;
+// call before servertest.New).
+func SetSilentNotice(d time.Duration) func() {
+	old := silentNotice
+	silentNotice = d
+	return func() { silentNotice = old }
+}
+
 // HoldPlacement keeps every placement waiting until release.
 func (s *Server) HoldPlacement() (release func()) {
 	s.schedMu.Lock()

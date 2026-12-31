@@ -133,8 +133,8 @@ Server side of these contracts (`internal/server/lifecycle_*.go`, `feat_history.
   `ready`, the stop stays `failing` (retried with backoff, forced after 3
   days) and the meter pauses (`extra.billingPaused = stop_refused`, shown as
   `billingPaused`). A guest that stops answering (`guest_unreachable`) pauses
-  the meter too (`not_answering`) until it answers. `openRun` never meters a
-  paused sandbox.
+  the meter too (`not_answering`) until it answers; its owner gets a notice
+  only after a minute of silence. `openRun` never meters a paused sandbox.
 * **Deletion operations** (`deletion_ops.go`) complete only when the node
   confirmed the VM is removed and every snapshot copy (server blob, node
   caches) is purged or still needed; offline nodes keep them `retrying`.

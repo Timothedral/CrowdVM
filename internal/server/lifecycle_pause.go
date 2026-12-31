@@ -15,7 +15,7 @@ package server
 //     too when its machine still answers.
 //   - A sandbox whose guest stops answering (degraded, guest_unreachable) is
 //     not metered until it answers again (not_answering); its owner gets a
-//     notice.
+//     notice when that takes longer than silentNotice.
 
 import (
 	"context"
@@ -235,12 +235,33 @@ func (s *Server) serverDriveFull() {
 	}
 }
 
-// notAnswering pauses billing for a sandbox whose guest stopped answering
-// and tells its owner.
-func (s *Server) notAnswering(sb *Sandbox) {
-	s.pauseBilling(sb.ID, pauseNotAnswering)
-	s.notifySandbox(sb, "not_answering", "warning", 6*time.Hour, "Sandbox does not answer",
-		"The sandbox "+sb.Name+" does not answer. Billing is paused while it does not answer, and its disk stays on the machine. "+
-			"Wait a few minutes: it reconnects by itself when it answers again. Otherwise run crowdvm recover "+sb.ID+
-			" (restarts the machine, keeps the disk), and only if that does not help crowdvm resume "+sb.ID+" (comes back from the last snapshot).")
+// silentNotice: how long a sandbox does not answer before its owner is told.
+// Most answer again within seconds.
+var silentNotice = time.Minute
+
+// reapSilent tells the owners of sandboxes that stay silent, once per silence.
+// Runs from the reaper.
+func (s *Server) reapSilent() {
+	driveMu.Lock() // none recovers meanwhile
+	defer driveMu.Unlock()
+	for _, id := range s.walletIDs(`SELECT id FROM sandboxes WHERE deleted_at IS NULL AND state IN ('ready','idle','running') AND health_reason='guest_unreachable' AND degraded_since<?`,
+		store.Now()-silentNotice.Milliseconds()) {
+		sb, err := s.SandboxByID(id)
+		if err != nil || sb.DegradedSince == nil {
+			continue
+		}
+		// Without its node nobody knows: it may answer again since before a
+		// restart of the server.
+		if c := s.nodes.get(sb.NodeID); c == nil || time.Since(c.connectedAt) < silentNotice {
+			continue
+		}
+		last := ""
+		if sb.HeadSnapshotID != "" {
+			last = ", and only if that does not help crowdvm resume " + sb.ID + " (comes back from the last snapshot)"
+		}
+		s.notifySandbox(sb, "not_answering", "warning", time.Since(*sb.DegradedSince), "Sandbox does not answer",
+			"The sandbox "+sb.Name+" does not answer. Billing is paused while it does not answer, and its disk stays on the machine. "+
+				"Wait a few minutes: it reconnects by itself when it answers again. Otherwise run crowdvm recover "+sb.ID+
+				" (restarts the machine, keeps the disk)"+last+".")
+	}
 }

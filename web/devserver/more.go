@@ -15,6 +15,10 @@ import (
 func moreRoutes(mux *http.ServeMux) {
 	notices := []M{{"id": "ntc_demo1", "kind": "credits_low", "level": "warning", "title": "Credits are low",
 		"message": "Your wallet covers about 3 more hours of a default sandbox.", "createdAt": ts(ago(2 * time.Hour)), "dismissedAt": nil}}
+	for _, name := range []string{"build-1", "build-2", "build-3"} { // shown as one
+		notices = append(notices, M{"id": "ntc_" + name, "kind": "forced_stop", "level": "error", "title": "Sandbox stopped after 3 days in error",
+			"message": "The sandbox " + name + " was in error for 3 days and was stopped.", "createdAt": ts(ago(5 * time.Hour)), "dismissedAt": nil})
+	}
 	if emptyAcct {
 		notices = nil
 	}
