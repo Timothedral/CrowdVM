@@ -613,7 +613,7 @@ func (c *Config) Set(key, val string) error {
 	case "net.deny":
 		c.Net.Deny, err = parseCIDRList(val)
 	case "gpu.passthrough":
-		c.GPU.Passthrough, err = parsePCIList(val)
+		c.GPU.Passthrough, err = ParsePCIList(val)
 	case "gpu.virgl":
 		switch v := strings.TrimSpace(val); {
 		case v == "" || v == "off" || v == "false":

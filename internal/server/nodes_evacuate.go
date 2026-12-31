@@ -130,7 +130,7 @@ func (s *Server) handleEvacuateNode(c *Ctx) error {
 	return c.OK(200, "node.evacuating", map[string]any{"node": s.nodeJSON(n, true)})
 }
 
-var errStays = errors.New("the evacuation is over")
+var errStays = errors.New("the sandbox can stay")
 
 var errOffOnMachine = Err(409, "node_off", "The owner turned sharing off. To share again, run `crowdvm-node config set offer full` on the machine itself.")
 
@@ -199,17 +199,25 @@ func (s *Server) noticeSandbox(c *Ctx, sb *Sandbox) {
 		c.W.Header().Set(compat.NoticeHeader, compat.Notice{Kind: compat.NoticeMoving, ID: sb.ID, At: *at, Lost: !sb.SnapshotsEnabled, Pinned: sb.Placement.Node != ""}.String())
 		return
 	}
+	if n := s.gpuNotice(sb); n != nil {
+		c.W.Header().Set(compat.NoticeHeader, n.String())
+		return
+	}
 	// Told once, to whoever next deals with commands: those from before are gone.
-	ms, _ := sb.Extra["movedAt"].(float64)
+	key := "movedAt"
+	if sb.Extra[key] == nil {
+		key = "gpuMovedAt"
+	}
+	ms, _ := sb.Extra[key].(float64)
 	if ms == 0 || !sb.Usable() || !strings.HasPrefix(c.R.URL.Path, "/api/v1/sandboxes/"+sb.ID+"/commands") {
 		return
 	}
-	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_remove(extra,'$.movedAt') WHERE id=? AND json_extract(extra,'$.movedAt')=?`, sb.ID, int64(ms))
+	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_remove(extra,'$.`+key+`') WHERE id=? AND json_extract(extra,'$.`+key+`')=?`, sb.ID, int64(ms))
 	if err != nil {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
-		c.W.Header().Set(compat.NoticeHeader, compat.Notice{Kind: compat.NoticeMoved, ID: sb.ID, At: store.Time(int64(ms))}.String())
+		c.W.Header().Set(compat.NoticeHeader, compat.Notice{Kind: compat.NoticeMoved, ID: sb.ID, At: store.Time(int64(ms)), GPU: key == "gpuMovedAt"}.String())
 	}
 }
 

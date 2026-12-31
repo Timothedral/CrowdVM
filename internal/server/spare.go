@@ -81,7 +81,7 @@ func (s *Server) spareRoom(n *Node, req schedReq, ll *liveLoad) (vcpu int, why s
 const spareHint = " If you can start over, retry now with --spare (API: \"spare\": true) to use idle CPU time. CrowdVM erases a spare sandbox when an ordinary one needs room."
 
 // sharedGPUHint: a request for a GPU of its own has no room, a shared one is free.
-const sharedGPUHint = " To render only (Vulkan or OpenGL, no CUDA), retry now with --shared-gpu and without --node (API: \"placement\": {\"sharedGpu\": \"vulkan\"})."
+const sharedGPUHint = " To render only (Vulkan or OpenGL, no CUDA), retry now with --gpu and without --node (API: \"placement\": {\"sharedGpu\": \"vulkan\"})."
 
 // fitsSharedGPU: req asks for a GPU of its own, has no room and would start now
 // on a shared one, on any node.
@@ -141,7 +141,7 @@ func (s *Server) sparesFit(n *Node, used proto.Usage, sz api.SizeSpec, ll *liveL
 // first, then those that wait for tasks, else the newest: they lose least. For
 // another spare sandbox only those that wait for tasks end.
 func (s *Server) endSpareFor(sbID string, req schedReq) bool {
-	req.Rekey = s.needsRekey(sbID)
+	req.ID, req.Rekey = sbID, s.needsRekey(sbID)
 	const (
 		ending = iota
 		unused

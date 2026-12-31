@@ -1160,7 +1160,7 @@ func (s *Server) nodeJSON(n *Node, detail bool) map[string]any {
 		"free": proto.Capacity{VCPU: max(now.VCPU-reserved.VCPU, 0), MemoryMiB: max(now.MemoryMiB-reserved.MemoryMiB, 0),
 			DiskGiB: max(now.DiskGiB-reserved.DiskGiB, 0), MaxSandboxes: max(now.MaxSandboxes-reserved.VMs, 0)},
 		"tier": n.Info.Bench.Tier, "score": n.Info.Bench.Score, "categories": n.Info.Bench.Categories,
-		"gpus": len(n.Info.GPUs), "sharedGpu": n.Info.SharedGPU, "nested": n.Info.Bench.Virtualization.Nested, "accel": n.Info.Bench.Virtualization.Accel,
+		"gpus": len(n.Info.GPUs), "sharedGpu": n.Info.SharedGPU, "gpuCards": s.gpusJSON(n), "nested": n.Info.Bench.Virtualization.Nested, "accel": n.Info.Bench.Virtualization.Accel,
 		"directHost": nz(n.Info.DirectHost), "images": n.Info.Images,
 		"createdAt": ts(n.CreatedAt), "lastSeenAt": nil, "connectedAt": nil, "sandboxes": reserved.VMs,
 		"info": info, "owner": nil, "paused": n.Info.Paused, "pauseReason": nil, "evacuation": nil,

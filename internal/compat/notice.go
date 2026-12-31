@@ -7,12 +7,15 @@ import (
 
 // NoticeHeader is set on the answers about one sandbox when its machine is
 // being taken back: "moving; id=<sandbox>; at=<RFC 3339>[; lost | ; pinned]" or
-// "moved; id=<sandbox>; at=<RFC 3339>".
+// "moved; id=<sandbox>; at=<RFC 3339>". "; gpu": only its GPU is needed, whole,
+// for another sandbox. "wanted; id=<sandbox>; at=<RFC 3339>": others wait for the
+// whole GPU it has since then.
 const NoticeHeader = "X-Crowdvm-Notice"
 
 const (
 	NoticeMoving = "moving"
 	NoticeMoved  = "moved"
+	NoticeWanted = "wanted" // others wait for its whole GPU since At
 )
 
 // Notice is what NoticeHeader says.
@@ -23,6 +26,7 @@ type Notice struct {
 	// Moving: it keeps no snapshots, so it is erased instead; or it is pinned
 	// to its node, so it stays stopped.
 	Lost, Pinned bool
+	GPU          bool // moving or moved for a sandbox that needs its GPU whole
 }
 
 func (n Notice) String() string {
@@ -31,6 +35,9 @@ func (n Notice) String() string {
 		s += "; lost"
 	} else if n.Pinned {
 		s += "; pinned"
+	}
+	if n.GPU {
+		s += "; gpu"
 	}
 	return s
 }
@@ -49,7 +56,9 @@ func ParseNotice(v string) (n Notice, ok bool) {
 			n.Lost = true
 		} else if f == "pinned" {
 			n.Pinned = true
+		} else if f == "gpu" {
+			n.GPU = true
 		}
 	}
-	return n, (n.Kind == NoticeMoving || n.Kind == NoticeMoved) && !n.At.IsZero()
+	return n, (n.Kind == NoticeMoving || n.Kind == NoticeMoved || n.Kind == NoticeWanted) && !n.At.IsZero()
 }

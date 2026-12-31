@@ -360,7 +360,7 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 	if sb.starting() && isSecuring(sb) {
 		m["securing"] = true // removing a previous owner's credentials before ready
 	}
-	waitingJSON(sb, m)
+	s.waitingJSON(sb, m)
 	if sharesCPU(sb) && sb.NodeID != "" {
 		m["sharedCpu"] = true
 	}
@@ -369,6 +369,12 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 	}
 	if at := s.moveAt(sb); at != nil {
 		m["moveAt"] = ts(*at)
+	}
+	if at := gpuMoveAt(sb); at != nil && sb.Usable() {
+		m["gpuMoveAt"] = ts(*at)
+	}
+	if since := s.gpuWanted(sb); since != nil {
+		m["gpuWantedSince"] = ts(*since)
 	}
 	if !sb.SnapshotsEnabled && sb.Extra["stopReason"] == "evacuated" && !sb.Usable() {
 		m["lostToOwner"] = true // it could not move

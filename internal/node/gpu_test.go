@@ -84,11 +84,11 @@ func TestGPUPassthroughChecks(t *testing.T) {
 }
 
 func TestPCIList(t *testing.T) {
-	got, err := parsePCIList("0B:00.0, 0000:0c:00.0 0b:00.0")
+	got, err := ParsePCIList("0B:00.0, 0000:0c:00.0 0b:00.0")
 	if err != nil || strings.Join(got, ",") != "0000:0b:00.0,0000:0c:00.0" {
 		t.Fatalf("%v %v", got, err)
 	}
-	if _, err := parsePCIList("0b:00"); err == nil {
+	if _, err := ParsePCIList("0b:00"); err == nil {
 		t.Fatal("bad address accepted")
 	}
 	var c Config

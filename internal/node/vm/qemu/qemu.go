@@ -95,6 +95,9 @@ type Options struct {
 	VirGL string
 	// ShareGPU: "" (on when it works), "off", or a /dev/dri/renderD* path.
 	ShareGPU string
+	// GPUCards: PCI addresses of GPUs that also go to single VMs. Only a VM with
+	// VMSpec.GPUCard shares one of them, and others must not hold them open.
+	GPUCards []string
 
 	// DiskCache ("none" | "writeback") and DiskAIO ("io_uring" | "native" |
 	// "threads") override how sandbox disks are opened (Linux only; see
@@ -395,7 +398,7 @@ func (d *Driver) start(spec proto.VMSpec, create func(*machine) error) error {
 	if len(spec.GPUDevices) > 0 && d.accel != "kvm" {
 		return fmt.Errorf("qemu: GPU passthrough needs KVM (accel is %s)", d.accel)
 	}
-	if _, err := d.gpuFor(spec.SharedGPU); err != nil {
+	if _, err := d.gpuFor(spec.SharedGPU, spec.GPUCard); err != nil {
 		return err
 	}
 	d.mu.Lock()
@@ -1358,6 +1361,12 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = sysProcAttr()
 	cmd.ExtraFiles = extra // fd 3 (QMP), fd 4 (NIC)
+	if share, _ := d.gpuFor(rec.Spec.SharedGPU, rec.Spec.GPUCard); share != nil {
+		if err := hideDevices(cmd, share.hide); err != nil {
+			logf.Close()
+			return err
+		}
+	}
 	switch {
 	case rec.Spec.Spare:
 		err = startIdle(cmd)
@@ -1556,7 +1565,7 @@ func (d *Driver) args(rec vmRecord, dir string, port int, netSock string, qmpArg
 		mem = 2048
 	}
 	display := "none"
-	share, err := d.gpuFor(rec.Spec.SharedGPU)
+	share, err := d.gpuFor(rec.Spec.SharedGPU, rec.Spec.GPUCard)
 	if err != nil {
 		return nil, err
 	}

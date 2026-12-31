@@ -22,7 +22,7 @@ var errMoves = errors.New("the sandbox moves to another machine")
 var errTakenBack = errors.New("the owner took the machine back and your command stopped. Run the same command again")
 
 // onNotice says once per command, on stderr and also with --json, that the
-// sandbox's machine is taken back. Agents read the output of what they run;
+// sandbox's machine is taken back or its GPU is needed. Agents read the output of what they run;
 // they never looked at `crowdvm notices`.
 func (a *App) onNotice(n compat.Notice) {
 	a.noticeMu.Lock()
@@ -41,13 +41,24 @@ func (a *App) moves() bool {
 }
 
 func noticeText(n compat.Notice, now time.Time) string {
-	if n.Kind == compat.NoticeMoved {
+	switch {
+	case n.Kind == compat.NoticeWanted:
+		return fmt.Sprintf("crowdvm: Another sandbox has waited since %s for the whole GPU that %s holds. Nobody else can use this GPU until you delete the sandbox. Delete it as soon as you are done: crowdvm rm %s. To render only, use --gpu.",
+			n.At.Local().Format("15:04"), n.ID, n.ID)
+	case n.Kind == compat.NoticeMoved && n.GPU:
+		return fmt.Sprintf("crowdvm: Sandbox %s moved to another shared GPU at %s because another sandbox needed the whole one. Your files are safe. All processes ended. Restart any jobs you still need.",
+			n.ID, n.At.Local().Format("15:04"))
+	case n.Kind == compat.NoticeMoved:
 		return fmt.Sprintf("crowdvm: Sandbox %s moved to another machine at %s because the owner took the old machine back. Your files are safe. All processes ended. Restart any jobs you still need.",
 			n.ID, n.At.Local().Format("15:04"))
 	}
 	when := "now"
 	if left := n.At.Sub(now); left > 0 {
 		when = fmt.Sprintf("at %s (in %s)", n.At.Local().Format("15:04"), shortDur(left.Round(time.Second)))
+	}
+	if n.GPU {
+		return fmt.Sprintf("crowdvm: WARNING: Sandbox %s stops %s because another sandbox needs its GPU whole. It starts again on another shared GPU as soon as one has room. Files stay. All processes end. "+
+			"Finish or save your work before that.", n.ID, when)
 	}
 	if n.Lost {
 		return fmt.Sprintf("crowdvm: WARNING: Sandbox %s will be ERASED %s when the owner takes the machine back. Snapshots are off. All files and processes will be lost. Copy out what you need now. Start long jobs in a new sandbox.", n.ID, when)

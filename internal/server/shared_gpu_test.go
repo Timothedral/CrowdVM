@@ -49,7 +49,7 @@ func TestSharedGPUPlacement(t *testing.T) {
 	if r := create(map[string]any{"gpu": true}); r.Status != 202 {
 		t.Fatalf("own gpu: %s", r)
 	}
-	if r := create(map[string]any{"gpu": true, "node": "own"}); r.Status != 503 || r.Get("error.details.fitsSharedGpu") != true || !strings.Contains(r.String(), "--shared-gpu and without --node") {
+	if r := create(map[string]any{"gpu": true, "node": "own"}); r.Status != 503 || r.Get("error.details.fitsSharedGpu") != true || !strings.Contains(r.String(), "--gpu and without --node") {
 		t.Errorf("no hint at a shared gpu: %s", r)
 	}
 }

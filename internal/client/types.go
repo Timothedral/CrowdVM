@@ -98,6 +98,13 @@ type Sandbox struct {
 	WaitingSince       string `json:"waitingSince,omitempty"`
 	WaitDeadline       string `json:"waitDeadline,omitempty"`
 	StatusMessage      string `json:"statusMessage,omitempty"`
+	// GPUQueuePlace (CrowdVM): its place in line for a whole GPU, from 1.
+	GPUQueuePlace int `json:"gpuQueuePlace,omitempty"`
+	// GPUWantedSince (CrowdVM): others wait since then for the whole GPU it has.
+	GPUWantedSince string `json:"gpuWantedSince,omitempty"`
+	// GPUMoveAt (CrowdVM): its shared GPU is needed whole; it stops then and
+	// starts again on another one.
+	GPUMoveAt string `json:"gpuMoveAt,omitempty"`
 	// SpareEnded (CrowdVM): the server ended this spare sandbox because its
 	// machine was needed.
 	SpareEnded bool `json:"spareEnded,omitempty"`

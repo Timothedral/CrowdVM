@@ -106,6 +106,9 @@ type Node struct {
 	lazy   *lazyProxy
 
 	gpus []proto.PassthroughGPU // validated passthrough GPUs (gpu.go), guarded by mu
+	// gpuSwitch moves them between VFIO and this machine's driver; nil: they stay
+	// with VFIO. Set before the node runs, its fields are guarded by mu.
+	gpuSwitch *gpuSwitch
 
 	diskMu    sync.Mutex // Disk() cache (disk.go)
 	disk      DiskState
@@ -330,6 +333,9 @@ func (n *Node) Run(ctx context.Context) error {
 		return err // the owner asked for passthrough that cannot work: say so, do not start
 	}
 	n.adoptVMs()
+	if n.gpuSwitch != nil {
+		go n.gpuLoop(ctx)
+	}
 	removePartFiles(n.cfg.DataDir) // a node stopped mid-download or mid-test leaves these behind
 	n.Disk()                       // measured here, then in roomLoop, off the heartbeat path
 	go n.roomLoop(ctx)

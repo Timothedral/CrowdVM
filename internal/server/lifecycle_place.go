@@ -136,7 +136,11 @@ func (s *Server) queueBootFrom(id, node string, pb pendingBoot) bool {
 		pb.Since = now
 	}
 	if pb.Deadline == 0 {
-		pb.Deadline = now + s.Cfg.CapacityWait.Milliseconds()
+		wait := s.Cfg.CapacityWait
+		if whole := false; s.DB.QueryRow(`SELECT COALESCE(json_extract(placement,'$.gpu'),0) FROM sandboxes WHERE id=?`, id).Scan(&whole) == nil && whole {
+			wait = max(wait, GPUWait)
+		}
+		pb.Deadline = now + wait.Milliseconds()
 	}
 	if pb.State == "" || pb.State == api.StateProvisioned { // only a machine makes it provisioned, and nothing places it then
 		pb.State = api.StateProvisioning
@@ -181,7 +185,7 @@ func (s *Server) tryPlace(id string) bool {
 	if pb.Reason == "evacuated" && s.evacuation(exclude) == nil {
 		exclude = "" // the evacuation is over: its node may take it again (bugs-r13-opus 10)
 	}
-	req := schedReq{Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(chainFrom), ImageID: sb.ImageID, Exclude: exclude, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
+	req := schedReq{Since: pb.Since, Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(chainFrom), ImageID: sb.ImageID, Exclude: exclude, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
 	req.Resume, req.Refused, req.Tried, req.Waiting = pb.Kind == proto.BootResume, pb.Refused, pb.Tried, true
 	var placeErr error
 	if pb.Prefer != "" {
@@ -223,6 +227,9 @@ func (s *Server) tryPlace(id string) bool {
 			s.endSpareFor(id, req)
 		}
 		return false
+	}
+	if sb.ArchiveAfter != nil { // its time starts with it, not with the wait
+		_ = s.updateSandbox(id, map[string]any{"archive_after": ttlDeadline(sb)})
 	}
 	_ = s.SetSandboxExtra(id, "bootParent", pb.Parent) // keeps the layer from the GC until boot does
 	_ = s.SetSandboxExtra(id, "pendingBoot", nil)
@@ -335,7 +342,7 @@ func (s *Server) placeWaiting() {
 var layerWaits sync.Map
 
 // waitingJSON adds the capacity or upload wait to the sandbox object.
-func waitingJSON(sb *Sandbox, m map[string]any) {
+func (s *Server) waitingJSON(sb *Sandbox, m map[string]any) {
 	if pb := pendingBootOf(sb); pb != nil && sb.starting() && sb.NodeID == "" {
 		m["waitingForCapacity"] = true
 		m["waitingSince"] = tsMs(pb.Since)
@@ -349,7 +356,9 @@ func waitingJSON(sb *Sandbox, m map[string]any) {
 		}
 	}
 	if m["waitingForCapacity"] == true && sb.Placement.GPU {
-		m["statusMessage"] = m["statusMessage"].(string) + " To render only (Vulkan or OpenGL, no CUDA), a shared GPU is enough: --shared-gpu."
+		place := s.gpuPlace(sb)
+		m["gpuQueuePlace"] = place
+		m["statusMessage"] = fmt.Sprintf("Waiting in line for a whole GPU, place %d. It starts by itself. Without CUDA or exact benchmarks a shared GPU is enough and usually free now: delete this one and use --gpu.", place)
 	}
 	if v, ok := layerWaits.Load(sb.ID); ok && sb.starting() {
 		m["waitingForSnapshot"] = v

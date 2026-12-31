@@ -24,6 +24,7 @@ import (
 type gpuShare struct {
 	node   string // DRM render node (Linux)
 	vulkan bool
+	hide   []string // device files of other GPUs, see hideDevices
 }
 
 // SharedGPU: the GPU sandboxes may share (proto.NodeInfo.SharedGPU), nil if none.
@@ -45,11 +46,33 @@ func (d *Driver) sharedGPU() *gpuShare {
 	return d.gpu.Load()
 }
 
-// gpuFor returns the shared GPU for a sandbox that asked for mode want ("" none).
-// It never gives less than asked, also on a reboot after the GPU changed.
-func (d *Driver) gpuFor(want string) (*gpuShare, error) {
+// CardShare is what sandboxes get from the GPU at PCI address addr when they
+// share it. It must be in this machine's driver.
+func (d *Driver) CardShare(ctx context.Context, addr string) (*proto.SharedGPU, error) {
+	node, err := renderNode(addr)
+	if err != nil {
+		return nil, err
+	}
+	g, err := findShare(ctx, d.qemu, []string{node}, true)
+	if err != nil {
+		return nil, err
+	}
+	return &proto.SharedGPU{Vulkan: g.vulkan}, nil
+}
+
+// gpuFor returns the shared GPU for a sandbox that asked for mode want ("" none),
+// on the GPU at address card if set. It never gives less than asked, also on a
+// reboot after the GPU changed.
+func (d *Driver) gpuFor(want, card string) (*gpuShare, error) {
 	if want == "" {
 		return nil, nil
+	}
+	if card != "" {
+		node, err := renderNode(card)
+		if err != nil {
+			return nil, fmt.Errorf("qemu: %w", err)
+		}
+		return &gpuShare{node: node, vulkan: want == "vulkan", hide: otherGPUs(node)}, nil
 	}
 	g := d.sharedGPU()
 	switch {
@@ -58,19 +81,23 @@ func (d *Driver) gpuFor(want string) (*gpuShare, error) {
 	case want == "vulkan" && !g.vulkan:
 		return nil, errors.New("qemu: this node shares its GPU for OpenGL only")
 	}
-	return &gpuShare{node: g.node, vulkan: want == "vulkan"}, nil
+	return &gpuShare{node: g.node, vulkan: want == "vulkan", hide: g.hide}, nil
 }
 
 // watchGPU looks for a GPU to share, twice more if there is none: at boot the
 // node can be up before the graphics driver.
 func (d *Driver) watchGPU(qemuBin, want string) {
+	if want == "off" {
+		close(d.gpuSeen)
+		return
+	}
 	for i, wait := range []time.Duration{0, time.Minute, 5 * time.Minute} {
 		select {
 		case <-d.ctx.Done():
 			return
 		case <-time.After(wait):
 		}
-		g, err := findShare(d.ctx, qemuBin, want)
+		g, err := findShare(d.ctx, qemuBin, d.shareNodes(want), len(d.opt.GPUCards) > 0)
 		if g != nil {
 			d.gpu.Store(g)
 			d.opt.Logf("qemu: sandboxes can share this machine's GPU (Vulkan: %v)", g.vulkan)
@@ -102,12 +129,23 @@ func (g *gpuShare) device() string {
 	return "virtio-gpu-gl-pci,venus=on,blob=on,hostmem=4G"
 }
 
-// findShare returns the GPU to share, or why there is none. It starts QEMU
-// with it once: only that shows that the driver works.
-func findShare(ctx context.Context, qemuBin, want string) (*gpuShare, error) {
-	if want == "off" {
-		return nil, nil
+// shareNodes lists the render nodes to share from (Linux): want, or all but those
+// of Options.GPUCards, which come and go.
+func (d *Driver) shareNodes(want string) []string {
+	if want != "" {
+		return []string{want}
 	}
+	nodes, _ := filepath.Glob("/dev/dri/renderD*")
+	slices.Sort(nodes)
+	return slices.DeleteFunc(nodes, func(n string) bool {
+		return slices.ContainsFunc(d.opt.GPUCards, func(a string) bool { c, err := renderNode(a); return err == nil && c == n })
+	})
+}
+
+// findShare returns the first GPU of nodes to share, or why there is none. It
+// starts QEMU with it once: only that shows that the driver works. alone: it must
+// not touch other GPUs.
+func findShare(ctx context.Context, qemuBin string, nodes []string, alone bool) (*gpuShare, error) {
 	if err := canShareGPU(); err != nil {
 		return nil, err
 	}
@@ -119,19 +157,20 @@ func findShare(ctx context.Context, qemuBin, want string) (*gpuShare, error) {
 		return nil, errors.New("this QEMU has no virtio-gpu-gl-pci")
 	}
 	if runtime.GOOS == "linux" {
-		nodes := []string{want}
-		if want == "" {
-			nodes, _ = filepath.Glob("/dev/dri/renderD*")
-			slices.Sort(nodes)
-		}
 		if len(nodes) == 0 {
 			return nil, errors.New("no GPU driver with a render node (/dev/dri/renderD*)")
 		}
 		g.node = nodes[0]
 		g.vulkan = strings.Contains(string(help), "venus=") && renderServer() && hostVulkan(g.node)
+		if alone {
+			g.hide = otherGPUs(g.node)
+		}
 	}
 	c := exec.CommandContext(ctx, qemuBin, "-nodefaults", "-no-user-config", "-machine", "q35", "-accel", "tcg", "-m", "64", "-S",
 		"-display", g.display(), "-device", "virtio-gpu-gl-pci", "-qmp", "stdio")
+	if err := hideDevices(c, g.hide); err != nil {
+		return nil, err
+	}
 	in, err := c.StdinPipe()
 	if err != nil {
 		return nil, err

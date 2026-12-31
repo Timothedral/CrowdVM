@@ -335,7 +335,7 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 		// (bugs-r13-opus 11).
 		spec, _ := api.SizeByName(sb.Size)
 		spec = diskSpec(sb, spec)
-		req := schedReq{Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(nf.parent), ImageID: sb.ImageID, Tried: o.Tried, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
+		req := schedReq{Since: o.Since, Size: spec, Placement: sb.Placement, Chain: s.snapshotChain(nf.parent), ImageID: sb.ImageID, Tried: o.Tried, Owners: s.ownersFor(sb.OwnerID, sb.OrgID), Encrypted: sb.Disk == "luks"}
 		if _, err := s.placeSandbox(id, state, req); err == nil {
 			if nf.parent != "" {
 				o.Parent, o.LiveFrom = nf.parent, "" // a fork's live snapshot is taken
@@ -374,6 +374,9 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 	}
 	pb := pendingBoot{Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: nf.parent, Cleanup: cleanup, State: state,
 		Reason: reason, Refused: refused, Deadline: deadline}
+	if sb.Placement.GPU {
+		pb.Since = o.Since // it keeps its place in line
+	}
 	if o.Kind == proto.BootResume || nf.offline { // a resume stays with the node that has its disk
 		pb.NotBefore = store.Now() + NodeFullBackoff.Milliseconds()
 	} else {
@@ -523,7 +526,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 		g.Files, g.SetupScript = sb.Files, sb.SetupScript
 	}
 	g.NoMonitoring = !sb.Monitoring
-	vs := proto.VMSpec{SandboxID: sb.ID, ImageID: sb.ImageID, ParentID: parent, Nested: sb.Nested, GPU: sb.Placement.GPU, SharedGPU: sb.Placement.SharedGPU, NoSnapshots: !sb.SnapshotsEnabled,
+	vs := proto.VMSpec{SandboxID: sb.ID, ImageID: sb.ImageID, ParentID: parent, Nested: sb.Nested, GPU: sb.Placement.GPU, SharedGPU: sb.Placement.SharedGPU, GPUCard: gpuCardOf(sb), NoSnapshots: !sb.SnapshotsEnabled,
 		Spare: sb.Placement.Spare, SharedCPU: sharesCPU(sb), Size: proto.Size{Name: spec.Name, VCPU: spec.VCPU, MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB}}
 	prep := &GuestPrep{Config: &g, Spec: &vs, Boot: o.Kind}
 	for _, h := range s.Hooks.PrepareGuest {
@@ -1182,6 +1185,9 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 			return nil, errStays
 		}
 	}
+	if reason == "gpu_needed" && (!sb.Usable() || gpuMoveAt(sb) == nil) {
+		return nil, errStays // stopped, or moved already, since reapGPUs looked
+	}
 	// Node evacuation (nodes_evacuate.go): only a stop the evacuation itself
 	// starts resumes the sandbox elsewhere. Any other stop (the owner's, a
 	// TTL, billing, a suspension) keeps it stopped, also when it joins a stop
@@ -1217,6 +1223,11 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	}
 	if reason == "evacuated" && sb.SnapshotsEnabled && sb.NodeID != "" {
 		_ = s.SetSandboxExtra(sb.ID, "evacuateFrom", sb.NodeID) // a new stop of the evacuation's own
+	}
+	if reason == "gpu_needed" { // likewise a new one (moveOffGPU)
+		_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", true)
+		_ = s.SetSandboxExtra(sb.ID, "gpuMoveAt", nil)
+		_ = s.SetSandboxExtra(sb.ID, "gpuMovedAt", store.Now()) // noticeSandbox
 	}
 	now := store.Now()
 	id := "stop_" + randHex(8)
@@ -1781,6 +1792,7 @@ AND ((s.state='archiving' AND st.status IN ('failing','pending','completed')) OR
 	}
 	// Waiting boots, lost nodes, long error holds and failing stops.
 	s.reapEvacuations()
+	s.reapGPUs()
 	s.placeWaiting()
 	s.markUnconnected()
 	s.rebuildLost()

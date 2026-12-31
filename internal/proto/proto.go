@@ -349,7 +349,11 @@ type PassthroughGPU struct {
 	Model      string   `json:"model,omitempty"`
 	IOMMUGroup int      `json:"iommuGroup"`
 	Functions  []string `json:"functions"`       // every device given to the VM, the GPU first
-	InUse      string   `json:"inUse,omitempty"` // sandbox using it
+	InUse      string   `json:"inUse,omitempty"` // sandbox that has it to itself
+	// Shared: what sandboxes with placement sharedGpu get from this card while no
+	// one has it to itself: the node moves it between VFIO and its own driver as
+	// needed. nil: it only goes to one sandbox at a time.
+	Shared *SharedGPU `json:"shared,omitempty"`
 }
 
 type Benchmark struct {
@@ -505,6 +509,9 @@ type VMSpec struct {
 	// SharedGPU ("vulkan", with OpenGL, or "opengl"): the sandbox uses this node's
 	// GPU next to the node itself and other sandboxes (NodeInfo.SharedGPU).
 	SharedGPU string `json:"sharedGpu,omitempty"`
+	// GPUCard is the NodeInfo.GPUs address of the card the server chose for GPU
+	// or SharedGPU. "": any free one, and for SharedGPU the NodeInfo.SharedGPU.
+	GPUCard string `json:"gpuCard,omitempty"`
 	// GPUDevices is set by the node, never by the server: the PCI
 	// functions (one GPU's IOMMU group) the VM gets through VFIO.
 	GPUDevices []string `json:"gpuDevices,omitempty"`

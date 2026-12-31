@@ -25,13 +25,26 @@ type sandboxFlags struct {
 	spare                  bool
 	env, labels            []string
 	// placement (CrowdVM extension)
-	gpu, nested            bool
-	sharedGPU              string
+	wholeGPU, nested       bool
+	gpu                    string // shared
 	node, minTier          string
 	nodeLabels, categories []string
 }
 
 // placement returns the placement flags, or nil when none was given.
+// placement reads the flags; on stderr it says what the chosen GPU means.
+func (a *App) placement(s *sandboxFlags) (*client.Placement, error) {
+	p, err := s.placement()
+	switch {
+	case err != nil || p == nil:
+	case p.GPU:
+		fmt.Fprintln(a.Err, "crowdvm: --whole-gpu takes a GPU away from all others until you delete the sandbox, and may wait in line for it. Delete it right after the CUDA job or benchmark. For anything else use --gpu.")
+	case p.SharedGPU != "":
+		fmt.Fprintln(a.Err, "crowdvm: --gpu is a shared GPU: "+map[bool]string{true: "OpenGL only", false: "Vulkan and OpenGL"}[p.SharedGPU == "opengl"]+", no CUDA, speed varies. CUDA and exact benchmarks need --whole-gpu.")
+	}
+	return p, err
+}
+
 func (s *sandboxFlags) placement() (*client.Placement, error) {
 	labels, err := parseKV("--node-label", s.nodeLabels)
 	if err != nil {
@@ -41,7 +54,7 @@ func (s *sandboxFlags) placement() (*client.Placement, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &client.Placement{GPU: s.gpu, SharedGPU: s.sharedGPU, Nested: s.nested, Node: s.node, MinTier: s.minTier, Labels: labels, Categories: cats}
+	p := &client.Placement{GPU: s.wholeGPU, SharedGPU: s.gpu, Nested: s.nested, Node: s.node, MinTier: s.minTier, Labels: labels, Categories: cats}
 	if !p.GPU && p.SharedGPU == "" && !p.Nested && p.Node == "" && p.MinTier == "" && len(labels) == 0 && len(cats) == 0 {
 		return nil, nil
 	}
@@ -72,10 +85,14 @@ func (s *sandboxFlags) bind(cmd *cobra.Command, lifecycle bool) {
 	f.StringArrayVarP(&s.env, "env", "e", nil, "per-sandbox variable KEY=VALUE (repeatable)")
 	f.BoolVar(&s.noEnv, "no-env", false, "give the sandbox none of your secrets")
 	f.BoolVar(&s.failFast, "fail-fast", false, "fail with no_ready_machine instead of waiting for capacity")
-	f.BoolVar(&s.gpu, "gpu", false, "placement: run on a node that passes a GPU through (VFIO); the sandbox gets that GPU to itself")
-	f.StringVar(&s.sharedGPU, "shared-gpu", "", "placement: hardware rendering on a GPU that the node's screen and other sandboxes use too, no CUDA; "+
-		"Vulkan and OpenGL, or --shared-gpu=opengl when OpenGL is enough (more nodes)")
-	f.Lookup("shared-gpu").NoOptDefVal = "vulkan"
+	for _, name := range []string{"gpu", "shared-gpu"} { // the second is its name before 0.1.18
+		f.StringVar(&s.gpu, name, "", "placement: hardware rendering on a GPU that other sandboxes use too, no CUDA; "+
+			"Vulkan and OpenGL, or --gpu=opengl when OpenGL is enough (more nodes)")
+		f.Lookup(name).NoOptDefVal = "vulkan"
+	}
+	f.Lookup("shared-gpu").Hidden = true
+	f.BoolVar(&s.wholeGPU, "whole-gpu", false, "placement: a GPU for this sandbox alone, for CUDA or exact benchmarks; "+
+		"waits in line for one, and nobody else can use it until you delete the sandbox")
 	f.BoolVar(&s.nested, "nested", false, "placement: run on a node with nested virtualization (KVM inside the sandbox)")
 	f.StringVar(&s.node, "node", "", "placement: run on this node (id or name, see: crowdvm nodes)")
 	f.StringArrayVar(&s.nodeLabels, "node-label", nil, "placement: node label KEY=VALUE that must match (repeatable)")
@@ -156,7 +173,7 @@ func (a *App) newCmd() *cobra.Command {
 			if sf.noMonitor {
 				req.Monitoring = boolPtr(false)
 			}
-			if req.Placement, err = sf.placement(); err != nil {
+			if req.Placement, err = a.placement(&sf); err != nil {
 				return err
 			}
 			if count > 1 {
@@ -737,7 +754,7 @@ commands. --type, --environment and --no-env change a stopped sandbox.`,
 			if err != nil {
 				return err
 			}
-			pl, err := sf.placement()
+			pl, err := a.placement(&sf)
 			if err != nil {
 				return err
 			}
@@ -818,7 +835,7 @@ func (a *App) forkCmd() *cobra.Command {
 			if sf.noMonitor {
 				req.Monitoring = boolPtr(false)
 			}
-			if req.Placement, err = sf.placement(); err != nil {
+			if req.Placement, err = a.placement(&sf); err != nil {
 				return err
 			}
 			res, err := c.ForkSandbox(cmd.Context(), id, req, "")

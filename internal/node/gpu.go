@@ -10,13 +10,15 @@ package node
 // node checks this when it starts and refuses to start otherwise, naming
 // the device and the fix. Only these GPUs are advertised as schedulable
 // (proto.NodeInfo.GPUs); a VM with VMSpec.GPU gets one for itself, with the
-// rest of its IOMMU group (e.g. the HDMI audio function).
+// rest of its IOMMU group (e.g. the HDMI audio function). After
+// `crowdvm-node gpu setup` several VMs can share such a GPU too (gpu_switch.go).
 //
 // gpu.virgl (optional, separate capability): every VM gets a virtio-gpu
 // with OpenGL rendered on this machine's GPU (QEMU egl-headless +
 // virglrenderer), for 3D desktops and EGL apps. No CUDA.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -46,8 +48,8 @@ func normPCI(s string) (string, error) {
 	return dom + ":" + m[2] + ":" + m[3] + "." + m[4], nil
 }
 
-// parsePCIList parses a comma/space separated list of PCI addresses.
-func parsePCIList(val string) ([]string, error) {
+// ParsePCIList parses a comma/space separated list of PCI addresses.
+func ParsePCIList(val string) ([]string, error) {
 	var out []string
 	for _, f := range strings.FieldsFunc(val, func(r rune) bool { return r == ',' || r == ' ' }) {
 		a, err := normPCI(f)
@@ -71,10 +73,12 @@ type gpuHost struct {
 	access func(path string) error
 	// name: the device's model name ("" if unknown).
 	name func(addr string) string
+	// helper runs the root helper that moves GPUs between drivers (nil: none).
+	helper func(ctx context.Context, args ...string) (string, error)
 }
 
 func realGPUHost() gpuHost {
-	return gpuHost{sys: "/sys", dev: "/dev", goos: runtime.GOOS, memlock: memlockLimit, access: rwAccess, name: lspciName}
+	return gpuHost{sys: "/sys", dev: "/dev", goos: runtime.GOOS, memlock: memlockLimit, access: rwAccess, name: lspciName, helper: runGPUHelper}
 }
 
 func lspciName(addr string) string {
@@ -107,7 +111,7 @@ func (h gpuHost) passthrough(addrs []string, memMiB int) ([]proto.PassthroughGPU
 	var out []proto.PassthroughGPU
 	groups := map[int]string{}
 	for _, addr := range addrs {
-		g, err := h.checkGPU(addr)
+		g, err := h.checkGPU(addr, true)
 		if err != nil {
 			return nil, fmt.Errorf("gpu.passthrough %s: %w", addr, err)
 		}
@@ -128,7 +132,8 @@ func (h gpuHost) passthrough(addrs []string, memMiB int) ([]proto.PassthroughGPU
 	return out, nil
 }
 
-func (h gpuHost) checkGPU(addr string) (proto.PassthroughGPU, error) {
+// checkGPU describes the GPU at addr; ready: it must be usable through VFIO now.
+func (h gpuHost) checkGPU(addr string, ready bool) (proto.PassthroughGPU, error) {
 	g := proto.PassthroughGPU{Address: addr}
 	dir := filepath.Join(h.sys, "bus/pci/devices", addr)
 	if _, err := os.Stat(dir); err != nil {
@@ -168,7 +173,7 @@ func (h gpuHost) checkGPU(addr string) (proto.PassthroughGPU, error) {
 		if l, err := os.Readlink(filepath.Join(mdir, "driver")); err == nil {
 			drv = filepath.Base(l)
 		}
-		if drv != "vfio-pci" {
+		if ready && drv != "vfio-pci" {
 			what := "it"
 			if ma != addr {
 				what = "its IOMMU group " + strconv.Itoa(g.IOMMUGroup) + " also holds " + ma + ", which"
@@ -181,7 +186,7 @@ func (h gpuHost) checkGPU(addr string) (proto.PassthroughGPU, error) {
 	}
 	slices.Sort(g.Functions[1:])
 	vf := filepath.Join(h.dev, "vfio", strconv.Itoa(g.IOMMUGroup))
-	if err := h.access(vf); err != nil {
+	if err := h.access(vf); ready && err != nil {
 		return g, fmt.Errorf("%s: %w (give the node's user the device, e.g. a udev rule SUBSYSTEM==\"vfio\", OWNER=\"<user>\", or run the node as root)", vf, err)
 	}
 	return g, nil
@@ -200,6 +205,12 @@ func (n *Node) initGPUs(h gpuHost) error {
 	}
 	if n.drv.Name() != "qemu" {
 		return fmt.Errorf("gpu.passthrough needs the qemu driver (this node runs %q)", n.drv.Name())
+	}
+	if h.switches(n.ctx, c.GPU.Passthrough) {
+		n.mu.Lock()
+		n.gpuSwitch = &gpuSwitch{host: h, checked: map[string]bool{}, busy: map[string]bool{}}
+		n.mu.Unlock()
+		return nil // gpuLoop checks them, once the running VMs are known
 	}
 	gpus, err := h.passthrough(c.GPU.Passthrough, c.Capacity().MemoryMiB)
 	if err != nil {
@@ -231,10 +242,21 @@ func (n *Node) gpusLocked() []proto.PassthroughGPU {
 	return out
 }
 
-// takeGPULocked (n.mu held) gives spec a free GPU: one VM per device.
+// sharersLocked (n.mu held) counts the VMs that share the GPU at addr.
+func (n *Node) sharersLocked(addr string) (k int) {
+	for _, r := range n.vms {
+		if active(r.status.State) && r.spec.SharedGPU != "" && r.spec.GPUCard == addr {
+			k++
+		}
+	}
+	return k
+}
+
+// takeGPULocked (n.mu held) gives spec its GPU: one that no other VM uses, or
+// for SharedGPU with a GPUCard that one, unless a VM has it to itself.
 func (n *Node) takeGPULocked(spec *proto.VMSpec) error {
-	if !spec.GPU {
-		spec.GPUDevices = nil
+	spec.GPUDevices = nil
+	if !spec.GPU && (spec.SharedGPU == "" || spec.GPUCard == "") {
 		return nil
 	}
 	gpus := n.gpusLocked()
@@ -242,10 +264,19 @@ func (n *Node) takeGPULocked(spec *proto.VMSpec) error {
 		return &capacityError{"this node passes no GPU through (crowdvm-node config set gpu.passthrough <PCI address>)"}
 	}
 	for _, g := range gpus {
-		if g.InUse == "" {
-			spec.GPUDevices = slices.Clone(g.Functions)
+		if spec.GPUCard != "" && spec.GPUCard != g.Address || g.InUse != "" || n.gpuSwitch != nil && n.gpuSwitch.busy[g.Address] {
+			continue
+		}
+		if !spec.GPU {
 			return nil
 		}
+		if n.sharersLocked(g.Address) == 0 {
+			spec.GPUCard, spec.GPUDevices = g.Address, slices.Clone(g.Functions)
+			return nil
+		}
+	}
+	if spec.GPUCard != "" {
+		return &capacityError{"GPU " + spec.GPUCard + " is in use"}
 	}
 	return &capacityError{fmt.Sprintf("no free GPU (%d passed through, all in use)", len(gpus))}
 }

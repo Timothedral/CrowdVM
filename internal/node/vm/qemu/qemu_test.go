@@ -702,7 +702,7 @@ func TestSharedGPUArgs(t *testing.T) {
 		t.Errorf("opengl only: %s", a)
 	}
 	d.gpu.Store(&gpuShare{node: "/dev/dri/renderD128"})
-	if _, err := d.gpuFor("vulkan"); err == nil {
+	if _, err := d.gpuFor("vulkan", ""); err == nil {
 		t.Error("vulkan on an OpenGL node")
 	}
 	rec.Spec.SharedGPU = ""

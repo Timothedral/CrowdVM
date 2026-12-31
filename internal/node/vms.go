@@ -243,6 +243,15 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	n.vms[spec.SandboxID] = r
 	st := r.status
 	n.mu.Unlock()
+	if err := n.prepareGPU(spec); err != nil {
+		r.abort()
+		n.mu.Lock()
+		if n.vms[r.id] == r {
+			delete(n.vms, r.id)
+		}
+		n.mu.Unlock()
+		return proto.VMStatus{}, &capacityError{err.Error()}
+	}
 	n.saveSpecs()
 
 	n.emit(r.id, proto.EvVMState, st)

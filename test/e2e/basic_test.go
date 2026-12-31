@@ -198,7 +198,7 @@ func testCreate(t *testing.T, c *cluster) {
 		{"--type", "xlarge"},
 		{"--min-tier", "platinum", "--node-label", "zone=nowhere"}, // some machines are platinum
 		{"--node-label", "zone=nowhere"},
-		{"--gpu", "--category", "cpu=extreme"},
+		{"--whole-gpu", "--category", "cpu=extreme"},
 	} {
 		r := c.cliT(t, 2*time.Minute, append([]string{"new", "--json", "--fail-fast"}, args...)...)
 		if ev := r.event("created"); ev != nil {

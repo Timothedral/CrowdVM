@@ -8,6 +8,8 @@ import { pageHead, section, facts, stats, status, stateChip, usage, table, searc
 const gib = (mib) => Math.round((mib || 0) / 1024);
 const pct = (u, t) => (t > 0 ? (u / t) * 100 : 0);
 const ownerOf = (n) => (typeof n.owner === 'string' ? n.owner : n.owner?.displayName || n.owner?.login || n.owner?.name || n.ownerLogin || '');
+const cardUse = (c) => (c.use === 'whole' ? 'one sandbox has it to itself' : c.use === 'shared' ? `shared by ${c.sandboxes}` : c.shareable ? 'free' : 'free, for one sandbox at a time')
+  + (c.kept ? ', next for a sandbox waiting in line' : '');
 const inGrace = (n) => !!n.evacuation && new Date(n.evacuation.deadline) > Date.now();
 const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const PAUSED = { owner: 'Paused by its owner', schedule: 'Outside its schedule', hold: 'On hold' };
@@ -168,7 +170,7 @@ async function detail(ctx) {
     ]);
 
     // A node that passes GPUs through lends only those; the benchmark also lists devices like a BMC's VGA.
-    const pt = info.gpus || [], gpus = pt.length ? pt : b.gpus || [], virt = b.virtualization || {}, cats = b.categories || {};
+    const cards = n.gpuCards || [], gpus = b.gpus || [], virt = b.virtualization || {}, cats = b.categories || {};
     const k = (v) => `${num(v / 1000, v < 10000 ? 1 : 0)}k`;
     const bench = [
       ['CPU', cats.cpu, b.cpu && [b.cpu.model, `${b.cpu.cores} cores, ${b.cpu.threads} threads`, `score ${k(b.cpu.singleScore)} single, ${k(b.cpu.multiScore)} multi`]],
@@ -176,9 +178,9 @@ async function detail(ctx) {
       ['Disk', cats.disk, b.disk && [`read ${num(b.disk.readMBps)} MB/s`, `write ${num(b.disk.writeMBps)} MB/s`,
         b.disk.sustainedWriteMBps ? `sustains ${num(b.disk.sustainedWriteMBps)} MB/s` : b.disk.syncWriteP99Ms ? `flush ${num(b.disk.syncWriteP99Ms, 1)} ms` : null]],
       ['Network', cats.network, b.network && [`${num(b.network.downMbps)} Mbps down`, `${num(b.network.upMbps)} Mbps up`, `${num(b.network.latencyMs, 1)} ms`, b.network.via]],
-      ['Shared GPU', info.sharedGpu ? '' : 'none', info.sharedGpu && [info.sharedGpu.model, info.sharedGpu.vulkan ? 'Vulkan and OpenGL' : 'OpenGL']],
-      ['GPU', gpus.length ? cats.gpu : 'none', gpus.length ? gpus.map((g) => `${g.model}${pt.length ? ' (passed through)' : g.vramMiB ? ` (${gib(g.vramMiB)} GiB)` : ''}`) : null],
-    ];
+      info.sharedGpu || !cards.some((c) => c.shareable) ? ['Shared GPU', info.sharedGpu ? '' : 'none', info.sharedGpu && [info.sharedGpu.model, info.sharedGpu.vulkan ? 'Vulkan and OpenGL' : 'OpenGL']] : null,
+      ['GPU', gpus.length || cards.length ? cats.gpu : 'none', cards.length ? cards.map((c) => `${c.model} (${cardUse(c)})`) : gpus.length ? gpus.map((g) => `${g.model}${g.vramMiB ? ` (${gib(g.vramMiB)} GiB)` : ''}`) : null],
+    ].filter(Boolean);
     patch(body, [n, mine, manage], () => [
       section({ title: 'In use', body: n.online ? stats([
         { label: 'vCPU', value: use.vcpu || 0, of: cap.vcpu || 0, pct: pct(use.vcpu, cap.vcpu) },

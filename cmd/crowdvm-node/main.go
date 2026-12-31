@@ -64,6 +64,7 @@ func rootCmd() *cobra.Command {
 	root.AddCommand(joinCmd(g), runCmd(g), benchCmd(g), statusCmd(g), openCmd(g), configCmd(g), imageCmd(g),
 		installServiceCmd(g), uninstallServiceCmd(), updateCmd(g), versionCmd())
 	addTray(root, g)
+	addGPU(root)
 	return root
 }
 

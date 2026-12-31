@@ -79,6 +79,8 @@ func (p Placement) validate() error {
 
 // schedReq describes what a sandbox needs from a node.
 type schedReq struct {
+	ID        string // the sandbox ("": not made yet)
+	Since     int64  // it waits in line since then (0: it does not yet)
 	Size      api.SizeSpec
 	Placement Placement
 	Chain     []string // snapshot chain, newest first (locality)
@@ -209,6 +211,7 @@ func (s *Server) reservations(nodeID string) map[string]booking {
 
 type candidate struct {
 	node   *Node
+	gpu    string // the address of its GPU there (gpus.go)
 	score  float64
 	hot    bool // its host is busy (score includes -hotPenalty)
 	shared bool // it would book no vCPUs there (sched_shared.go)
@@ -235,10 +238,11 @@ func matchReason(n *Node, p Placement, owners []string) string {
 		}
 		return "no GPU"
 	}
-	if g := n.Info.SharedGPU; p.SharedGPU != "" && g == nil {
+	if p.SharedGPU != "" && !sharesGPU(n.Info.SharedGPU, p.SharedGPU) && !slices.ContainsFunc(n.Info.GPUs, func(g proto.PassthroughGPU) bool { return sharesGPU(g.Shared, p.SharedGPU) }) {
+		if n.Info.SharedGPU != nil {
+			return "shares its GPU for OpenGL only"
+		}
 		return "shares no GPU"
-	} else if p.SharedGPU == "vulkan" && !g.Vulkan {
-		return "shares its GPU for OpenGL only"
 	}
 	if p.Nested && !n.Info.Bench.Virtualization.Nested {
 		return "no nested virtualization"
@@ -309,6 +313,11 @@ func (s *Server) pick(req schedReq) (best candidate, err error) {
 		return best, err
 	}
 	reserved := s.reservations("")
+	var queue []*gpuWaiter // no GPU to wait for: no line
+	if slices.ContainsFunc(nodes, func(n *Node) bool { return len(n.Info.GPUs) > 0 }) {
+		queue = s.gpuQueue()
+	}
+	gpus := s.gpuCards(nodes, queue)
 	// After the reservations: one that has left meanwhile must not make room twice.
 	req.Without = slices.DeleteFunc(slices.Clone(req.Without), func(w *Sandbox) bool {
 		return !slices.ContainsFunc(s.sparesOn(w.NodeID), func(sb *Sandbox) bool { return sb.ID == w.ID })
@@ -361,8 +370,9 @@ func (s *Server) pick(req schedReq) (best candidate, err error) {
 			continue
 		}
 		matching++
-		if req.Placement.GPU && s.gpusInUse(id) >= len(n.Info.GPUs) {
-			full = append(full, n.Name+": all GPUs in use")
+		gpu, why := pickCard(n, gpus[id], req)
+		if why != "" {
+			full = append(full, n.Name+": "+why)
 			continue
 		}
 		d, ok := located[id]
@@ -372,7 +382,10 @@ func (s *Server) pick(req schedReq) (best candidate, err error) {
 			capacity = req.onHolder(n, capacity)
 		}
 		used, ll := reserved[id], conn.liveLoad(now)
-		why := ""
+		if !req.Placement.Spare { // a spare one ends when the room is needed
+			k := kept(gpus[id], req)
+			used.VCPU, used.MemoryMiB, used.VMs = used.VCPU+k.VCPU, used.MemoryMiB+k.MemoryMiB, used.VMs+k.VMs
+		}
 		if req.Placement.Spare {
 			used.VCPU, why = s.spareRoom(n, req, ll)
 		}
@@ -419,7 +432,7 @@ func (s *Server) pick(req schedReq) (best candidate, err error) {
 		if req.ImageID != "" && slices.Contains(n.Info.Images, req.ImageID) {
 			score += 50
 		}
-		cands = append(cands, candidate{node: n, score: score, hot: hot, shared: shared})
+		cands = append(cands, candidate{node: n, gpu: gpu, score: score, hot: hot, shared: shared})
 	}
 	if len(cands) == 0 {
 		sort.Strings(full)
@@ -508,7 +521,7 @@ func (s *Server) needsRekey(sbID string) (yes bool) {
 func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 	s.schedMu.Lock()
 	defer s.schedMu.Unlock()
-	req.Rekey = s.needsRekey(sbID)
+	req.ID, req.Rekey = sbID, s.needsRekey(sbID)
 	best, err := s.pick(req)
 	if err != nil {
 		return nil, err
@@ -517,8 +530,8 @@ func (s *Server) placeSandbox(sbID, state string, req schedReq) (*Node, error) {
 	// neverUp until its guest answers (reconcileVM): until then the node holds
 	// nothing of it that is newer than its last save. boot.run: this server
 	// boots it (continueBoot).
-	res, err := s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true'),'$.boot',json_object('run',?),'$.sharedCpu',json(?),'$.placedAt',?) WHERE id=? AND state NOT IN ('ready','idle','running')
-		AND (? OR node_id IS NULL AND state IN ('provisioning','cloning'))`, n.ID, state, spec.Name, store.Now(), s.startedAt, strconv.FormatBool(best.shared), store.Now(), sbID, !req.Waiting)
+	res, err := s.DB.Exec(`UPDATE sandboxes SET node_id=?, state=?, size=?, updated_at=?, extra=json_set(extra,'$.neverUp',json('true'),'$.boot',json_object('run',?),'$.sharedCpu',json(?),'$.gpuCard',?,'$.placedAt',?) WHERE id=? AND state NOT IN ('ready','idle','running')
+		AND (? OR node_id IS NULL AND state IN ('provisioning','cloning'))`, n.ID, state, spec.Name, store.Now(), s.startedAt, strconv.FormatBool(best.shared), best.gpu, store.Now(), sbID, !req.Waiting)
 	if err != nil {
 		return nil, err
 	}
@@ -606,13 +619,4 @@ func (s *Server) defaultImage() string {
 		}
 	}
 	return best
-}
-
-// gpusInUse counts live sandboxes on nodeID that hold a passthrough GPU.
-func (s *Server) gpusInUse(nodeID string) int {
-	var n int
-	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM sandboxes WHERE node_id=? AND deleted_at IS NULL
-		AND `+liveStates+`
-		AND json_extract(placement,'$.gpu')=1`, nodeID).Scan(&n)
-	return n
 }

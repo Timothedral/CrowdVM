@@ -67,6 +67,18 @@ var readyTimeout = 30 * time.Minute
 // guest agent answers, so commands work from then on.
 // In --json mode it prints {"event":"state"} lines on every change.
 func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) (*client.Sandbox, error) {
+	for {
+		sb, err := a.waitReadyOnce(ctx, c, id, last)
+		if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) || sb == nil || sb.GPUQueuePlace == 0 {
+			return sb, err
+		}
+		last = sb.State // still in line for a whole GPU: that may take hours
+	}
+}
+
+// waitReadyOnce waits up to readyTimeout. With an error it returns the last
+// answer, if there was one.
+func (a *App) waitReadyOnce(ctx context.Context, c *client.Client, id, last string) (*client.Sandbox, error) {
 	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
 	var sb *client.Sandbox
@@ -91,7 +103,7 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 				if client.Unreachable(err) {
 					a.info("%s goes on starting without this command; look with: crowdvm info %s\n", id, id)
 				}
-				return nil, err
+				return sb, err
 			}
 		} else {
 			sb = s
@@ -113,11 +125,11 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 				}
 				return s, &client.Error{Code: "sandbox_" + s.State, Message: msg}
 			}
-			if s.State == "provisioning" && (time.Since(start) > 20*time.Second || s.FitsSpare || told != "") {
+			if s.State == "provisioning" && (time.Since(start) > 20*time.Second || s.FitsSpare || s.GPUQueuePlace > 0 || told != "") {
 				// Like Boat, a create waits for capacity (or here for an
 				// upload); say so instead of looking hung.
 				msg := "waiting for a node with free capacity (see crowdvm nodes; --fail-fast fails instead of waiting)"
-				if s.FitsSpare {
+				if s.FitsSpare || s.GPUQueuePlace > 0 {
 					msg = s.StatusMessage
 				} else if s.WaitingForSnapshot != "" {
 					msg = "waiting for snapshot " + s.WaitingForSnapshot + " to finish uploading to the server from the node that holds it"
@@ -146,7 +158,7 @@ func (a *App) waitReady(ctx context.Context, c *client.Client, id, last string) 
 			if errors.Is(err, context.Canceled) {
 				a.stoppedWaiting(sb, id)
 			}
-			return nil, err
+			return sb, err
 		}
 	}
 }

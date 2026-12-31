@@ -91,6 +91,9 @@ func TestNoticeText(t *testing.T) {
 		{compat.Notice{Kind: "moving", ID: "bx_1", At: now.Add(10 * time.Minute)}, []string{"in 10m 0s", "Sandbox bx_1", "Files stay", "All processes end", "Finish or save", "crowdvm stop bx_1 && crowdvm resume bx_1"}},
 		{compat.Notice{Kind: "moving", ID: "bx_1", At: now, Lost: true}, []string{"bx_1 will be ERASED now", "Copy out"}},
 		{compat.Notice{Kind: "moving", ID: "bx_1", At: now, Pinned: true}, []string{"stays stopped", "new sandbox"}},
+		{compat.Notice{Kind: "moving", ID: "bx_1", At: now.Add(10 * time.Minute), GPU: true}, []string{"stops at", "another shared GPU", "Files stay", "All processes end"}},
+		{compat.Notice{Kind: "moved", ID: "bx_1", At: now, GPU: true}, []string{"another shared GPU at", "All processes ended", "Restart"}},
+		{compat.Notice{Kind: "wanted", ID: "bx_1", At: now}, []string{"waited since", "whole GPU", "crowdvm rm bx_1"}},
 		{compat.Notice{Kind: "moved", ID: "bx_1", At: now}, []string{"bx_1 moved", "All processes ended", "Restart", now.Local().Format("15:04")}},
 	} {
 		s := noticeText(c.n, now)
@@ -99,7 +102,7 @@ func TestNoticeText(t *testing.T) {
 				t.Errorf("%+v: %q lacks %q", c.n, s, w)
 			}
 		}
-		if got, ok := compat.ParseNotice(c.n.String()); !ok || got.Kind != c.n.Kind || got.ID != c.n.ID || got.Lost != c.n.Lost || got.Pinned != c.n.Pinned || !got.At.Equal(c.n.At.Truncate(time.Second)) {
+		if got, ok := compat.ParseNotice(c.n.String()); !ok || got.Kind != c.n.Kind || got.ID != c.n.ID || got.Lost != c.n.Lost || got.Pinned != c.n.Pinned || got.GPU != c.n.GPU || !got.At.Equal(c.n.At.Truncate(time.Second)) {
 			t.Errorf("round trip: %+v", got)
 		}
 	}

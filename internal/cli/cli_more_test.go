@@ -57,7 +57,7 @@ func TestCurrentIsPerShell(t *testing.T) {
 
 func TestPlacementFlags(t *testing.T) {
 	e := newEnv(t)
-	e.mustRun("new", "--gpu", "--node", "lab", "--node-label", "room=2", "--min-tier", "gold", "--category", "cpu=high,disk=medium")
+	e.mustRun("new", "--whole-gpu", "--node", "lab", "--node-label", "room=2", "--min-tier", "gold", "--category", "cpu=high,disk=medium")
 	pl, _ := reqBody(t, e.f.Find("POST", "/api/v1/sandboxes"))["placement"].(map[string]any)
 	if pl["gpu"] != true || pl["node"] != "lab" || pl["minTier"] != "gold" ||
 		pl["labels"].(map[string]any)["room"] != "2" || pl["categories"].(map[string]any)["disk"] != "medium" {

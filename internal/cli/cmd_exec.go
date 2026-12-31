@@ -215,7 +215,7 @@ machine is needed, the sandbox ends and run exits with 125: start the job again.
 			}
 			req := &client.CreateSandboxRequest{Type: sf.typ, Env: env, Labels: labels, Environment: sf.environment, NoEnv: sf.noEnv,
 				FailFast: sf.failFast, From: from, TTLSeconds: client.TTLSeconds(runTTL), Name: "crowdvm run", Project: projectHash(), Spare: sf.spare}
-			if req.Placement, err = sf.placement(); err != nil {
+			if req.Placement, err = a.placement(&sf); err != nil {
 				return err
 			}
 			if !keep {
