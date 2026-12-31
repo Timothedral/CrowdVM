@@ -7,6 +7,8 @@ import (
 	"os/exec"
 )
 
-func hideDevices(*exec.Cmd, []string) error { return nil }
-func renderNode(string) (string, error)     { return "", errors.New("needs Linux") }
-func otherGPUs(string) []string             { return nil }
+func startHiding(cmd *exec.Cmd, _ string, _ []string, start func(*exec.Cmd) error) error {
+	return start(cmd)
+}
+func renderNode(string) (string, error) { return "", errors.New("needs Linux") }
+func otherGPUs(string) []string         { return nil }

@@ -1361,20 +1361,19 @@ func (d *Driver) spawn(m *machine, dir string) (err error) {
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = sysProcAttr()
 	cmd.ExtraFiles = extra // fd 3 (QMP), fd 4 (NIC)
+	var node string
+	var hide []string
 	if share, _ := d.gpuFor(rec.Spec.SharedGPU, rec.Spec.GPUCard); share != nil {
-		if err := hideDevices(cmd, share.hide); err != nil {
-			logf.Close()
-			return err
-		}
+		node, hide = share.node, share.hide
 	}
+	start := (*exec.Cmd).Start
 	switch {
 	case rec.Spec.Spare:
-		err = startIdle(cmd)
+		start = startIdle
 	case rec.Spec.SharedCPU:
-		err = startLower(cmd, rec.Spec.Size.VCPU)
-	default:
-		err = cmd.Start()
+		start = func(c *exec.Cmd) error { return startLower(c, rec.Spec.Size.VCPU) }
 	}
+	err = startHiding(cmd, node, hide, start)
 	logf.Close()
 	if err != nil {
 		return err

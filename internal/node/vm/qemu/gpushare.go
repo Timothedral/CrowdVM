@@ -24,7 +24,7 @@ import (
 type gpuShare struct {
 	node   string // DRM render node (Linux)
 	vulkan bool
-	hide   []string // device files of other GPUs, see hideDevices
+	hide   []string // device files of other GPUs, see startHiding
 }
 
 // SharedGPU: the GPU sandboxes may share (proto.NodeInfo.SharedGPU), nil if none.
@@ -171,9 +171,6 @@ func findShare(ctx context.Context, qemuBin string, nodes []string, alone bool) 
 	}
 	c := exec.CommandContext(ctx, qemuBin, "-nodefaults", "-no-user-config", "-machine", "q35", "-accel", "tcg", "-m", "64", "-S",
 		"-display", g.display(), "-device", "virtio-gpu-gl-pci", "-qmp", "stdio")
-	if err := hideDevices(c, g.hide); err != nil {
-		return nil, err
-	}
 	in, err := c.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -184,7 +181,7 @@ func findShare(ctx context.Context, qemuBin string, nodes []string, alone bool) 
 	}
 	var log bytes.Buffer
 	c.Stderr = &log
-	if err := c.Start(); err != nil {
+	if err := startHiding(c, g.node, g.hide, (*exec.Cmd).Start); err != nil {
 		return nil, err
 	}
 	_, _ = io.WriteString(in, `{"execute":"qmp_capabilities"}`+"\n")
