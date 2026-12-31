@@ -91,6 +91,37 @@ func (n *Node) prepareGPU(spec proto.VMSpec) error {
 	return err
 }
 
+// retakeGPU gets r (its op held) its GPU back before a restart: another VM may
+// have it since r failed, and this machine's driver since a reboot. undo gives it
+// back.
+func (n *Node) retakeGPU(r *vmRec) (undo func(), err error) {
+	undo = func() {}
+	spec := r.spec
+	if !spec.GPU && spec.GPUCard == "" {
+		return undo, nil
+	}
+	n.mu.Lock()
+	if old := r.status.State; !active(old) {
+		spec.GPUCard = firstNonEmpty(spec.GPUCard, gpuOf(spec))
+		if err := n.takeGPULocked(&spec); err != nil {
+			n.mu.Unlock()
+			return undo, err
+		}
+		r.status.State = proto.VMStarting // counts as its user from now on
+		undo = func() {
+			n.mu.Lock()
+			r.status.State = old
+			n.mu.Unlock()
+		}
+	}
+	n.mu.Unlock()
+	if err := n.prepareGPU(spec); err != nil {
+		undo()
+		return func() {}, &capacityError{err.Error()}
+	}
+	return undo, nil
+}
+
 // gpuLoop offers each GPU once it has been moved both ways and shown what it
 // can be shared for. One that a VM has to itself is looked at when it is free,
 // and one that a program on this machine holds as soon as that lets go.

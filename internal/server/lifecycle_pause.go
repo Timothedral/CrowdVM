@@ -117,6 +117,17 @@ func (s *Server) machineRuns(ctx context.Context, node *NodeConn, id string) boo
 // usable and unmetered while the reaper retries.
 func (s *Server) refuseStop(sb *Sandbox, op *stopOp, msg string) {
 	_, _ = s.DB.Exec(`UPDATE stops SET status='failing', error=?, last_attempt_at=? WHERE id=?`, msg, store.Now(), op.ID)
+	if cur, err := s.SandboxByID(sb.ID); err == nil && movesOffGPU(cur) && !op.Forced {
+		// Nobody asked for this stop: the sandbox goes on, and reapGPUs tells it again.
+		_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", nil)
+		_ = s.SetSandboxExtra(sb.ID, "gpuMovedAt", nil)
+		if cur.State == api.StateArchiving {
+			s.transition(sb.ID, []string{api.StateArchiving}, readyState(cur), nil)
+		}
+		s.cancelRefusedStop(cur)
+		s.Log.Warn("a sandbox stays on a GPU that is needed whole: its save failed", "sandbox", sb.ID, "err", msg)
+		return
+	}
 	s.pauseBilling(sb.ID, pauseStopRefused)
 	if sb.State == api.StateArchiving {
 		s.transition(sb.ID, []string{api.StateArchiving}, readyState(sb), map[string]any{"archive_after": nil})
@@ -256,7 +267,7 @@ func (s *Server) reapSilent() {
 			continue
 		}
 		last := ""
-		if sb.HeadSnapshotID != "" {
+		if sb.SnapshotsEnabled && sb.HeadSnapshotID != "" {
 			last = ", and only if that does not help crowdvm resume " + sb.ID + " (comes back from the last snapshot)"
 		}
 		s.notifySandbox(sb, "not_answering", "warning", time.Since(*sb.DegradedSince), "Sandbox does not answer",

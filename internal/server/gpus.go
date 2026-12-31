@@ -38,9 +38,11 @@ const gpuPack = 4
 type gpuCard struct {
 	proto.PassthroughGPU
 	node    *Node
-	whole   string     // the sandbox that has it to itself
-	sharers []string   // the sandboxes that share it
-	held    *gpuWaiter // the one in line that gets it next
+	whole   string      // the sandbox that has it to itself
+	sharers []string    // the sandboxes that share it
+	stuck   int         // how many of all these do not make way (reapGPUs)
+	used    proto.Usage // their sizes
+	held    *gpuWaiter  // the one in line that gets it next
 }
 
 type gpuWaiter struct {
@@ -51,7 +53,7 @@ type gpuWaiter struct {
 
 // gpuQueue: the sandboxes in line for a whole GPU, in the order they came.
 func (s *Server) gpuQueue() (out []*gpuWaiter) {
-	rows, err := s.DB.Query(`SELECT id, COALESCE(json_extract(extra,'$.pendingBoot.since'),0) AS since, size, owner_id, COALESCE(org_id,''), placement FROM sandboxes
+	rows, err := s.DB.Query(`SELECT id, COALESCE(json_extract(extra,'$.pendingBoot.since'),0) AS since, size, owner_id, COALESCE(org_id,''), placement, COALESCE(disk,'')='luks', COALESCE(json_extract(extra,'$.pendingBoot.parent'),'') FROM sandboxes
 		WHERE deleted_at IS NULL AND node_id IS NULL AND state IN ('provisioning','cloning') AND json_extract(extra,'$.pendingBoot.kind') IS NOT NULL
 		AND json_extract(placement,'$.gpu')=1 ORDER BY since, id`)
 	if err != nil {
@@ -61,9 +63,12 @@ func (s *Server) gpuQueue() (out []*gpuWaiter) {
 	var owners []owner
 	for rows.Next() {
 		w, o := &gpuWaiter{}, owner{}
-		var size, placement string
-		if rows.Scan(&w.id, &w.since, &size, &o.user, &o.org, &placement) == nil && json.Unmarshal([]byte(placement), &w.req.Placement) == nil {
+		var size, placement, parent string
+		if rows.Scan(&w.id, &w.since, &size, &o.user, &o.org, &placement, &w.req.Encrypted, &parent) == nil && json.Unmarshal([]byte(placement), &w.req.Placement) == nil {
 			w.req.Size, _ = api.SizeByName(size)
+			if parent != "" {
+				w.req.Chain = []string{parent}
+			}
 			out, owners = append(out, w), append(owners, o)
 		}
 	}
@@ -86,42 +91,66 @@ func (s *Server) gpuCards(nodes []*Node, queue []*gpuWaiter) map[string][]*gpuCa
 	if len(cards) == 0 {
 		return cards
 	}
-	rows, err := s.DB.Query(`SELECT id, node_id, COALESCE(json_extract(placement,'$.gpu'),0), COALESCE(json_extract(extra,'$.gpuCard'),'') AS card FROM sandboxes
+	rows, err := s.DB.Query(`SELECT id, node_id, size, snapshots_enabled, COALESCE(json_extract(extra,'$.sharedCpu'),0), COALESCE(json_extract(placement,'$.gpu'),0), COALESCE(json_extract(extra,'$.gpuCard'),'') AS card FROM sandboxes
 		WHERE node_id IS NOT NULL AND deleted_at IS NULL AND ` + liveStates + ` AND (json_extract(placement,'$.gpu')=1 OR card<>'') ORDER BY card='', id`)
 	if err != nil {
 		return cards
 	}
 	for rows.Next() {
-		var id, node, addr string
-		var whole bool
-		if rows.Scan(&id, &node, &whole, &addr) != nil {
+		var id, node, size, addr string
+		var whole, saved, sharedCPU bool
+		if rows.Scan(&id, &node, &size, &saved, &sharedCPU, &whole, &addr) != nil {
 			continue
 		}
-		// Without one, a server before 0.1.18 placed it: the node knows, or it is any.
-		i := slices.IndexFunc(cards[node], func(c *gpuCard) bool { return c.Address == addr || addr == "" && c.InUse == id })
+		// A node that does not switch GPUs may be too old to take the one it is
+		// told, and a server before 0.1.18 told none: the node knows, or it is any.
+		i := slices.IndexFunc(cards[node], func(c *gpuCard) bool { return c.InUse == id && (addr == "" || c.Shared == nil) })
+		if i < 0 {
+			i = slices.IndexFunc(cards[node], func(c *gpuCard) bool { return c.Address == addr })
+		}
 		if i < 0 && whole {
 			i = slices.IndexFunc(cards[node], func(c *gpuCard) bool { return c.whole == "" && len(c.sharers) == 0 })
 		}
-		switch {
-		case i < 0:
-		case whole:
-			cards[node][i].whole = id
-		default:
-			cards[node][i].sharers = append(cards[node][i].sharers, id)
+		if i < 0 {
+			continue
 		}
+		c := cards[node][i]
+		if whole {
+			c.whole = id
+		} else {
+			c.sharers = append(c.sharers, id)
+		}
+		if whole || !saved {
+			c.stuck++
+		}
+		spec, _ := api.SizeByName(size)
+		if !sharedCPU {
+			c.used.VCPU += spec.VCPU
+		}
+		c.used.MemoryMiB, c.used.VMs = c.used.MemoryMiB+spec.MemoryMiB, c.used.VMs+1
 	}
 	rows.Close()
-	online := s.nodes.online()
+	if len(queue) == 0 {
+		return cards
+	}
+	online, haveCurrent, now := s.nodes.online(), s.currentNodeOnline(), time.Now()
 	for _, w := range queue {
 		var best *gpuCard
-		for _, n := range nodes {
-			if online[n.ID] == nil || n.Disabled || n.Info.Paused || matchReason(n, w.req.Placement, w.req.Owners) != "" || !n.everFits(n.capacity(false), w.req.Size) {
+		least, encrypted := 0, w.req.encrypted(s)
+		for _, n := range nodes { // as in pick
+			if online[n.ID] == nil || n.Disabled || n.Info.Paused || nodeOutdated(n) && haveCurrent || encrypted && !n.Info.GuestChannel ||
+				matchReason(n, w.req.Placement, w.req.Owners) != "" || !n.everFits(n.capacity(false), w.req.Size) {
 				continue
 			}
+			short := 0 // its owner's programs use the memory
+			if online[n.ID].liveLoad(now).lowMemory(w.req.Size) {
+				short = 1 << 20
+			}
 			for _, c := range cards[n.ID] {
-				// Fewest first: a GPU that empties stays the one it holds.
-				if c.held == nil && (best == nil || c.users() < best.users()) {
-					best = c
+				// The one that is free soonest. Fewest sandboxes first: a GPU that
+				// empties stays the one it holds.
+				if t := short + c.stuck<<10 + c.users(); c.held == nil && (best == nil || t < least) {
+					best, least = c, t
 				}
 			}
 		}
@@ -132,13 +161,8 @@ func (s *Server) gpuCards(nodes []*Node, queue []*gpuWaiter) map[string][]*gpuCa
 	return cards
 }
 
-// users: how far this GPU is from being free.
-func (c *gpuCard) users() int {
-	if c.whole != "" {
-		return 1 << 20
-	}
-	return len(c.sharers)
-}
+// users: how many sandboxes have this GPU.
+func (c *gpuCard) users() int { return c.used.VMs }
 
 // ahead reports whether w comes before req, which is not in line yet without Since.
 func (w *gpuWaiter) ahead(req schedReq) bool {
@@ -146,11 +170,13 @@ func (w *gpuWaiter) ahead(req schedReq) bool {
 }
 
 // kept is the room on a node that those in line ahead of req need besides
-// their GPU there; not while a sandbox has that to itself: its room comes free too.
+// their GPU there, less what comes free with that GPU.
 func kept(cards []*gpuCard, req schedReq) (u proto.Usage) {
 	for _, c := range cards {
-		if c.held != nil && c.whole == "" && c.held.ahead(req) {
-			u.VCPU, u.MemoryMiB, u.VMs = u.VCPU+c.held.req.Size.VCPU, u.MemoryMiB+c.held.req.Size.MemoryMiB, u.VMs+1
+		if c.held != nil && c.held.ahead(req) {
+			u.VCPU += max(0, c.held.req.Size.VCPU-c.used.VCPU)
+			u.MemoryMiB += max(0, c.held.req.Size.MemoryMiB-c.used.MemoryMiB)
+			u.VMs += max(0, 1-c.used.VMs)
 		}
 	}
 	return u
@@ -292,6 +318,12 @@ func (s *Server) reapGPUs() {
 	}
 }
 
+// movesOffGPU: a stop that moveOffGPU began is still its own, not the user's too.
+func movesOffGPU(sb *Sandbox) bool {
+	again, _ := sb.Extra["resumeAfterStop"].(bool)
+	return again && sb.Extra["stopReason"] == "gpu_needed"
+}
+
 func (s *Server) moveOffGPU(sb *Sandbox) {
 	if sb.StopID != "" {
 		if o, err := s.stopByID(sb.StopID); err == nil && o.Status == "failing" {
@@ -313,11 +345,14 @@ func (s *Server) gpusJSON(n *Node) []map[string]any {
 	if len(n.Info.GPUs) == 0 {
 		return out
 	}
-	nodes, err := s.Nodes()
-	if err != nil {
-		return out
+	nodes, queue := []*Node{n}, s.gpuQueue()
+	if len(queue) > 0 { // who holds which is a matter of all nodes
+		var err error
+		if nodes, err = s.Nodes(); err != nil {
+			return out
+		}
 	}
-	for _, c := range s.gpuCards(nodes, s.gpuQueue())[n.ID] {
+	for _, c := range s.gpuCards(nodes, queue)[n.ID] {
 		use, k := "free", len(c.sharers)
 		if c.whole != "" {
 			use, k = "whole", 1

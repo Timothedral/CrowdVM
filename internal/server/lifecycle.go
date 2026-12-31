@@ -284,7 +284,11 @@ type bootOpts struct {
 }
 
 func (s *Server) startBoot(sb *Sandbox, o bootOpts) {
-	_ = s.SetSandboxExtra(sb.ID, "boot", pendingBoot{Run: s.startedAt, Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: o.Parent, LiveFrom: o.LiveFrom, State: sb.State, Reason: map[bool]string{true: "evacuated"}[o.Evacuated]})
+	boot := pendingBoot{Run: s.startedAt, Kind: o.Kind, FirstBoot: o.FirstBoot, Parent: o.Parent, LiveFrom: o.LiveFrom, State: sb.State, Reason: map[bool]string{true: "evacuated"}[o.Evacuated]}
+	if sb.Placement.GPU { // it keeps its place in line, also over a restart of the server
+		boot.Since, boot.Deadline = o.Since, o.Deadline
+	}
+	_ = s.SetSandboxExtra(sb.ID, "boot", boot)
 	s.diag.bootBegin(sb.ID, string(o.Kind), sb.NodeID, o.Since)
 	s.Go(func(ctx context.Context) {
 		if err := s.boot(ctx, sb.ID, o); err != nil {
@@ -356,7 +360,10 @@ func (s *Server) requeueBoot(id string, o bootOpts, nf *nodeFullError) bool {
 	}
 	reason, refused, deadline := "capacity", "", o.Deadline
 	if nf.offline {
-		reason, deadline = "node_offline", 0
+		reason = "node_offline"
+		if !sb.Placement.GPU { // one in line for a GPU waits no longer than GPUWait in all
+			deadline = 0
+		}
 	} else if strings.Contains(nf.msg, "disk") {
 		refused = nf.node
 	}
@@ -648,7 +655,8 @@ func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, p
 	}()
 	defer layerWaits.Delete(sbID)
 	for _, id := range missing {
-		lastProgress := store.Now()
+		began := store.Now()
+		lastProgress := began
 		var asked, offlineSince time.Time
 		for {
 			sn, err := s.SnapshotByID(id)
@@ -661,7 +669,7 @@ func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, p
 			layerWaits.Store(sbID, id)
 			if cut := store.Now() - chainUploadTimeout.Milliseconds(); lastProgress < cut {
 				lastProgress = max(lastProgress, s.snapshotUploadProgress(id))
-				if lastProgress < cut {
+				if lastProgress < cut || store.Now()-began > uploadMax.Milliseconds() {
 					return fmt.Errorf("snapshot_unavailable: %s was never uploaded", id)
 				}
 			}
@@ -1209,6 +1217,9 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	// is only forced now.
 	if reason != "evacuated" && reason != "stop_failing_3_days" && sb.Extra["resumeAfterStop"] != nil {
 		_ = s.SetSandboxExtra(sb.ID, "resumeAfterStop", nil)
+		if sb, err = s.SandboxByID(sb.ID); err != nil { // that resume may have begun
+			return nil, err
+		}
 	}
 	if sb.State == api.StateArchiving && sb.StopID != "" {
 		o, err := s.stopByID(sb.StopID)

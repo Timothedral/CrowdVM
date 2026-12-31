@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
@@ -122,4 +123,54 @@ func TestGPUSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("s3", false)
+
+	// A restart gets the GPU back first, unless another VM has it by now.
+	fail := func(id string) {
+		r := n.rec(id)
+		n.setState(r, func(s *proto.VMStatus) { s.State = proto.VMError })
+	}
+	e.waitState(t, "w", proto.VMRunning)
+	fail("w")
+	if err := create("s4", false); err != nil || said() != "share" {
+		t.Fatal(err)
+	}
+	var c *capacityError
+	if _, err := n.RestartVM(context.Background(), "w"); !errors.As(err, &c) || said() != "" || active(n.rec("w").status.State) {
+		t.Fatalf("restarted on a GPU that others use: %v", err)
+	}
+	if err := n.DestroyVM(context.Background(), "s4"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.RestartVM(context.Background(), "w"); err != nil || said() != "whole" {
+		t.Fatalf("restart: %v", err)
+	}
+	if err := n.DestroyVM(context.Background(), "w"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleted while its GPU is on the move: the GPU stays its own until then.
+	atMove, goOn := make(chan struct{}), make(chan struct{})
+	move := n.gpuSwitch.host.helper
+	n.gpuSwitch.host.helper = func(ctx context.Context, a ...string) (string, error) {
+		close(atMove)
+		<-goOn
+		return move(ctx, a...)
+	}
+	created, gone := make(chan error, 1), make(chan error, 1)
+	go func() { created <- create("s5", false) }()
+	<-atMove
+	go func() { gone <- n.DestroyVM(context.Background(), "s5") }()
+	select {
+	case <-gone:
+		t.Fatal("destroyed during the move")
+	case <-time.After(50 * time.Millisecond):
+	}
+	refused("w2", true)
+	close(goOn)
+	<-created
+	<-gone
+	n.gpuSwitch.host.helper = move
+	if err := create("w2", true); err != nil {
+		t.Fatal(err)
+	}
 }

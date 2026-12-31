@@ -926,7 +926,7 @@ func (s *Server) expireSaves() {
 	}
 	rows.Close()
 	for _, v := range overdue {
-		if s.snapshotUploadProgress(v.pending) >= cut {
+		if s.snapshotUploadProgress(v.pending) >= cut && now-v.since < uploadMax.Milliseconds() {
 			continue
 		}
 		if s.snapshotChainStored(v.pending) {

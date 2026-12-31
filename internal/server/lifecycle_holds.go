@@ -94,7 +94,7 @@ func (s *Server) errorHoldEnded(id string) {
 		return
 	}
 	next := "It has no snapshot, so there is nothing to resume. Delete it with crowdvm delete " + id + "."
-	if sb.HeadSnapshotID != "" {
+	if sb.SnapshotsEnabled && sb.HeadSnapshotID != "" {
 		next = "Resume it with crowdvm resume " + id + "."
 	}
 	s.notifySandbox(sb, "forced_stop", "error", errorHold, "Sandbox stopped after 3 days in error",
@@ -168,6 +168,9 @@ func (s *Server) reapHolds() {
 		case s.awaitsNode(sb):
 			s.notifySandbox(sb, "stop_failing", "warning", errorHold, "A stop waits for its node",
 				"The disk of "+sb.Name+" is on a node that is away. It is saved, and the stop ends, when the node is back. Nothing is billed meanwhile.")
+		case movesOffGPU(sb): // never forced: nobody asked for this stop
+			s.notifySandbox(sb, "stop_failing", "warning", errorHold, "A move to another GPU waits for its disk",
+				"The disk of "+sb.Name+" could not be saved yet. CrowdVM keeps trying and then starts the sandbox again. Nothing is billed meanwhile.")
 		case x.req < endAt && !x.forced:
 			s.notifySandbox(sb, "stop_forced", "error", errorHold, "Stop forced after 3 days of failed saves",
 				"Saving the disk of "+sb.Name+" failed for 3 days. The stop was forced; the sandbox keeps its last snapshot.")

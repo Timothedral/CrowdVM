@@ -324,7 +324,8 @@ laptop ran at 49 fps in the sandbox and 6 fps in software. A GTX 1050 Ti ran at
 
 ## Waiting for a whole GPU
 
-Up to four sandboxes share one card so more cards stay free for whole GPU jobs.
+CrowdVM puts four sandboxes on one card before it uses the next, so more cards
+stay free for whole GPU jobs.
 For CUDA or benchmarks that need repeatable speed, `--whole-gpu` gives one
 sandbox the card via VFIO. Even idle, it blocks everyone else until you stop
 or delete it. Prepare elsewhere and delete it right after the job.

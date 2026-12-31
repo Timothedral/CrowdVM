@@ -54,6 +54,8 @@ fi
 card=${2:-none}
 case "$card" in *[!0-9a-f:.]*) card=none ;; esac
 case " $CARDS " in *" $card "*) ;; *) fail "not a GPU of crowdvm-node gpu setup: $card" ;; esac
+exec 9>/run/crowdvm-gpu.lock
+flock -w 20 9 || fail "another GPU is still being moved"
 slot=${card%.*}
 fns=$(cd "$DEV" && echo "$slot".*)
 group=/dev/vfio/$(basename "$(readlink "$DEV/$card/iommu_group")")

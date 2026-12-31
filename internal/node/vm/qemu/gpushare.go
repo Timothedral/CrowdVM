@@ -129,13 +129,13 @@ func (g *gpuShare) device() string {
 	return "virtio-gpu-gl-pci,venus=on,blob=on,hostmem=4G"
 }
 
-// shareNodes lists the render nodes to share from (Linux): want, or all but those
-// of Options.GPUCards, which come and go.
+// shareNodes lists the render nodes to share from (Linux): want or all, but not
+// those of Options.GPUCards, which come and go.
 func (d *Driver) shareNodes(want string) []string {
-	if want != "" {
-		return []string{want}
+	nodes := []string{want}
+	if want == "" {
+		nodes, _ = filepath.Glob("/dev/dri/renderD*")
 	}
-	nodes, _ := filepath.Glob("/dev/dri/renderD*")
 	slices.Sort(nodes)
 	return slices.DeleteFunc(nodes, func(n string) bool {
 		return slices.ContainsFunc(d.opt.GPUCards, func(a string) bool { c, err := renderNode(a); return err == nil && c == n })

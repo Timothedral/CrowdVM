@@ -1,6 +1,13 @@
 package server
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+	"time"
+)
+
+// uploadMax is how long somebody waits for a layer at most: the progress may be
+// that of other layers of its node.
+const uploadMax = 24 * time.Hour
 
 // snapshotUploadProgress is the last time the server stored a layer of this
 // chain or received bytes from a holder of a missing layer. A layer can wait

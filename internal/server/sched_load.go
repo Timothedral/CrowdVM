@@ -109,6 +109,11 @@ func (l liveLoad) hot() bool {
 	return l.CPU >= hotCPU || l.CPUPressure >= hotCPUPressure && l.CPU >= hotCPUWaiting || l.MemPressure >= hotMemPressure || l.IOFull >= hotIOFull
 }
 
+// lowMemory: the host has too little memory left for sz.
+func (l *liveLoad) lowMemory(sz api.SizeSpec) bool {
+	return l != nil && l.MemTotalMiB > 0 && l.MemAvailMiB > 0 && l.MemAvailMiB < sz.MemoryMiB/4+memFloorMiB // 0: not measured (no MemAvailable)
+}
+
 // liveLoad returns the node's load, nil when it reports none or it is stale.
 func (c *NodeConn) liveLoad(now time.Time) *liveLoad {
 	if c == nil {
@@ -214,10 +219,10 @@ func assess(c proto.Capacity, used proto.Usage, sz api.SizeSpec, ll *liveLoad) (
 	cpu := float64(used.VCPU+sz.VCPU) / float64(c.VCPU)
 	mem := float64(used.MemoryMiB+sz.MemoryMiB) / float64(c.MemoryMiB)
 	if ll != nil {
-		if ll.MemTotalMiB > 0 && ll.MemAvailMiB > 0 { // 0: not measured (no MemAvailable)
-			if ll.MemAvailMiB < sz.MemoryMiB/4+memFloorMiB {
-				return 0, false, "host low on memory"
-			}
+		if ll.lowMemory(sz) {
+			return 0, false, "host low on memory"
+		}
+		if ll.MemTotalMiB > 0 && ll.MemAvailMiB > 0 {
 			mem = max(mem, 1-float64(ll.MemAvailMiB-sz.MemoryMiB)/float64(ll.MemTotalMiB))
 		}
 		cpu = max(cpu, ll.CPU)

@@ -125,11 +125,12 @@ func (s *Server) neverFitsErr(req schedReq, orig error) error {
 }
 
 // queueBoot parks sb (no node) until a node has room, then boots it.
-func (s *Server) queueBoot(id string, pb pendingBoot) { s.queueBootFrom(id, "", pb) }
+func (s *Server) queueBoot(id string, pb pendingBoot) bool { return s.queueBootFrom(id, "", pb) }
 
 // queueBootFrom is queueBoot for a boot that node did not take ("" = always).
 // It does nothing when the sandbox came up or left that node meanwhile: a node
-// that returns may report the machine of the boot at this moment.
+// that returns may report the machine of the boot at this moment. Nor does it
+// resume_after_stop when a stop called that off (requestStopLocked).
 func (s *Server) queueBootFrom(id, node string, pb pendingBoot) bool {
 	now := store.Now()
 	if pb.Since == 0 {
@@ -146,7 +147,8 @@ func (s *Server) queueBootFrom(id, node string, pb pendingBoot) bool {
 		pb.State = api.StateProvisioning
 	}
 	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_set(extra, '$.pendingBoot', json(?)), node_id=NULL, state=?, error=NULL, updated_at=? WHERE id=?
-		AND (?='' OR node_id=? AND state IN ('provisioning','provisioned','cloning','error'))`, mustJSON(pb), pb.State, now, id, node, node)
+		AND (?='' OR node_id=? AND state IN ('provisioning','provisioned','cloning','error'))
+		AND (?<>'resume_after_stop' OR json_extract(extra,'$.resumeAfterStop') AND deleted_at IS NULL)`, mustJSON(pb), pb.State, now, id, node, node, pb.Reason)
 	if err != nil {
 		return false
 	}
@@ -239,7 +241,7 @@ func (s *Server) tryPlace(id string) bool {
 		return false
 	}
 	o := bootOpts{Kind: pb.Kind, FirstBoot: pb.FirstBoot, Parent: pb.Parent, LiveFrom: pb.LiveFrom, Cleanup: pb.Cleanup, Tried: pb.Tried, Evacuated: pb.Reason == "evacuated", Since: pb.Since}
-	if s.hasLocation(pb.Parent, sb.NodeID) { // boots at once: a node that keeps refusing does not extend the wait
+	if sb.Placement.GPU || s.hasLocation(pb.Parent, sb.NodeID) { // boots at once: a node that keeps refusing does not extend the wait
 		o.Deadline = pb.Deadline
 	}
 	s.startBoot(sb, o)
@@ -490,9 +492,15 @@ func (s *Server) afterStopResume(id string) {
 	if sb.HeadSnapshotID == "" && !sb.FirstBootDone {
 		kind, first = proto.BootCreate, true
 	}
-	prev := sb.NodeID
+	pb := pendingBoot{Kind: kind, FirstBoot: first, Parent: sb.HeadSnapshotID, Prefer: sb.NodeID, Reason: "resume_after_stop"}
+	if sb.Extra["gpuMovedAt"] != nil { // nobody asked for its stop: it waits for a GPU as long as others do for theirs
+		pb.Deadline = store.Now() + GPUWait.Milliseconds()
+	}
+	if !s.queueBoot(id, pb) {
+		_ = s.updateSandbox(id, map[string]any{"stopped_at": store.Now(), "archive_after": nil})
+		return
+	}
 	s.recordStart(sb.Wallet(), sb.OwnerID)
-	s.queueBoot(id, pendingBoot{Kind: kind, FirstBoot: first, Parent: sb.HeadSnapshotID, Prefer: prev, Reason: "resume_after_stop"})
 	s.Bus.Publish(Event{Type: EvSandboxState, SandboxID: sb.ID, SandboxName: sb.Name, OwnerID: sb.OwnerID, OrgID: sb.OrgID, PreviousState: api.StateArchived, State: api.StateProvisioning})
 }
 

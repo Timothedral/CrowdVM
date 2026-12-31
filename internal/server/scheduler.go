@@ -317,7 +317,10 @@ func (s *Server) pick(req schedReq) (best candidate, err error) {
 	if slices.ContainsFunc(nodes, func(n *Node) bool { return len(n.Info.GPUs) > 0 }) {
 		queue = s.gpuQueue()
 	}
-	gpus := s.gpuCards(nodes, queue)
+	var gpus map[string][]*gpuCard
+	if len(queue) > 0 || req.Placement.GPU || req.Placement.SharedGPU != "" {
+		gpus = s.gpuCards(nodes, queue)
+	}
 	// After the reservations: one that has left meanwhile must not make room twice.
 	req.Without = slices.DeleteFunc(slices.Clone(req.Without), func(w *Sandbox) bool {
 		return !slices.ContainsFunc(s.sparesOn(w.NodeID), func(sb *Sandbox) bool { return sb.ID == w.ID })

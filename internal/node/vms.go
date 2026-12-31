@@ -240,16 +240,19 @@ func (n *Node) CreateVM(spec proto.VMSpec) (proto.VMStatus, error) {
 	r := &vmRec{id: spec.SandboxID, spec: spec, lastSnap: time.Now(),
 		status: proto.VMStatus{SandboxID: spec.SandboxID, State: proto.VMStarting, GPU: gpuOf(spec), SharedCPU: spec.SharedCPU}}
 	r.bootCtx, r.abort = context.WithCancel(n.ctx)
+	r.op.Lock() // a destroy waits: the GPU stays this VM's until it is where it needs it
 	n.vms[spec.SandboxID] = r
 	st := r.status
 	n.mu.Unlock()
-	if err := n.prepareGPU(spec); err != nil {
+	err := n.prepareGPU(spec)
+	if err != nil {
 		r.abort()
 		n.mu.Lock()
-		if n.vms[r.id] == r {
-			delete(n.vms, r.id)
-		}
+		delete(n.vms, r.id)
 		n.mu.Unlock()
+	}
+	r.op.Unlock()
+	if err != nil {
 		return proto.VMStatus{}, &capacityError{err.Error()}
 	}
 	n.saveSpecs()
@@ -764,7 +767,12 @@ func (n *Node) RestartVM(ctx context.Context, id string) (proto.VMStatus, error)
 	if full { // it would lose what the guest had not written, for nothing
 		return proto.VMStatus{}, errDrivePaused
 	}
+	undo, err := n.retakeGPU(r)
+	if err != nil {
+		return proto.VMStatus{}, err
+	}
 	if err := n.drv.Restart(ctx, id); err != nil {
+		undo()
 		return proto.VMStatus{}, err
 	}
 	n.setState(r, func(s *proto.VMStatus) {
