@@ -11,7 +11,7 @@ from CrowdVM's own names.
 | Boat's cloud | Your server (`crowdvm-server`) and your colleagues' machines (`crowdvm-node`) |
 | `https://…` API host | `http://<server>:8420/api/v1` (HTTPS only with `--tls-cert`) |
 | Plans, cards, invoices | Credits: 1 credit = 1 hour of a `default` sandbox; node owners earn what sandboxes spend. See [Node owner guide](node-owners.md#credits) |
-| Regions | Node labels and placement (`--node-label`, `--min-tier`, `--gpu`) |
+| Regions | Node labels and placement (`--node-label`, `--min-tier`, `--gpu`, `--whole-gpu`) |
 | Boat's public URL domain | `<server IP>.nip.io` or your `--public-domain`. See [Public URLs](public-urls.md) |
 | Operator-run isolation | Node owners can read the sandboxes they host. See [Security model](security.md) |
 

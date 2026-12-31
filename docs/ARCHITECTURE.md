@@ -657,7 +657,27 @@ admins can grant credits. Enforcement is optional and off by default.
 
 ### GPUs (node, qemu driver)
 
-* **Passthrough (VFIO), what `--gpu` / `placement.gpu` gives.** The owner
+* **Shared or whole, as asked for.** `--gpu` (`placement.sharedGpu`) shares a
+  GPU, `--whole-gpu` (`placement.gpu`) gives one sandbox a GPU to itself. The
+  server picks the card (`VMSpec.GPUCard`, `internal/server/gpus.go`): up to 4
+  sharers per card, fullest card first, so that others stay whole. Whole requests
+  wait in line (first come, first served, at most 12 h). Each holds the card that
+  is free soonest: nobody new gets on it, and its node keeps the RAM, vCPUs and
+  slot free. After 1 h of waiting the sharers of that card get a 10 minute warning
+  and are then stopped (reason `gpu_needed`) and resumed on another shared GPU.
+* **A GPU that switches** (`internal/node/gpu_switch.go`). VFIO takes a GPU away
+  from the host, sharing needs it in the host's driver, and only root may move
+  it. `sudo crowdvm-node gpu setup ADDR...` installs a root helper
+  (`cmd/crowdvm-node/gpu-helper.sh`) and a sudo rule for it. If it covers all of
+  `gpu.passthrough`, the node moves each card before the VM that needs it starts.
+  It offers a card once it has been both ways (`PassthroughGPU.Shared`). NVIDIA's
+  libraries open every card they see and would block a later move, so a QEMU that
+  shares one runs in a mount namespace without the others' device files
+  (`vm/qemu/hide_linux.go`). The helper refuses while a program has the card
+  open: the kernel would otherwise wait for it forever.
+* **Passthrough (VFIO), what `--whole-gpu` / `placement.gpu` gives.** Without the
+  helper every listed GPU has to be with VFIO from the start and goes to one
+  sandbox at a time. The owner
   lists GPUs to lend: `crowdvm-node config set gpu.passthrough
   0000:0b:00.0[,…]`. At start the node checks each (`internal/node/gpu.go`):
   Linux, a display controller, IOMMU on, every non-bridge device of its
@@ -692,8 +712,7 @@ admins can grant credits. Enforcement is optional and off by default.
   `Bench.GPUs`, which places on nodes that cannot give the VM a GPU), and
   set `VMSpec.GPU = true` for such sandboxes on create, resume and fork. A
   503 `out_of_capacity` from the node means "wait for capacity", not error.
-  Show `gpus`/`virgl` in `crowdvm nodes`. `--gpu` help: "a GPU passed
-  through to the sandbox (VFIO)".
+  Show `gpus`/`virgl` in `crowdvm nodes`.
 * **Server:** `NetworkBench.Internet` (`reachable|unreachable`) and
   `internetLatencyMs` are new benchmark fields (the node's own internet,
   which its sandboxes use); usable for placement or display.

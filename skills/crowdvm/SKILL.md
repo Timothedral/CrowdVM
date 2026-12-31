@@ -93,11 +93,15 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   Idle CPU is shared. Book only the RAM the job needs, as others cannot use it.
   Go up if the job runs out of RAM. Follow the size hint next time for similar work.
   `crowdvm limits` shows what you may start, `crowdvm nodes` the pool.
-- Use `--shared-gpu` for rendering, screenshots, WebGL/WebGPU, headless game
-  clients and graphics tests. If OpenGL is enough, `--shared-gpu=opengl` fits
-  more nodes. Use `--gpu` only for CUDA or benchmarks that need the whole card.
-  Don't pin `--node` just to get a GPU. It waits even when other nodes are idle.
-- A sandbox stops itself 1 hour after create or resume, and a job that runs longer
+- For rendering and graphics tests use `--gpu` (shared Vulkan and OpenGL, no CUDA).
+  `--gpu=opengl` fits more nodes, including Windows. Speed and video memory vary.
+  Avoid `--node` unless you need that machine. It can wait while others sit idle.
+- Use `--whole-gpu` only for CUDA or benchmarks that need repeatable speed.
+  You may wait hours. Sandboxes sharing the card have to move. Even idle, you
+  block everyone else until you stop or delete the sandbox. Clone, build and
+  download first without a GPU, then `crowdvm stop "$id"` and
+  `crowdvm resume "$id" --whole-gpu`. Stop or delete it right after the job.
+- A sandbox stops itself 1 hour after it starts, and a job that runs longer
   dies with it. Pass `--ttl SECONDS` or `--no-auto-stop`, or run
   `crowdvm extend "$id" --hours 4`. Commands, SSH and services do not move the
   deadline. A running agent prompt does.
@@ -156,7 +160,8 @@ for j in $jobs; do crowdvm wait "${j%:*}" "${j#*:}"; done
 - A fork copies the disk, not running programs. Start them again in the fork. Docker
   containers that ran and enabled systemd services start by themselves.
 - Each sandbox needs room on a node. Without `--fail-fast`, `new`, `fork`, `run` and
-  `resume` wait up to 15 minutes for room. To size the batch, see the next section.
+  `resume` wait up to 15 minutes for room (12 hours for a whole GPU).
+  To size the batch, see the next section.
 - `crowdvm snapshot "$base" NAME` saves the disk; `crowdvm new --from NAME` starts from
   it later (`--count N` creates N at once and does not wait until they are ready).
 - To put a coding agent to work inside a sandbox, run
@@ -284,7 +289,7 @@ Debug with `crowdvm status`, `crowdvm notices`, `crowdvm info ID`, `crowdvm ps I
 - Private URLs, desktop links and `cvm_` keys are secrets. Keep them out of logs,
   commits and public places.
 - [references/cli.md](references/cli.md): every command and flag, placement
-  (`--shared-gpu`, `--gpu`, `--nested`, `--node`), snapshots, environments, integrated agents, API keys.
+  (`--gpu`, `--whole-gpu`, `--nested`, `--node`), snapshots, environments, integrated agents, API keys.
 - [references/in-sandbox.md](references/in-sandbox.md): the machine, network, env
   vars, what a snapshot keeps, systemd and pre-stop examples, desktop.
 - [references/api.md](references/api.md): the HTTP API and the docs endpoints.

@@ -38,9 +38,9 @@ func (a *App) placement(s *sandboxFlags) (*client.Placement, error) {
 	switch {
 	case err != nil || p == nil:
 	case p.GPU:
-		fmt.Fprintln(a.Err, "crowdvm: --whole-gpu takes a GPU away from all others until you delete the sandbox, and may wait in line for it. Delete it right after the CUDA job or benchmark. For anything else use --gpu.")
+		fmt.Fprintln(a.Err, "crowdvm: --whole-gpu may wait hours and force other sandboxes to move. Even idle, your sandbox blocks the GPU until you stop or delete it. Delete it right after the CUDA job or benchmark. For rendering, use --gpu.")
 	case p.SharedGPU != "":
-		fmt.Fprintln(a.Err, "crowdvm: --gpu is a shared GPU: "+map[bool]string{true: "OpenGL only", false: "Vulkan and OpenGL"}[p.SharedGPU == "opengl"]+", no CUDA, speed varies. CUDA and exact benchmarks need --whole-gpu.")
+		fmt.Fprintln(a.Err, "crowdvm: --gpu shares a GPU ("+map[bool]string{true: "OpenGL only", false: "Vulkan and OpenGL"}[p.SharedGPU == "opengl"]+", no CUDA). Speed and video memory vary. For CUDA use --whole-gpu.")
 	}
 	return p, err
 }
@@ -86,13 +86,13 @@ func (s *sandboxFlags) bind(cmd *cobra.Command, lifecycle bool) {
 	f.BoolVar(&s.noEnv, "no-env", false, "give the sandbox none of your secrets")
 	f.BoolVar(&s.failFast, "fail-fast", false, "fail with no_ready_machine instead of waiting for capacity")
 	for _, name := range []string{"gpu", "shared-gpu"} { // the second is its name before 0.1.18
-		f.StringVar(&s.gpu, name, "", "placement: hardware rendering on a GPU that other sandboxes use too, no CUDA; "+
-			"Vulkan and OpenGL, or --gpu=opengl when OpenGL is enough (more nodes)")
+		f.StringVar(&s.gpu, name, "", "placement: render on a shared GPU (no CUDA). "+
+			"Use --gpu for Vulkan and OpenGL or --gpu=opengl for OpenGL alone (more nodes)")
 		f.Lookup(name).NoOptDefVal = "vulkan"
 	}
 	f.Lookup("shared-gpu").Hidden = true
-	f.BoolVar(&s.wholeGPU, "whole-gpu", false, "placement: a GPU for this sandbox alone, for CUDA or exact benchmarks; "+
-		"waits in line for one, and nobody else can use it until you delete the sandbox")
+	f.BoolVar(&s.wholeGPU, "whole-gpu", false, "placement: reserve a GPU only for CUDA or benchmarks that need repeatable speed. "+
+		"May wait hours and displace other sandboxes. Blocks others even when idle until you stop or delete the sandbox")
 	f.BoolVar(&s.nested, "nested", false, "placement: run on a node with nested virtualization (KVM inside the sandbox)")
 	f.StringVar(&s.node, "node", "", "placement: run on this node (id or name, see: crowdvm nodes)")
 	f.StringArrayVar(&s.nodeLabels, "node-label", nil, "placement: node label KEY=VALUE that must match (repeatable)")

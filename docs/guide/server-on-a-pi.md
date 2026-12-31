@@ -83,7 +83,7 @@ almost nothing. Every heartbeat carries the node machine's live load: CPU busy, 
 available and, on Linux, pressure stall information (PSI). The scheduler then:
 
 1. keeps the hard limits: a sandbox only goes where its size fits what the owner
-   shares, and placement rules (`--gpu`, `--min-tier`, labels, trust) still apply;
+   shares, and placement rules (`--gpu`, `--whole-gpu`, `--min-tier`, labels, trust) still apply;
 2. skips a host that is short of memory (its owner's programs use it);
 3. prefers cool hosts: a host whose CPU is busy, or whose tasks stall on CPU or memory,
    gets a sandbox only when no other node fits, unless it holds the sandbox's newest

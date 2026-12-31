@@ -299,9 +299,9 @@ Linux. On Windows they get equal shares.
 
 ## Rendering with a shared GPU
 
-`crowdvm new --shared-gpu` gives you Vulkan and OpenGL while the node's screen
+`crowdvm new --gpu` gives you Vulkan and OpenGL while the node's screen
 and other sandboxes keep using the GPU. If OpenGL is enough, use
-`--shared-gpu=opengl` to include Windows nodes too. Sharing gives you no
+`--gpu=opengl` to include Windows nodes too. Sharing gives you no
 guaranteed speed or video memory. CUDA, OptiX and `nvidia-smi` are unavailable.
 
 **OpenGL** works off-screen with EGL right away. OpenGL apps in a window
@@ -321,6 +321,26 @@ renderer.
 In a 1280×720 Vulkan test with a heavy pixel shader and 2 vCPUs, an Intel HD 520
 laptop ran at 49 fps in the sandbox and 6 fps in software. A GTX 1050 Ti ran at
 322 fps in the sandbox, 311 fps directly on the node and 7 fps in software.
+
+## Waiting for a whole GPU
+
+Up to four sandboxes share one card so more cards stay free for whole GPU jobs.
+For CUDA or benchmarks that need repeatable speed, `--whole-gpu` gives one
+sandbox the card via VFIO. Even idle, it blocks everyone else until you stop
+or delete it. Prepare elsewhere and delete it right after the job.
+
+Requests wait in order of arrival for up to 12 hours. `crowdvm new` shows your
+place in line (`gpuQueuePlace` in JSON). The sandbox starts automatically when
+a card is free. Its auto-stop timer starts then. Use `--fail-fast` to skip the wait.
+
+The next card in line takes no new sandboxes. After an hour of waiting, sandboxes
+sharing that card get 10 minutes to save work. CrowdVM then stops them, saves
+their disks and starts them on another shared GPU when one has room. Files stay.
+All processes end. CrowdVM never moves sandboxes this way if snapshots are off.
+
+Every `crowdvm` command for an affected sandbox prints the warning on stderr
+(`gpuMoveAt` in JSON). If you hold a whole GPU and someone is waiting, each
+command reminds you when they joined the queue (`gpuWantedSince`).
 
 ## Spare sandboxes
 

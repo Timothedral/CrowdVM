@@ -305,7 +305,7 @@ func flatNode(n M, detail bool) M {
 		"os": info["os"], "arch": info["arch"], "driver": info["driver"], "version": info["version"], "labels": info["labels"],
 		"capacity": info["capacity"], "usage": n["usage"], "tier": b["tier"], "score": b["score"], "categories": b["categories"],
 		"gpus": len(b["gpus"].([]M)), "nested": b["virtualization"].(M)["nested"], "accel": b["virtualization"].(M)["accel"], "lastSeenAt": n["lastSeenAt"],
-		"paused": n["paused"] == true, "pauseReason": n["pauseReason"], "evacuation": n["evacuation"], "update": n["update"], "directHost": n["directHost"]}
+		"paused": n["paused"] == true, "pauseReason": n["pauseReason"], "evacuation": n["evacuation"], "update": n["update"], "directHost": n["directHost"], "gpuCards": n["gpuCards"]}
 	if n["online"] == true {
 		m["connectedAt"] = ts(ago(26 * time.Hour))
 	}
@@ -401,7 +401,10 @@ func seed() {
 	upd := func(state, version, msg string) M {
 		return M{"state": state, "version": version, "latest": "0.1.6", "command": "crowdvm-node update", "message": msg}
 	}
-	set("node_p8l4s6ue", M{"paused": true, "pauseReason": "owner", "directHost": "192.168.178.31",
+	set("node_p8l4s6ue", M{"gpuCards": []M{
+		{"address": "0000:81:00.0", "model": "GeForce RTX 3090", "use": "shared", "sandboxes": 3, "shareable": true, "kept": false},
+		{"address": "0000:c1:00.0", "model": "GeForce RTX 3090", "use": "whole", "sandboxes": 1, "shareable": true, "kept": true}},
+		"paused": true, "pauseReason": "owner", "directHost": "192.168.178.31",
 		"update": upd("outdated", "0.1.3", "This crowdvm-node misses a required update: it gets no new sandboxes. Run `crowdvm-node update`.")})
 	nodeByID("node_p8l4s6ue")["info"].(M)["version"] = "0.1.3"
 	set("node_q2z6r3vn", M{"update": upd("available", "0.1.0", "crowdvm-node 0.1.6 is available. Run `crowdvm-node update`.")})

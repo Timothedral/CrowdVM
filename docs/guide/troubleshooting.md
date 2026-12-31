@@ -13,10 +13,14 @@ Every API error has a `code`. The CLI prints it, and `--json` puts it in the las
 ## Sandboxes
 
 **`crowdvm new` waits and nothing happens.** No online node has room for the size
-you asked for. Without `--fail-fast` the server waits up to 15 minutes for capacity
+you asked for. Without `--fail-fast` the server usually waits up to 15 minutes for capacity
 (`waitingForCapacity: true` in `crowdvm info`). Try a smaller `--type`, drop
 placement flags (`--gpu`, `--min-tier`, `--node`), or stop sandboxes you no longer
 need. `crowdvm nodes` shows free capacity.
+
+**`crowdvm new --whole-gpu` shows a place in line.** The sandbox starts on its
+own when a card is free. The [queue](sandboxes.md#waiting-for-a-whole-gpu) can
+take up to 12 hours. For rendering, use `--gpu` instead.
 
 **The sandbox is `degraded`.** The node stopped hearing from the VM (three missed
 health checks), or the node itself answers slowly. It often recovers by itself. If not:

@@ -363,6 +363,9 @@ export function shareText(sb) {
 export function problem(sb) {
   if (sb.state === 'error') return ['err', sb.error || 'It failed. Resume it to try again.'];
   if (sb.stop?.status === 'failing') return ['warn', `Stopping fails and is tried again: ${sb.stop.error}`];
+  if (sb.gpuQueuePlace) return ['warn', `Waiting in line for a whole GPU, place ${sb.gpuQueuePlace}.`];
+  if (sb.gpuMoveAt) return ['warn', `Another sandbox needs its GPU whole. It stops at ${new Date(sb.gpuMoveAt).toLocaleTimeString([], { timeStyle: 'short' })} and starts again on another one.`];
+  if (sb.gpuWantedSince) return ['warn', 'Others wait for its GPU. Delete it when it is done.'];
   if (sb.health === 'degraded') return ['warn', sb.healthReason || 'The server cannot fully reach this machine. It keeps running.'];
   return null;
 }

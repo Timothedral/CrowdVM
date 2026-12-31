@@ -74,7 +74,7 @@ hardware virtualization the score is halved (software emulation) or quartered (n
 | platinum | 750 and up |
 
 Users ask for nodes with `crowdvm new --min-tier gold` or `--category cpu=high`. The
-scheduler also places by `--gpu` (a GPU you pass through, see below), `--nested` (KVM
+scheduler also places by `--gpu` (shared), `--whole-gpu` (VFIO), `--nested` (KVM
 inside the sandbox), `--node` and `--node-label`. Set labels with `crowdvm nodes update <node> --label room=2 --label
 gpu=a100` (this replaces all labels; `--label ""` removes them all).
 
@@ -348,7 +348,7 @@ number moves the port. Restart the node after a change.
 ### Share your GPU
 
 Sharing is on by default when your machine supports it. Sandboxes that request
-`--shared-gpu` can render while your screen and other sandboxes use the same GPU.
+`--gpu` can render while your screen and other sandboxes use the same GPU.
 Their graphics commands run in your graphics driver, increasing the attack surface.
 A heavy job can make your screen stutter.
 
@@ -359,7 +359,7 @@ A heavy job can make your screen stutter.
   `qemu-ui-egl-headless` and `virglrenderer`.
 - **Windows** shares OpenGL only (up to 4.2 in our tests). You need QEMU 11.2
   and a card that supports Direct3D 11. Sandboxes can request it with
-  `--shared-gpu=opengl`.
+  `--gpu=opengl`.
 
 To turn sharing off, run `crowdvm-node config set gpu.share off`. On Linux, replace
 `off` with a device path such as `/dev/dri/renderD128` to choose a GPU. Restart the
@@ -369,9 +369,35 @@ stop. If sharing is unavailable, look for
 
 ### GPU passthrough
 
-For CUDA, `crowdvm new --gpu` requests a whole GPU. Only one sandbox can use it
-at a time. VFIO passthrough takes the GPU away from your desktop, so lend a second
-GPU and keep the one that drives your screen. Passthrough is Linux only.
+On Linux you can offer a GPU that drives no screen. Keep using `gpu.share`
+for your display card. A sandbox that asks for `--whole-gpu` gets a card to
+itself via VFIO until it stops or is deleted.
+
+#### Switch NVIDIA cards between shared and whole use
+
+Enable the IOMMU (Intel VT-d or AMD-Vi) and find the cards with `lspci -D`.
+On Ubuntu, sharing needs `qemu-system-modules-opengl`, `virgl-server` and
+`libnvidia-extra-<driver version>`. Run setup once with your PCI addresses,
+then set the same addresses as a comma-separated list and restart the node.
+
+```sh
+sudo crowdvm-node gpu setup 0000:81:00.0 0000:c1:00.0
+crowdvm-node config set gpu.passthrough 0000:81:00.0,0000:c1:00.0
+```
+
+Setup installs a small root helper at `/usr/local/sbin/crowdvm-gpu`, a sudo
+rule for that program alone and, on Ubuntu, an AppArmor profile.
+`sudo crowdvm-node gpu setup --remove` removes all three.
+
+The node switches each card independently between the NVIDIA driver for sharing
+and VFIO for whole GPU jobs. This takes a second or two. You can leave the cards
+on the NVIDIA driver at boot. If another program uses a card, the node waits
+until the program releases it before offering it.
+
+#### Offer whole cards only
+
+Without `gpu setup`, each card in `gpu.passthrough` must be bound to
+`vfio-pci` and serves one sandbox at a time.
 
 1. Turn the IOMMU on: VT-d (Intel) or AMD-Vi/IOMMU in the firmware, and boot with
    `intel_iommu=on iommu=pt` (Intel) or `amd_iommu=on iommu=pt` (AMD).

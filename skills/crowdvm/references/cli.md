@@ -270,15 +270,22 @@ Placement flags (on `new`, `fork`, `resume`, `run`):
 
 | Flag | Meaning |
 |---|---|
-| `--shared-gpu` | Vulkan and OpenGL on a shared GPU (`placement.sharedGpu: "vulkan"`) |
-| `--shared-gpu=opengl` | OpenGL is enough, so Windows nodes also qualify (`placement.sharedGpu: "opengl"`) |
-| `--gpu` | Whole GPU via VFIO for CUDA or benchmarks that need the whole card (`placement.gpu`). Cannot combine with `--shared-gpu` |
+| `--gpu` | Shared Vulkan and OpenGL for rendering, no CUDA (`placement.sharedGpu: "vulkan"`) |
+| `--gpu=opengl` | OpenGL is enough, so Windows nodes also qualify (`placement.sharedGpu: "opengl"`) |
+| `--whole-gpu` | Exclusive VFIO access only for CUDA or benchmarks that need repeatable speed (`placement.gpu: true`) |
 | `--nested` | Nested virtualization (KVM inside the sandbox) |
 | `--min-tier bronze\|silver\|gold\|platinum` | Minimum node tier |
 | `--category DIM=LEVEL` | Minimum benchmark level, e.g. `cpu=high` (`low\|medium\|high\|extreme`; repeatable) |
 | `--node ID\|NAME` | This node |
 | `--node-label KEY=VALUE` | Node label that must match (repeatable) |
-| `--fail-fast` | Fail with `no_ready_machine` instead of waiting up to 15 minutes |
+| `--fail-fast` | Fail with `no_ready_machine` instead of waiting |
+
+Choose one GPU flag. A whole GPU blocks others even when idle until you stop
+or delete the sandbox. Prepare elsewhere and delete it right after the job.
+The usual 15-minute wait limit rises to 12 hours for a whole GPU. `new` shows
+your place (`gpuQueuePlace`). The sandbox starts automatically, then its timer starts.
+Watch stderr for a pending move (`gpuMoveAt`, files stay but processes end) or
+a reminder that someone needs your whole GPU (`gpuWantedSince`).
 
 Node administration (`nodes drain|undrain|remove|update|join-token|join-tokens`) is for
 admins; `crowdvm admin ...` holds the server administration commands.
