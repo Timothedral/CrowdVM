@@ -442,6 +442,20 @@ while it is paused (by you or by the schedule), but not while it is drained.
 
 ## Taking the machine back
 
+The easiest way is the tray icon (Linux only for now). Run `crowdvm-node tray`
+for this session or `crowdvm-node tray --install` for now and at each login.
+`crowdvm-node tray --remove` removes the icon without changing sharing.
+
+Choose **Full** for your configured limits or **Half** for half the CPUs and RAM.
+**Off in 10 minutes** gives users time to save work. **Off now** skips the wait.
+Both move sandboxes to other machines. Files stay, but all processes end.
+Sandboxes without snapshots are erased.
+
+Without the icon, run `crowdvm-node config set offer "off 10m"`. Use `off` for
+an immediate stop, or `full` or `half` to share again. Your schedule still applies.
+
+You can also manage the node remotely.
+
 | You want to… | Do this | Running sandboxes |
 |---|---|---|
 | Stop for a while | Pause, or let the schedule pause it | keep running |

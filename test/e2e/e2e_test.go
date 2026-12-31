@@ -49,6 +49,7 @@ var lanes = [][]group{
 		{"spare", testSpare},
 		{"shared-cpu", testSharedCPU},
 		{"task", testTask},
+		{"leave", testLeave},
 		{"files", testFiles},
 		{"host", testHost},
 		{"desktop", testDesktop},

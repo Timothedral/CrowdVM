@@ -277,6 +277,9 @@ func (s *Server) giveTaskPlace(c *Ctx, u *User, org *Org, id, key string, gib in
 	}
 	sandbox, most, dirs := "", 0, []string(nil)
 	for _, sb := range s.taskSandboxes(`owner_id=? AND COALESCE(org_id,'')=? AND `+liveStates, u.ID, orgID(org)) {
+		if s.moveAt(sb) != nil {
+			continue
+		}
 		if free, in := s.taskRoom(sb); takesTasks(sb) && s.tasksKnown(sb) && free >= gib && free > most {
 			sandbox, most, dirs = sb.ID, free, in
 		}

@@ -34,6 +34,12 @@ Use it instead of 'sleep' and a look at the log.
 A process id counts until the sandbox restarts; then it can be another command's.
 Waiting never stops a command: after --timeout seconds it exits with 124 and the
 command runs on. Cut connections do not end the wait, but --timeout does.
+
+If the machine owner gives notice during the wait, the CLI prints a warning
+to stderr and exits early with 124. Finish or save work before the deadline.
+A move keeps files and ends all processes. Without snapshots, the sandbox
+and its files are erased.
+
 125 = an error of CrowdVM.`,
 		Example: `  pid=$(crowdvm exec bx_f7k2q9hd --detach --json=false "make test > test.log 2>&1")
   crowdvm wait bx_f7k2q9hd "$pid"
@@ -93,10 +99,13 @@ command runs on. Cut connections do not end the wait, but --timeout does.
 // waitProcess waits until ctx ends; parent tells a timeout from Ctrl-C.
 func (a *App) waitProcess(ctx, parent context.Context, c *client.Client, id string, pid, lines int) (int, error) {
 	const end = 1 << 50 // offsets past all output: only its end is of interest
-	f := &follower{a: a, c: c, id: id, pid: pid, out: end, err: end, emit: func(client.AttachFrame) error { return nil }}
+	f := &follower{a: a, c: c, id: id, wake: true, pid: pid, out: end, err: end, emit: func(client.AttachFrame) error { return nil }}
 	exit, err := f.follow(ctx)
+	soon := false
 	switch {
 	case err == nil:
+	case errors.Is(err, errMoves):
+		exit, soon = nil, true
 	case parent.Err() != nil:
 		return 0, context.Canceled
 	case ctx.Err() != nil:
@@ -110,6 +119,11 @@ func (a *App) waitProcess(ctx, parent context.Context, c *client.Client, id stri
 	if d, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
 		look, cancel = context.WithDeadline(parent, d.Add(lastLook))
+		defer cancel()
+	}
+	if soon {
+		var cancel context.CancelFunc
+		look, cancel = context.WithTimeout(look, lastLook)
 		defer cancel()
 	}
 	st, err := f.status(look, 64<<10)
@@ -158,7 +172,7 @@ var untilRound = 3600
 // waitUntil runs the check in a loop in the sandbox, so that it costs one
 // request and no round trips.
 func (a *App) waitUntil(ctx context.Context, c *client.Client, id, check string, timeout int) error {
-	parent := ctx
+	parent, start := ctx, time.Now()
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second+lastLook)
@@ -172,7 +186,7 @@ func (a *App) waitUntil(ctx context.Context, c *client.Client, id, check string,
 		if timeout > 0 {
 			round = min(left, round)
 		}
-		res, err = a.runRemote(ctx, c, id, client.CommandRequest{TimeoutSeconds: round, StartWithin: c.Patience,
+		res, err = a.runRemote(ctx, c, id, client.CommandRequest{TimeoutSeconds: round, Wake: true, StartWithin: c.Patience,
 			// A check that bash cannot read never succeeds: its message is all this prints.
 			Command: "bash -n -c " + q + " || exit 2; until bash -c " + q + " >/dev/null 2>&1 </dev/null; do sleep 1; done"},
 			a.textFrames)
@@ -182,6 +196,9 @@ func (a *App) waitUntil(ctx context.Context, c *client.Client, id, check string,
 	}
 	if err != nil && parent.Err() == nil && ctx.Err() != nil {
 		res, err = &remoteResult{CommandResult: client.CommandResult{TimedOut: true}}, nil // no answer in time
+	}
+	if errors.Is(err, errMoves) {
+		res, err = &remoteResult{CommandResult: client.CommandResult{TimedOut: true}}, nil
 	}
 	var ie infraError
 	if errors.As(err, &ie) { // no point in attaching to the loop
@@ -194,7 +211,7 @@ func (a *App) waitUntil(ctx context.Context, c *client.Client, id, check string,
 	code := resultCode(res)
 	return errors.Join(a.result(map[string]any{"event": "waited", "id": id, "until": check, "ok": code == 0, "timedOut": res.TimedOut}, func() {
 		if res.TimedOut {
-			fmt.Fprintf(a.Err, "crowdvm: not yet after %ds (exit 124): %s\n", timeout, check)
+			fmt.Fprintf(a.Err, "crowdvm: not yet after %s (exit 124): %s\n", shortDur(time.Since(start)), check)
 		}
 	}), exitCode(code))
 }

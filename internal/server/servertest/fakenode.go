@@ -453,6 +453,20 @@ func (n *FakeNode) SetPaused(id, why string) {
 	n.sendEvent(proto.Event{SandboxID: id, Type: proto.EvVMState, Data: mustRaw(st)})
 }
 
+// SetLeaveAt is the owner turning sharing off (nil: on) on the machine, whose
+// clock is wrong by skew.
+func (n *FakeNode) SetLeaveAt(at *time.Time, skew time.Duration) {
+	n.mu.Lock()
+	n.info.LeaveAt, n.info.Clock, n.info.Paused = nil, nil, at != nil
+	if at != nil {
+		there, clock := at.Add(skew), time.Now().Add(skew)
+		n.info.LeaveAt, n.info.Clock = &there, &clock
+	}
+	info := n.info
+	n.mu.Unlock()
+	_ = n.do("POST", "/node/v1/heartbeat", proto.Heartbeat{Info: &info}, nil)
+}
+
 // Paused is why the node paused a VM ("" = it runs).
 func (n *FakeNode) Paused(id string) string {
 	n.mu.Lock()

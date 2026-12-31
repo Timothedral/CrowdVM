@@ -15,10 +15,13 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/api"
+	"github.com/crowdvm/crowdvm/internal/compat"
 	"github.com/crowdvm/crowdvm/internal/proto"
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
@@ -31,7 +34,8 @@ CREATE TABLE node_evacuations (
   deadline INTEGER NOT NULL
 );`}, store.Migration{Version: 2, SQL: `
 CREATE INDEX IF NOT EXISTS credit_ledger_node ON credit_ledger(node_id, kind, created_at);`},
-		// reason: 'owner' (its owner or an admin) or 'outdated' (compat.go).
+		// reason: 'owner' (its owner or an admin), 'node' (its owner, on the
+		// machine: syncLeave) or 'outdated' (compat.go).
 		store.Migration{Version: 3, SQL: `ALTER TABLE node_evacuations ADD COLUMN reason TEXT NOT NULL DEFAULT 'owner';`},
 		// notified: the people concerned were told (outdated evacuations wait
 		// OutdatedNoticeDelay, as most nodes update themselves at once).
@@ -117,18 +121,62 @@ func (s *Server) handleEvacuateNode(c *Ctx) error {
 	if grace < 0 || grace > int(MaxEvacuationGrace/time.Second) {
 		return Err(400, "invalid_grace", fmt.Sprintf("graceSec must be between 0 and %d.", int(MaxEvacuationGrace.Seconds())))
 	}
-	now := store.Now()
-	deadline := now + int64(grace)*1000
-	prev := s.evacuation(n.ID)
 	_, _ = s.DB.Exec(`UPDATE nodes SET disabled=1 WHERE id=?`, n.ID)
-	if _, err := s.DB.Exec(`INSERT INTO node_evacuations(node_id,started_at,deadline) VALUES(?,?,?)
-		ON CONFLICT(node_id) DO UPDATE SET deadline=CASE WHEN node_evacuations.reason='outdated' THEN MIN(node_evacuations.deadline, excluded.deadline) ELSE excluded.deadline END`, n.ID, now, deadline); err != nil {
+	if err := s.startEvacuation(n.ID, store.Now()+int64(grace)*1000, "owner"); err != nil {
+		return err
+	}
+	s.Log.Info("node evacuation", "node", n.ID, "graceSec", grace, "by", c.P.User.ID)
+	n, _ = s.NodeByID(n.ID)
+	return c.OK(200, "node.evacuating", map[string]any{"node": s.nodeJSON(n, true)})
+}
+
+var errStays = errors.New("the evacuation is over")
+
+var errOffOnMachine = Err(409, "node_off", "The owner turned sharing off. To share again, run `crowdvm-node config set offer full` on the machine itself.")
+
+// syncLeave follows what the machine's owner chose there (NodeInfo.LeaveAt):
+// it goes before what the dashboard or an update asked for.
+func (s *Server) syncLeave(nodeID string, info proto.NodeInfo) {
+	ev := s.evacuation(nodeID)
+	if info.LeaveAt == nil {
+		if ev != nil && ev.Reason == "node" {
+			_, _ = s.DB.Exec(`DELETE FROM node_evacuations WHERE node_id=? AND reason='node'`, nodeID)
+			s.Log.Info("node stays", "node", nodeID)
+		}
+		return
+	}
+	at := *info.LeaveAt
+	if info.Clock != nil {
+		at = time.Now().Add(at.Sub(*info.Clock)) // in this machine's time
+	}
+	if ev != nil && ev.Reason == "node" && ev.Deadline.Sub(at).Abs() < leaveSlack {
+		return // said before
+	}
+	if ev != nil && ev.Reason != "node" && ev.Deadline.Before(at) {
+		at = ev.Deadline
+	}
+	s.Log.Info("node leaves", "node", nodeID, "at", at)
+	if err := s.startEvacuation(nodeID, at.UnixMilli(), "node"); err != nil {
+		s.Log.Warn("node leaves", "node", nodeID, "err", err)
+	}
+}
+
+// leaveSlack is how far the same LeaveAt may shift from one report to the
+// next: by the time a report takes.
+const leaveSlack = 5 * time.Second
+
+// startEvacuation starts node id's evacuation or moves its deadline.
+func (s *Server) startEvacuation(id string, deadline int64, reason string) error {
+	prev := s.evacuation(id)
+	if _, err := s.DB.Exec(`INSERT INTO node_evacuations(node_id,started_at,deadline,reason) VALUES(?,?,?,?)
+		ON CONFLICT(node_id) DO UPDATE SET deadline=CASE WHEN node_evacuations.reason='outdated' THEN MIN(node_evacuations.deadline, excluded.deadline) ELSE excluded.deadline END,
+		reason=CASE WHEN node_evacuations.reason='outdated' AND excluded.reason='owner' THEN 'outdated' ELSE excluded.reason END`, id, store.Now(), deadline, reason); err != nil {
 		return err
 	}
 	at := clockUTC(store.Time(deadline))
 	// Owners are told once, and again only when the deadline moves earlier.
 	notify := prev == nil || store.Time(deadline).Before(prev.Deadline)
-	for _, sb := range s.sandboxesOn(n.ID, onNodeStates) {
+	for _, sb := range s.sandboxesOn(id, onNodeStates) {
 		if !notify {
 			break // a re-POST that only moves the deadline later
 		}
@@ -140,10 +188,41 @@ func (s *Server) handleEvacuateNode(c *Ctx) error {
 				"The machine hosting "+sb.Name+" is being reclaimed at "+at+". This sandbox has snapshots off, so it can't be moved and will be erased at "+at+". Copy out anything you need now.")
 		}
 	}
-	s.Log.Info("node evacuation", "node", n.ID, "graceSec", grace, "by", c.P.User.ID)
-	s.evacuateStep(n.ID) // ends at once on an empty node; stops now when grace is 0
-	n, _ = s.NodeByID(n.ID)
-	return c.OK(200, "node.evacuating", map[string]any{"node": s.nodeJSON(n, true)})
+	s.evacuateStep(id) // ends at once on an empty node; stops now when the deadline is here
+	return nil
+}
+
+// noticeSandbox tells a client that uses sb what happens to it: notices and
+// mails go to its owner, and an agent at work in it reads neither.
+func (s *Server) noticeSandbox(c *Ctx, sb *Sandbox) {
+	if at := s.moveAt(sb); at != nil {
+		c.W.Header().Set(compat.NoticeHeader, compat.Notice{Kind: compat.NoticeMoving, ID: sb.ID, At: *at, Lost: !sb.SnapshotsEnabled, Pinned: sb.Placement.Node != ""}.String())
+		return
+	}
+	// Told once, to whoever next deals with commands: those from before are gone.
+	ms, _ := sb.Extra["movedAt"].(float64)
+	if ms == 0 || !sb.Usable() || !strings.HasPrefix(c.R.URL.Path, "/api/v1/sandboxes/"+sb.ID+"/commands") {
+		return
+	}
+	res, err := s.DB.Exec(`UPDATE sandboxes SET extra=json_remove(extra,'$.movedAt') WHERE id=? AND json_extract(extra,'$.movedAt')=?`, sb.ID, int64(ms))
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		c.W.Header().Set(compat.NoticeHeader, compat.Notice{Kind: compat.NoticeMoved, ID: sb.ID, At: store.Time(int64(ms))}.String())
+	}
+}
+
+// moveAt is when sb has to leave its node (nil: it can stay). The deadline of
+// an outdated node slides, and most update before it: not worth a warning.
+func (s *Server) moveAt(sb *Sandbox) *time.Time {
+	if sb.NodeID == "" || !sb.Usable() {
+		return nil
+	}
+	if ev := s.evacuation(sb.NodeID); ev != nil && ev.Reason != "outdated" {
+		return &ev.Deadline
+	}
+	return nil
 }
 
 // handleCancelEvacuation: DELETE /nodes/{nodeId}/evacuate, allowed until
@@ -159,6 +238,9 @@ func (s *Server) handleCancelEvacuation(c *Ctx) error {
 	ev := s.evacuation(n.ID)
 	if ev == nil {
 		return Err(404, "not_evacuating", "This node is not being evacuated.")
+	}
+	if ev.Reason == "node" {
+		return errOffOnMachine
 	}
 	if ev.Reason == "outdated" {
 		return Err(409, "node_outdated", "This node misses a required update; the evacuation ends by itself once it is updated (`"+NodeUpdateCommand+"` on the machine).")
@@ -284,7 +366,7 @@ func (s *Server) evacuateStep(nodeID string) {
 		}
 		// requestStop marks a new stop of ours (extra.evacuateFrom) so
 		// afterStopResume boots the sandbox on another node.
-		if _, err := s.requestStop(sb, false, "evacuated"); err != nil {
+		if _, err := s.requestStop(sb, false, "evacuated"); err != nil && err != errStays {
 			s.Log.Warn("evacuation stop", "sandbox", sb.ID, "node", nodeID, "err", err)
 		}
 	}
@@ -342,6 +424,7 @@ func (s *Server) evacuationResume(sb *Sandbox, from string) {
 	}
 	_ = s.updateSandbox(sb.ID, map[string]any{"error": nil, "stopped_at": nil, "archive_after": ttlDeadline(sb)})
 	_ = s.SetSandboxExtra(sb.ID, "evacuatedFrom", s.evacMark(from)) // failedEvacMoves
+	_ = s.SetSandboxExtra(sb.ID, "movedAt", store.Now())            // noticeSandbox
 	s.queueBoot(sb.ID, pendingBoot{Kind: proto.BootResume, Parent: sb.HeadSnapshotID, Exclude: from, Reason: "evacuated"})
 	s.Bus.Publish(Event{Type: EvSandboxState, SandboxID: sb.ID, SandboxName: sb.Name, OwnerID: sb.OwnerID, OrgID: sb.OrgID, PreviousState: api.StateArchived, State: api.StateProvisioning})
 	s.Log.Info("resuming evacuated sandbox on another node", "sandbox", sb.ID, "from", from)

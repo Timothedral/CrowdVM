@@ -185,6 +185,7 @@ func (c *Ctx) SandboxByID(id, action string, owner ownerOnly) (*Sandbox, error) 
 	if err := c.S.authorizeSandbox(c.P, sb, action, bool(owner)); err != nil {
 		return nil, err
 	}
+	c.S.noticeSandbox(c, sb)
 	return sb, nil
 }
 
@@ -365,6 +366,12 @@ func (s *Server) SandboxJSON(sb *Sandbox, p *Principal) map[string]any {
 	}
 	if sb.pausedReason() != "" {
 		m["statusMessage"] = s.pausedText(sb)
+	}
+	if at := s.moveAt(sb); at != nil {
+		m["moveAt"] = ts(*at)
+	}
+	if !sb.SnapshotsEnabled && sb.Extra["stopReason"] == "evacuated" && !sb.Usable() {
+		m["lostToOwner"] = true // it could not move
 	}
 	if spareEnded(sb) {
 		m["spareEnded"], m["statusMessage"] = true, spareEndedMsg

@@ -276,6 +276,8 @@ machine is needed, the sandbox ends and run exits with 125: start the job again.
 			}()
 			if sf.spare && (runErr != nil || code != 0) && spareEnded(c, id) {
 				runErr = errSpareEnded
+			} else if (runErr != nil || code != 0) && a.moves() && takenBack(c, id) {
+				runErr = errTakenBack
 			}
 			// The command runs on without us: its sandbox stays.
 			var ie infraError

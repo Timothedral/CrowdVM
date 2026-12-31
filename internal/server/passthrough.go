@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/crowdvm/crowdvm/internal/api"
+	"github.com/crowdvm/crowdvm/internal/compat"
 	"github.com/crowdvm/crowdvm/internal/mux"
 	"github.com/crowdvm/crowdvm/internal/proto"
 )
@@ -297,6 +298,7 @@ func (s *Server) ProxyToGuest(w http.ResponseWriter, r *http.Request, sb *Sandbo
 		ModifyResponse: func(resp *http.Response) error {
 			paused.Stop()
 			resp.Header.Del("X-Request-Id")
+			resp.Header.Del(compat.NoticeHeader) // only the server says this
 			guardGuestContent(resp.Header)
 			if isPrompt && resp.StatusCode/100 == 2 {
 				s.setAgentState(sb.ID, true)

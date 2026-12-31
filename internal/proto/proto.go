@@ -293,6 +293,11 @@ type NodeInfo struct {
 	// PauseReason says why Paused is set ("owner", "schedule", "hold"), so
 	// the dashboard can show it. Display only; the scheduler reads Paused.
 	PauseReason string `json:"pauseReason,omitempty"`
+	// LeaveAt: the owner turned sharing off on the machine itself: no sandbox
+	// lands here, and those still running at LeaveAt move to other nodes.
+	LeaveAt *time.Time `json:"leaveAt,omitempty"`
+	// Clock is the node's time when it said so: the two clocks can differ.
+	Clock *time.Time `json:"clock,omitempty"`
 	// LazyChain: the node boots a VM before its snapshot chain is local
 	// (LIFE-013): missing layers are read on demand from the server while
 	// the node downloads them (VMStatus.Hydrating until done). The server

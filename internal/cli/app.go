@@ -17,10 +17,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/client"
+	"github.com/crowdvm/crowdvm/internal/compat"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 )
@@ -60,6 +62,8 @@ type App struct {
 	profile   string
 	cl        *client.Client
 	ctx       context.Context
+	noticeMu  sync.Mutex
+	noticed   compat.Notice // the last one printed
 }
 
 // patientCommands hold work that an outage would lose, so they wait it out.
@@ -552,6 +556,7 @@ func (a *App) client() (*client.Client, error) {
 		return nil, &client.Error{Code: "not_signed_in", Message: "not signed in to " + srv}
 	}
 	a.cl = a.newClient(srv, key)
+	a.cl.OnNotice = a.onNotice
 	if a.patient {
 		a.cl.Patience, a.cl.OnOutage = patience, a.onOutage
 		if n, err := strconv.Atoi(a.Getenv("CROWDVM_PATIENCE")); err == nil && n >= 0 {

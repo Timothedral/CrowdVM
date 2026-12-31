@@ -60,6 +60,9 @@ type Client struct {
 	// OnOutage, when set, is told once when an outage lasts (err is what
 	// calls fail with) and once when it is over (err is nil).
 	OnOutage func(err error, d time.Duration)
+	// OnNotice, when set, is told what the server says about the sandbox of a
+	// call: its machine is being taken back.
+	OnNotice func(compat.Notice)
 	link     link
 	packs    sync.Map // sandbox id -> whether its guest unpacks uploads
 	// tunnelHTTP carries tunnels, which cannot be resumed.
@@ -371,6 +374,9 @@ func (c *Client) send(ctx context.Context, req *Request) (*http.Response, error)
 			again = idempotent || outage && !sent.Load()
 		} else {
 			noteClientStatus(resp)
+			if n, ok := compat.ParseNotice(resp.Header.Get(compat.NoticeHeader)); ok && c.OnNotice != nil {
+				c.OnNotice(n)
+			}
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				c.linkUp()
 				return resp, nil

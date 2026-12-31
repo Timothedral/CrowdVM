@@ -184,7 +184,7 @@ func (a *App) runRemote(ctx context.Context, c *client.Client, id string, req cl
 	if err != nil {
 		return nil, startError(id, err)
 	}
-	f := &follower{a: a, c: c, id: id, pid: st.ProcessID, commandID: st.CommandID, sure: time.Now().Round(0), emit: emit}
+	f := &follower{a: a, c: c, id: id, wake: req.Wake, pid: st.ProcessID, commandID: st.CommandID, sure: time.Now().Round(0), emit: emit}
 	if err := f.attached(client.AttachFrame{Type: "attached", ProcessID: st.ProcessID, CommandID: st.CommandID}); err != nil {
 		f.stop()
 		return nil, err
@@ -300,6 +300,9 @@ type follower struct {
 	emit      func(client.AttachFrame) error
 	out, err  int64 // offsets of what was printed
 	greeted   bool
+	looked    time.Time // for a notice
+	knew      bool      // of a notice when it began
+	wake      bool      // a notice that came up meanwhile ends the wait (errMoves)
 }
 
 // is checks that the sandbox means our command by our process id.
@@ -373,6 +376,9 @@ func (f *follower) follow(ctx context.Context) (*client.AttachFrame, error) {
 		if err != nil {
 			return nil, err // the client was patient already
 		}
+		if f.looked.IsZero() {
+			f.looked, f.knew = time.Now(), f.a.moves()
+		}
 		exit, frames, err := f.read(ctx, st)
 		st.Close()
 		switch {
@@ -405,6 +411,9 @@ func (f *follower) read(ctx context.Context, st *client.Stream[client.AttachFram
 		fr, err := st.Recv()
 		if err != nil {
 			return nil, frames, nil // cut
+		}
+		if err := f.look(ctx); err != nil {
+			return nil, frames, err
 		}
 		quiet.Reset(silence)
 		switch fr.Type {

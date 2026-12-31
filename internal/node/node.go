@@ -66,7 +66,8 @@ type Node struct {
 	vms       map[string]*vmRec
 	bench     proto.Benchmark
 	infoDirty bool
-	lastShare bool // the last info had a SharedGPU
+	beat      chan struct{} // a heartbeat now
+	lastShare bool          // the last info had a SharedGPU
 	sess      *yamux.Session
 	client    *http.Client
 	connected chan struct{} // closed while connected
@@ -152,6 +153,7 @@ func New(cfg *Config, drv vm.Driver, log *slog.Logger) *Node {
 		vms:       map[string]*vmRec{},
 		warm:      map[string]*warmVM{},
 		connected: make(chan struct{}),
+		beat:      make(chan struct{}, 1),
 		transfers: map[string]*proto.TransferProgress{},
 		peerDown:  map[string]time.Time{},
 		fetches:   map[string]*fetchCall{},
@@ -291,8 +293,17 @@ func (n *Node) Info() proto.NodeInfo {
 		ManySpares:   true,
 		SharedCPU:    true,
 		GPUs:         gpus, VirGL: vg != nil && vg.VirGL(), SharedGPU: share,
-		Paused: ps.Paused, PauseReason: ps.Reason,
+		Paused: ps.Paused, PauseReason: ps.Reason, LeaveAt: c.LeaveAt, Clock: clock(c),
 	}
+}
+
+// clock is sent with LeaveAt.
+func clock(c Config) *time.Time {
+	if c.LeaveAt == nil {
+		return nil
+	}
+	now := time.Now()
+	return &now
 }
 
 func (n *Node) sharedGPU() *proto.SharedGPU {
@@ -600,6 +611,7 @@ func (n *Node) heartbeatLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-n.beat:
 		case <-t.C:
 		}
 	}

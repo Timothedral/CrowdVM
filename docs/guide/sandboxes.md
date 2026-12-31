@@ -54,13 +54,23 @@ not. Change it while it runs with `crowdvm extend ID --hours 4`; turn it off wit
 `--no-auto-stop` (on `new`, `resume` or `extend`). Forgotten always-on sandboxes keep
 holding a node, so use this sparingly.
 
-`--no-auto-stop` doesn't keep the machine for you. A node's owner can always take their
-machine back (`crowdvm nodes evacuate`). You get a notice with the time, by default
-10 minutes ahead. Stop the sandbox before then to choose the moment yourself. At that
-time CrowdVM stops it the normal way: the disk is saved, running processes are lost.
-It then resumes the sandbox on another node. If no other node can host it, it stays
-stopped and you get another notice. A `--no-snapshots` sandbox can't be moved, so it
-is erased at that time; copy out what you need after the first notice.
+## When the owner takes the machine back
+
+Even with `--no-auto-stop`, the owner can take the machine back at once or give
+you time to finish. During that time, every command that uses the sandbox prints
+a warning with the deadline on stderr, even with `--json`. A warning that arrives
+during `crowdvm wait` ends the wait early with exit code 124. The job keeps running.
+If you start another wait while the warning is in effect, it keeps waiting.
+
+Finish or save your work before the deadline. The sandbox moves to another node.
+Files stay, but all processes end. To move sooner, run
+`crowdvm stop ID && crowdvm resume ID`. A sandbox created with `--node` can't move:
+it stays stopped. The first command after the move reminds
+you to restart your jobs. If no node has room, the sandbox stays stopped and
+you get another notice.
+
+**Without snapshots**, the sandbox and its files are erased at the deadline.
+Copy out anything you need as soon as you see the warning.
 
 ## Snapshots
 

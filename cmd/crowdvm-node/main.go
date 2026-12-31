@@ -63,6 +63,7 @@ func rootCmd() *cobra.Command {
 	root.PersistentFlags().BoolVarP(&g.verbose, "verbose", "v", false, "debug logging")
 	root.AddCommand(joinCmd(g), runCmd(g), benchCmd(g), statusCmd(g), openCmd(g), configCmd(g), imageCmd(g),
 		installServiceCmd(g), uninstallServiceCmd(), updateCmd(g), versionCmd())
+	addTray(root, g)
 	return root
 }
 
@@ -710,6 +711,8 @@ func acceptLine(s node.Status) string {
 		return "NO: crowdvm-node misses a required update (see Update)"
 	case s.Evacuation != nil:
 		return fmt.Sprintf("EVACUATING: sandboxes still here at %s are stopped and resumed on other nodes", clock(s.Evacuation.Deadline))
+	case s.Offer == node.OfferOff:
+		return "OFF (you turned sharing off). To share again, run crowdvm-node config set offer full"
 	case s.Drained:
 		return "DRAINED by you or an admin (no new sandboxes; crowdvm nodes undrain)"
 	case s.Paused:
@@ -758,8 +761,13 @@ func configCmd(g *globals) *cobra.Command {
 		Short: "Change a setting (capacity, pause and schedule keys apply at once; others after a restart)",
 		Long: `Change a setting. While the daemon runs, the change goes through it: it
 checks the value, saves only that key, and applies cpus, memory, disk,
-max-sandboxes, paused, schedule and schedule-hold at once. Other keys apply
+max-sandboxes, offer, paused, schedule and schedule-hold at once. Other keys apply
 after a restart (sandboxes keep running). Capacity keys accept "" for the default.
+
+Set offer to full for the configured limits or half for half the CPUs and RAM.
+Use off to stop sharing now or "off 10m" to give users 10 minutes to save work.
+Sandboxes move to other machines. Files stay, but all processes end.
+Sandboxes without snapshots are erased.
 
 schedule: weekly windows in which the node offers, in local time, e.g.
   "mon-fri 19:00-08:00; sat,sun" (days: mon..sun, daily, weekdays, weekends).

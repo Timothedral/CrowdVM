@@ -77,6 +77,10 @@ type Config struct {
 	UIAddr   string            `json:"uiAddr,omitempty"` // default 127.0.0.1:8421; "off" disables
 	Labels   map[string]string `json:"labels,omitempty"`
 	Paused   bool              `json:"paused,omitempty"` // do not accept new sandboxes (master switch)
+	// Half: offer half of the CPUs and memory above (offer.go).
+	Half bool `json:"half,omitempty"`
+	// LeaveAt: sharing is off, and sandboxes still here then move elsewhere.
+	LeaveAt *time.Time `json:"leaveAt,omitempty"`
 	// Schedule: weekly windows in which the node offers (schedule.go; ""
 	// = always). ScheduleHold overrides it until its next boundary.
 	Schedule     string        `json:"schedule,omitempty"`
@@ -263,6 +267,14 @@ func (c Config) DiskReserve() int {
 // DiskGiB is the owner's limit, 0 when unset: working it out reads the drive
 // (MeasureDisk), which must stay off the heartbeat (issue 26).
 func (c Config) Capacity() proto.Capacity {
+	cp := c.fullCapacity()
+	if c.Half {
+		cp.VCPU, cp.MemoryMiB = max(1, cp.VCPU/2), cp.MemoryMiB/2
+	}
+	return cp
+}
+
+func (c Config) fullCapacity() proto.Capacity {
 	cp := proto.Capacity{VCPU: c.CPUs, MemoryMiB: c.MemoryMiB, DiskGiB: c.DiskGiB, MaxSandboxes: c.MaxSandboxes}
 	if cp.VCPU <= 0 {
 		cp.VCPU = max(1, runtime.NumCPU()/2)
@@ -291,7 +303,7 @@ func (c Config) SnapshotEvery() (d time.Duration, ok bool) {
 
 // ConfigKeys lists the keys accepted by Get/Set (CLI `config get/set`).
 var ConfigKeys = []string{"server", "name", "driver", "cpus", "memory", "disk", "disk-reserve",
-	"disk-cache", "disk-aio", "disk-mbps", "disk-iops", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "peer-port", "warm-pool", "ui-addr", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
+	"disk-cache", "disk-aio", "disk-mbps", "disk-iops", "max-sandboxes", "direct-host", "guest-binary", "cli-binary", "nested", "mem-merge", "lazy-chain", "peer-port", "warm-pool", "ui-addr", "offer", "paused", "keep-awake", "auto-update", "schedule", "schedule-hold", "snapshot-interval", "node-id",
 	"net", "net.allow-lan", "net.allow", "net.deny", "gpu.passthrough", "gpu.virgl", "gpu.share"}
 
 // Get returns a config value by CLI key.
@@ -304,9 +316,9 @@ func (c Config) Get(key string) (string, error) {
 	case "driver":
 		return c.Driver, nil
 	case "cpus":
-		return strconv.Itoa(c.Capacity().VCPU), nil
+		return strconv.Itoa(c.fullCapacity().VCPU), nil
 	case "memory":
-		return fmt.Sprintf("%dMiB", c.Capacity().MemoryMiB), nil
+		return fmt.Sprintf("%dMiB", c.fullCapacity().MemoryMiB), nil
 	case "disk":
 		if c.DiskGiB <= 0 {
 			return "auto", nil
@@ -328,7 +340,7 @@ func (c Config) Get(key string) (string, error) {
 		}
 		return strconv.Itoa(n), nil
 	case "max-sandboxes":
-		return strconv.Itoa(c.Capacity().MaxSandboxes), nil
+		return strconv.Itoa(c.fullCapacity().MaxSandboxes), nil
 	case "direct-host":
 		return c.DirectHost, nil
 	case "guest-binary":
@@ -355,6 +367,8 @@ func (c Config) Get(key string) (string, error) {
 		return c.UIListen(), nil
 	case "paused":
 		return strconv.FormatBool(c.Paused), nil
+	case "offer":
+		return c.Offer(), nil
 	case "keep-awake":
 		return strconv.FormatBool(!c.NoKeepAwake), nil
 	case "auto-update":
@@ -550,7 +564,11 @@ func (c *Config) Set(key, val string) error {
 	case "ui-addr":
 		c.UIAddr = val
 	case "paused":
-		c.Paused, err = strconv.ParseBool(val)
+		if c.Paused, err = strconv.ParseBool(val); err == nil && !c.Paused {
+			c.LeaveAt = nil
+		}
+	case "offer":
+		err = c.setOffer(val, time.Now())
 	case "auto-update":
 		switch val {
 		case "", AutoUpdateRequired:

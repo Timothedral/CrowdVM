@@ -101,6 +101,12 @@ type Sandbox struct {
 	// SpareEnded (CrowdVM): the server ended this spare sandbox because its
 	// machine was needed.
 	SpareEnded bool `json:"spareEnded,omitempty"`
+	// MoveAt (CrowdVM): the owner of its machine takes it back then; the
+	// sandbox is stopped and starts again on another one.
+	MoveAt string `json:"moveAt,omitempty"`
+	// LostToOwner (CrowdVM): it ended because of that and, without snapshots,
+	// could not move.
+	LostToOwner bool `json:"lostToOwner,omitempty"`
 }
 
 type Cost struct {
@@ -278,6 +284,8 @@ type CommandRequest struct {
 	MemoryMiB int `json:"memoryMiB,omitempty"`
 	// StartWithin is how long StartCommand tries (default: a minute).
 	StartWithin time.Duration `json:"-"`
+	// Wake: stop following it when its sandbox has to move (the CLI's wait).
+	Wake bool `json:"-"`
 }
 
 type CommandResult struct {

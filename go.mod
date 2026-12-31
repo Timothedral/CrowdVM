@@ -3,8 +3,10 @@ module github.com/crowdvm/crowdvm
 go 1.27.3
 
 require (
+	fyne.io/systray v1.12.3
 	github.com/cilium/ebpf v0.22.0
 	github.com/coder/websocket v1.8.15
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/hashicorp/yamux v0.1.2
 	github.com/mattn/go-isatty v0.0.24
 	github.com/spf13/cobra v1.10.2

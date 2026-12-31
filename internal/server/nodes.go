@@ -65,6 +65,7 @@ func scanNode(sc interface{ Scan(...any) error }) (*Node, error) {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(info), &n.Info)
+	n.Disabled = n.Disabled || n.Info.LeaveAt != nil
 	_ = json.Unmarshal([]byte(usage), &n.Usage)
 	_ = json.Unmarshal([]byte(labels), &n.Labels)
 	n.CreatedAt = store.Time(created)
@@ -129,6 +130,7 @@ type NodeConn struct {
 	mu          sync.Mutex
 	vms         map[string]proto.VMStatus
 	load        nodeLoad    // live host load (scheduler.go)
+	toldInfo    bool        // a heartbeat brought its info (nodeNameMu)
 	dbUsage     proto.Usage // usage last written to the nodes row
 	dbAt        time.Time   // when the row was last written
 	pinging     atomic.Bool // diag.go
@@ -632,10 +634,12 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		info := *hb.Info
 		info.NodeID = c.ID
 		nodeNameMu.Lock()
+		c.toldInfo = true
 		name := s.reportedNodeName(c.ID, info.Name)
 		_, _ = s.DB.Exec(`UPDATE nodes SET usage=?, info=?, name=CASE WHEN ?<>'' THEN ? ELSE name END, last_seen_at=? WHERE id=?`, mustJSON(hb.Usage), mustJSON(info), name, name, now, c.ID)
 		nodeNameMu.Unlock()
 		s.syncOutdated(c.ID)
+		s.syncLeave(c.ID, info)
 	} else if write {
 		_, _ = s.DB.Exec(`UPDATE nodes SET usage=?, last_seen_at=? WHERE id=?`, mustJSON(hb.Usage), now, c.ID)
 	}
@@ -1009,8 +1013,10 @@ func (s *Server) afterNodeConnect(ctx context.Context, c *NodeConn) {
 	if err := c.Do(cctx, "GET", "/v1/info", nil, &info); err == nil {
 		info.NodeID = c.ID
 		nodeNameMu.Lock()
-		name := s.reportedNodeName(c.ID, info.Name)
-		_, _ = s.DB.Exec(`UPDATE nodes SET info=?, name=CASE WHEN ?<>'' THEN ? ELSE name END WHERE id=?`, mustJSON(info), name, name, c.ID)
+		if !c.toldInfo { // else this answer may be older than the heartbeat's
+			name := s.reportedNodeName(c.ID, info.Name)
+			_, _ = s.DB.Exec(`UPDATE nodes SET info=?, name=CASE WHEN ?<>'' THEN ? ELSE name END WHERE id=?`, mustJSON(info), name, name, c.ID)
+		}
 		nodeNameMu.Unlock()
 		s.syncOutdated(c.ID)
 	}
@@ -1281,6 +1287,9 @@ func (s *Server) handleUpdateNode(c *Ctx) error {
 		return err
 	}
 	if req.Disabled != nil && !*req.Disabled {
+		if n.Info.LeaveAt != nil {
+			return errOffOnMachine
+		}
 		if ev := s.evacuation(n.ID); ev != nil && ev.Reason == "outdated" {
 			return Err(409, "node_outdated", "The node misses a required update: it takes new sandboxes again once it is updated (`"+NodeUpdateCommand+"` on the machine).")
 		} else if ev != nil {

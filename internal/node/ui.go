@@ -61,7 +61,7 @@ const (
 // liveKeys apply without a restart: the capacity only limits new
 // placements, so lowering it never touches running sandboxes.
 var liveKeys = []string{"cpus", "memory", "disk", "max-sandboxes", "disk-reserve",
-	"paused", "schedule", "schedule-hold"}
+	"offer", "paused", "schedule", "schedule-hold"}
 
 // Status is the local status document (GET /api/status).
 type Status struct {
@@ -79,6 +79,8 @@ type Status struct {
 	Pause        PauseState        `json:"pause"`  // effective: switch, hold or schedule
 	Schedule     string            `json:"schedule,omitempty"`
 	ScheduleHold *ScheduleHold     `json:"scheduleHold,omitempty"`
+	Offer        string            `json:"offer"` // full, half, off or paused
+	LeaveAt      *time.Time        `json:"leaveAt,omitempty"`
 	Drained      bool              `json:"drained"` // by the owner or an admin, on the server
 	Evacuation   *proto.Evacuation `json:"evacuation,omitempty"`
 	// Update: whether this build is current (from the server); nil until
@@ -92,6 +94,7 @@ type Status struct {
 	Benchmark           proto.Benchmark          `json:"benchmark"`
 	BenchmarkRunning    bool                     `json:"benchmarkRunning"`
 	Capacity            proto.Capacity           `json:"capacity"`
+	FullCapacity        proto.Capacity           `json:"fullCapacity"` // with offer=full
 	Usage               proto.Usage              `json:"usage"`
 	VMs                 []VMView                 `json:"vms"`
 	Transfers           []proto.TransferProgress `json:"transfers"`
@@ -148,6 +151,7 @@ func (n *Node) Status() Status {
 		NodeID: c.NodeID, Name: info.Name, Version: Version, Server: c.Server, Driver: info.Driver,
 		OS: info.OS, Arch: info.Arch, DataDir: c.DataDir, DirectHost: c.DirectHost,
 		Connection: cs, Paused: c.Paused, Pause: c.EffectivePause(time.Now()), Schedule: c.Schedule,
+		Offer: c.Offer(), LeaveAt: c.LeaveAt, FullCapacity: c.fullCapacity(),
 		Drained: n.drained.Load(), Evacuation: evac, EarnedCredits: earned, Earned24h: earned24h,
 		Update: upd, ServerOutdated: serverOld,
 		Benchmark: info.Bench, BenchmarkRunning: n.benching.Load(),
@@ -186,8 +190,11 @@ func (n *Node) SetConfig(key, val string) (applied bool, err error) {
 	if applied {
 		n.cfgMu.Lock()
 		_ = n.cfg.Set(key, val) // validated above
-		if key == "schedule-hold" {
-			n.cfg.ScheduleHold = disk.ScheduleHold // the same deadline as saved
+		switch key {            // the same deadline as saved
+		case "schedule-hold":
+			n.cfg.ScheduleHold = disk.ScheduleHold
+		case "offer":
+			n.cfg.LeaveAt = disk.LeaveAt
 		}
 		n.cfgMu.Unlock()
 	}
@@ -208,6 +215,12 @@ func (n *Node) SetConfig(key, val string) (applied bool, err error) {
 	}
 	n.mu.Unlock()
 	n.markInfoDirty()
+	if applied {
+		select { // the server hears of it now, not at the next heartbeat
+		case n.beat <- struct{}{}:
+		default:
+		}
+	}
 	return applied, nil
 }
 

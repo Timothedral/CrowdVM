@@ -1176,6 +1176,12 @@ func (s *Server) requestStopLocked(sb *Sandbox, force bool, reason string) (*sto
 	if err != nil || sb.DeletedAt != nil {
 		return nil, errNotFound("Sandbox")
 	}
+	if reason == "evacuated" {
+		// Cancelled, or the sandbox moved, since evacuateStep looked.
+		if ev := s.evacuation(sb.NodeID); ev == nil || time.Now().Before(ev.Deadline) {
+			return nil, errStays
+		}
+	}
 	// Node evacuation (nodes_evacuate.go): only a stop the evacuation itself
 	// starts resumes the sandbox elsewhere. Any other stop (the owner's, a
 	// TTL, billing, a suspension) keeps it stopped, also when it joins a stop

@@ -48,6 +48,14 @@ Errors carry the HTTP status, a stable `code` and a message:
 
 `details.retryable` and `details.retryAfterSeconds` say whether and when to retry.
 
+- When a machine owner takes it back, `sandbox.moveAt` gives the deadline in UTC.
+  Responses for that sandbox include the header
+  `X-Crowdvm-Notice: moving; id=<sandbox>; at=<RFC3339>`. A move keeps files and
+  ends all processes. A trailing `; lost` means snapshots are off and the sandbox
+  and its files will be erased instead. `; pinned` means it was created with
+  `placement.node` and stays stopped.
+- The first response for `/sandboxes/{id}/commands` or a path below it after a
+  move carries `X-Crowdvm-Notice: moved; id=<sandbox>; at=<RFC3339>`.
 - `POST /sandboxes` takes an `Idempotency-Key` header, so a retried create does not
   start a second sandbox.
 - Deleting a sandbox needs the header `X-CrowdVM-Confirm-Delete: <id>`.
