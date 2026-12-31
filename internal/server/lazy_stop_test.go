@@ -135,6 +135,96 @@ func TestStoppedDiskRestsWhileItsResumeWaits(t *testing.T) {
 	}
 }
 
+func TestLiveForkUploadsOnlyWhenItNeedsAnotherNode(t *testing.T) {
+	env, a, b := twoNodes(t, servertest.NodeOptions{UploadOnRequest: true})
+	key := env.AdminKey
+	on := func(node string) map[string]any {
+		return map[string]any{"placement": map[string]any{"node": node}}
+	}
+	src := createSandbox(t, env, key, on("a"))
+	env.WaitState(key, src, "ready")
+	base := storedLayer(t, env, a, src)
+	fork := func(node string) string {
+		t.Helper()
+		r := env.Do(key, "POST", "/api/v1/sandboxes/"+src+"/fork", on(node))
+		if r.Status != 202 {
+			t.Fatalf("fork on %s: %s", node, r)
+		}
+		id := r.Str("id")
+		env.WaitState(key, id, "ready")
+		return headOf(env, id)
+	}
+
+	local := fork("a")
+	env.S.UploadStranded()
+	if local == "" || local == base || !a.HasSnapshot(local) || a.Uploading(local) ||
+		isStored(env, local) || slices.Contains(a.UploadRequests(), local) {
+		t.Fatalf("local fork layer %q did not stay on a, upload requests %v", local, a.UploadRequests())
+	}
+
+	remote := fork("b")
+	if remote == "" || remote == local || !b.HasSnapshot(remote) || !env.S.StoresAll(remote) {
+		t.Fatalf("remote fork did not get its new layer %q", remote)
+	}
+}
+
+func TestNodeRemovalUploadsOnlyNeededLayers(t *testing.T) {
+	env, a, b := twoNodes(t, servertest.NodeOptions{UploadOnRequest: true})
+	key := env.AdminKey
+	id, first := lazyStop(t, env)
+	env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", nil)
+	env.WaitState(key, id, "ready")
+	a.MergeNextSnapshot(id)
+	a.HoldUploads()
+	t.Cleanup(a.ReleaseUploads)
+	obsolete, err := a.PeriodicSnapshot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.LetNewUploadsThrough()
+
+	// Keep the retired layer's only location recorded until removal checks it.
+	allowDelete := make(chan struct{})
+	defer close(allowDelete)
+	a.During("DELETE /v1/snapshots/"+obsolete, func() { <-allowDelete })
+	a.MergeNextSnapshot(id)
+	head := stopUntilArchived(t, env, key, id)
+	parent, _, _, _ := snapRow(t, env, head)
+	base, _, _, _ := snapRow(t, env, parent)
+	_, _, deleted, purged := snapRow(t, env, obsolete)
+	if !deleted || purged || chainHas(env, head, obsolete) || chainHas(env, head, first) {
+		t.Fatalf("expected retired layer %s and older stop %s outside the new chain %s", obsolete, first, head)
+	}
+
+	path := "/api/v1/nodes/" + a.ID
+	if r := env.Do(key, "DELETE", path, nil); r.Status != 409 || r.Code() != "node_holds_snapshots" || r.Str("error.details.snapshots") != "4" {
+		t.Fatalf("removing the node before the four needed layers upload: %s", r)
+	}
+	env.Eventually("old stop and new chain stored", func() bool {
+		return env.S.StoresAll(first) && env.S.StoresAll(head)
+	})
+	want := []string{base, first, parent, head}
+	got := a.UploadRequests()
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(slices.Compact(got), want) || isStored(env, obsolete) {
+		t.Fatalf("upload requests %v, want %v", got, want)
+	}
+	if r := env.Do(key, "DELETE", path, nil); r.Status != 200 {
+		t.Fatalf("removing the node after the uploads: %s", r)
+	}
+	if r := env.Do(key, "GET", "/api/v1/snapshots/"+first+"/download", nil); r.Status != 200 {
+		t.Fatalf("download of the older stop: %s", r)
+	}
+	if r := env.Do(key, "POST", "/api/v1/sandboxes/"+id+"/resume", map[string]any{"placement": map[string]any{"node": "b"}}); r.Status != 202 {
+		t.Fatalf("resume after node removal: %s", r)
+	}
+	env.WaitState(key, id, "ready")
+	if !b.HasSnapshot(head) {
+		t.Fatal("resumed without the latest stop")
+	}
+}
+
 // What needs a stopped disk on the server gets it at once.
 func TestStoppedDiskGoesUpWhenNeeded(t *testing.T) {
 	env, a, b := twoNodes(t, servertest.NodeOptions{UploadOnRequest: true})

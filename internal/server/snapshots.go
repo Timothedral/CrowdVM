@@ -115,9 +115,9 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 		}
 	}
 	// The attempt completes when the blob is stored (afterSnapshotStored);
-	// until then it is in progress (uploading), or waits on its node (a stop).
+	// until then it is in progress, or waits on its node (a stop or local fork).
 	status := "in_progress"
-	if kind == "stop" {
+	if kind == "stop" || kind == "fork" {
 		status = "queued"
 	}
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_at=?, last_snapshot_status=? WHERE id=?`, now, status, sb.ID)
@@ -130,7 +130,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,`+snapDiskCols+`)`,
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
 		s.Bus.Publish(Event{Type: EvSnapshotCreated, SandboxID: sb.ID, SandboxName: sb.Name, OwnerID: sb.OwnerID, OrgID: sb.OrgID, NodeID: nodeID,
-			Data: map[string]any{"snapshotId": ref.ID, "kind": kind, "parentId": ref.ParentID}})
+			Data: map[string]any{"snapshotId": ref.ID, "kind": snapshotTrigger(kind), "parentId": ref.ParentID}})
 	}
 	// The node may have uploaded the blob before we recorded the row.
 	if bi, err := s.Blobs.Stat(store.BlobSnapshot, ref.ID); err == nil {
@@ -552,6 +552,13 @@ func (s *Server) handleGetDeletionOp(c *Ctx) error {
 // Snapshot endpoints
 // ---------------------------------------------------------------------------
 
+func snapshotTrigger(kind string) string {
+	if kind == "fork" {
+		return "live"
+	}
+	return kind
+}
+
 func (s *Server) snapJSON(sn *Snapshot) map[string]any {
 	kind := "incremental"
 	if sn.ParentID == "" {
@@ -566,7 +573,7 @@ func (s *Server) snapJSON(sn *Snapshot) map[string]any {
 		"chainId": nz(sn.ChainID), "createdAt": ts(sn.CreatedAt), "completedAt": ts(sn.CreatedAt), "sizeBytes": sn.SizeBytes,
 		"fileCount": nil, "contentSizeBytes": nil, "contentFileCount": nil, "origin": "captured",
 		// CrowdVM extensions
-		"parentId": nz(sn.ParentID), "imageId": nz(sn.ImageID), "trigger": sn.Kind, "uploaded": sn.UploadedAt != nil, "uploadedAt": up,
+		"parentId": nz(sn.ParentID), "imageId": nz(sn.ImageID), "trigger": snapshotTrigger(sn.Kind), "uploaded": sn.UploadedAt != nil, "uploadedAt": up,
 	}
 }
 
@@ -1124,7 +1131,7 @@ func (s *Server) handleSaveSaved(c *Ctx) error {
 	}
 	if live {
 		s.Go(func(ctx context.Context) {
-			snap, err := s.takeLiveSnapshotID(ctx, sb, pending)
+			snap, err := s.takeLiveSnapshotID(ctx, sb, pending, false)
 			if err != nil {
 				_, _ = s.DB.Exec(`UPDATE saved_snapshots SET status='failed', error=?, pending_snapshot_id=NULL, pending_meta=NULL, saving_since=NULL, updated_at=? WHERE id=? AND status='saving' AND pending_snapshot_id=?`, "snapshot_failed: "+err.Error(), store.Now(), id, pending)
 				return

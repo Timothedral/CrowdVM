@@ -442,7 +442,7 @@ func (s *Server) boot(ctx context.Context, id string, o bootOpts) (err error) {
 			}
 			parent = snap
 		} else {
-			snap, err := s.takeLiveSnapshot(ctx, src)
+			snap, err := s.takeLiveSnapshot(ctx, src, src.NodeID == sb.NodeID)
 			if err != nil {
 				if src.HeadSnapshotID == "" {
 					return fmt.Errorf("fork_failed: %v", err)
@@ -709,11 +709,11 @@ func (s *Server) ensureChain(ctx context.Context, sbID string, node *NodeConn, p
 	return nil
 }
 
-func (s *Server) takeLiveSnapshot(ctx context.Context, sb *Sandbox) (string, error) {
-	return s.takeLiveSnapshotID(ctx, sb, api.NewID(api.PrefixSnapshot, 20))
+func (s *Server) takeLiveSnapshot(ctx context.Context, sb *Sandbox, onRequest bool) (string, error) {
+	return s.takeLiveSnapshotID(ctx, sb, api.NewID(api.PrefixSnapshot, 20), onRequest)
 }
 
-func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string) (string, error) {
+func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string, onRequest bool) (string, error) {
 	node := s.nodes.get(sb.NodeID)
 	if node == nil || !sb.Usable() {
 		return "", errors.New("the source sandbox is not running")
@@ -722,7 +722,7 @@ func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string)
 	defer cancel()
 	var ref proto.SnapshotRef
 	_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_at=?, last_snapshot_status='in_progress' WHERE id=?`, store.Now(), sb.ID)
-	if err := node.Do(cctx, "POST", "/v1/vms/"+sb.ID+"/snapshot", proto.SnapshotRequest{SnapshotID: id}, &ref); err != nil {
+	if err := node.Do(cctx, "POST", "/v1/vms/"+sb.ID+"/snapshot", proto.SnapshotRequest{SnapshotID: id, UploadOnRequest: onRequest}, &ref); err != nil {
 		_, _ = s.DB.Exec(`UPDATE sandboxes SET last_snapshot_status='failed' WHERE id=?`, sb.ID)
 		return "", err
 	}
@@ -732,7 +732,11 @@ func (s *Server) takeLiveSnapshotID(ctx context.Context, sb *Sandbox, id string)
 	if err := s.recordParents(cctx, node, sb.ID, ref.ParentID); err != nil {
 		return "", err
 	}
-	return ref.ID, s.recordSnapshot(sb, ref, node.ID, "live")
+	kind := "live"
+	if onRequest {
+		kind = "fork"
+	}
+	return ref.ID, s.recordSnapshot(sb, ref, node.ID, kind)
 }
 
 // ---------------------------------------------------------------------------
@@ -2359,7 +2363,7 @@ func (s *Server) handleFork(c *Ctx) error {
 		if o.LiveFrom != "" {
 			// The fork copies the source as it is now, not when a node frees
 			// up (bugs-r5-opus 2): take the live snapshot at once.
-			if snap, err := s.takeLiveSnapshot(c.R.Context(), src); err == nil {
+			if snap, err := s.takeLiveSnapshot(c.R.Context(), src, false); err == nil {
 				o.Parent, o.LiveFrom = snap, ""
 			} else {
 				s.Log.Warn("live snapshot for a queued fork failed; it copies the source when placed", "source", src.ID, "err", err)
