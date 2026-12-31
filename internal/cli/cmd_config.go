@@ -252,8 +252,9 @@ CLI compares file contents instead and installs any build that differs.
 
 After other commands the CLI checks the server's version at most every
 6 hours and prints a one-line notice on the terminal when a newer release is
-available. It never installs anything on its own. Turn the check off with
---no-update or CROWDVM_NO_UPDATE=1.`,
+available. It never installs a new CLI on its own. After an update, the next
+command brings the installed crowdvm skill up to date (see crowdvm skill).
+Turn both off with --no-update or CROWDVM_NO_UPDATE=1.`,
 		Example: "  crowdvm self-update\n  crowdvm self-update --check && echo up to date",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

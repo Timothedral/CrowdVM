@@ -573,8 +573,8 @@ your project's AGENTS.md or CLAUDE.md:
 
   crowdvm agent-instructions >> AGENTS.md
 
-The rule points to the crowdvm skill for the details; install that with
-'crowdvm skill install'.
+Most agents do not need it: they load the crowdvm skill by themselves
+('crowdvm skill install'), and updates keep that current.
 
 Usage:
   crowdvm agent-instructions [flags]
@@ -2932,8 +2932,9 @@ CLI compares file contents instead and installs any build that differs.
 
 After other commands the CLI checks the server's version at most every
 6 hours and prints a one-line notice on the terminal when a newer release is
-available. It never installs anything on its own. Turn the check off with
---no-update or CROWDVM_NO_UPDATE=1.
+available. It never installs a new CLI on its own. After an update, the next
+command brings the installed crowdvm skill up to date (see crowdvm skill).
+Turn both off with --no-update or CROWDVM_NO_UPDATE=1.
 
 Usage:
   crowdvm self-update [flags]
@@ -2992,10 +2993,13 @@ integrated agents inside a sandbox already have.
   crowdvm skill install --agent claude   # one agent (claude, codex, opencode, cursor, agents)
   crowdvm skill install --project .      # into this project (.claude/skills, ...)
   crowdvm skill path                     # where it is (or would be) installed
-  crowdvm skill setup                    # the skill plus the rule in each agent's global instructions
+  crowdvm skill setup                    # asks first; the installer runs it
 
-Also give the agent the docs (<server>/llms.txt, <server>/mcp) and the AGENTS.md
-rule from crowdvm agent-instructions.
+After an update of the CLI, its next command updates the installed copies in your
+home folder. It leaves copies you edited alone; 'skill install' replaces those too.
+CROWDVM_AGENT_SETUP=0 turns that off.
+
+Also give the agent the docs (<server>/llms.txt, <server>/mcp).
 
 Usage:
   crowdvm skill [flags]
@@ -3004,7 +3008,7 @@ Usage:
 Available Commands:
   install     Write the crowdvm skill into the agents' skills folders (replaces an older copy)
   path        Print the skill folder of each agent and whether the crowdvm skill is installed there
-  setup       Teach the coding agents on this machine to use CrowdVM (skill + global rule)
+  setup       Teach the coding agents on this machine to use CrowdVM (installs the skill)
 
 Flags:
   -h, --help   help for skill
@@ -3042,10 +3046,9 @@ Flags:
 
 ```text
 Install the crowdvm skill into every coding agent found in your home folder
-and add the CrowdVM rule (crowdvm agent-instructions) to its global instructions:
-~/.claude/CLAUDE.md (Claude Code), ~/.codex/AGENTS.md (Codex) and
-~/.config/opencode/AGENTS.md (OpenCode). Cursor gets the skill only.
-Running it again updates both in place.
+(Claude Code, Codex, OpenCode, Cursor). It writes nothing into CLAUDE.md or
+AGENTS.md, and removes the block that older versions put there.
+After an update of the CLI, its next command updates the installed skills.
 
 Asks first on a terminal. Without one (or with CI set) it only prints the
 command; --yes or CROWDVM_AGENT_SETUP=1 sets up without asking,
@@ -3563,6 +3566,12 @@ Use it instead of 'sleep' and a look at the log.
 A process id counts until the sandbox restarts; then it can be another command's.
 Waiting never stops a command: after --timeout seconds it exits with 124 and the
 command runs on. Cut connections do not end the wait, but --timeout does.
+
+If the machine owner gives notice during the wait, the CLI prints a warning
+to stderr and exits early with 124. Finish or save work before the deadline.
+A move keeps files and ends all processes. Without snapshots, the sandbox
+and its files are erased.
+
 125 = an error of CrowdVM.
 
 Usage:

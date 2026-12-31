@@ -66,8 +66,8 @@ if ($env:CROWDVM_NO_LOGIN -ne '1' -and [Environment]::UserInteractive -and -not 
 } else {
   $Next = 'Run: crowdvm onboard   (open a new terminal first to load the crowdvm function)'
 }
-# Coding agents (Claude Code, Codex, OpenCode, Cursor): offer the crowdvm skill and
-# rule. Asks on the console; without one (or in CI) it prints the command.
+# Coding agents (Claude Code, Codex, OpenCode, Cursor): offer the crowdvm skill.
+# Asks on the console; without one (or in CI) it prints the command.
 Write-Host ''
 & $Cli skill setup --json=false
 if ($LASTEXITCODE -ne 0) { Write-Host 'Set up coding agents later with: crowdvm skill setup' }

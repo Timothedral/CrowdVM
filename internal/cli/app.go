@@ -398,6 +398,7 @@ Run 'crowdvm agent-instructions' for a guide aimed at coding agents.`,
 			if a.Getenv("CROWDVM_JSON") == "1" && !a.jsonSet {
 				a.jsonOut = true
 			}
+			a.refreshSkills(cmd)
 			return nil
 		},
 	}

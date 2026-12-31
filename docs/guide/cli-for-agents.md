@@ -6,20 +6,20 @@ results back and stops the sandbox.
 
 ## Teach the agent
 
-```sh
-crowdvm skill setup                         # every agent on this machine (the installer offers this)
-crowdvm agent-instructions >> AGENTS.md     # or CLAUDE.md, for one repository
-```
+Run `crowdvm skill setup` to install the skill for Claude Code, Codex, OpenCode
+and Cursor found in your home folder. The installer offers this too. Use
+`--yes` to skip the prompt.
 
-`crowdvm skill setup` installs the crowdvm skill into Claude Code, Codex, OpenCode and
-Cursor (the ones found in your home folder) and adds the CrowdVM rule to their global
-instructions: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`.
-The rule sits between `crowdvm:begin`/`crowdvm:end` comments, so running it again updates
-it in place. `--yes` skips the question.
+After any CLI update, your first `crowdvm` command refreshes only existing
+skill copies in your home folder. It skips copies you edited. To disable this
+automatic setup, use `--no-update`, `CROWDVM_NO_UPDATE=1` or `CROWDVM_AGENT_SETUP=0`.
 
-`crowdvm agent-instructions` prints the same rule: when to use a sandbox and the core
-commands. The skill holds the rest (pitfalls, error codes, in-sandbox commands). To pin the
-rule to one repository, keep it in that repository's `AGENTS.md` or `CLAUDE.md`.
+Both setup and automatic refresh remove the old CrowdVM block between
+`crowdvm:begin` and `crowdvm:end` in global `CLAUDE.md` and `AGENTS.md` files.
+They leave everything else untouched and add no global rules.
+
+If your agent lacks skill support, paste the output of `crowdvm agent-instructions`
+into one repository's `AGENTS.md` or `CLAUDE.md`.
 
 ## Sign the agent in
 

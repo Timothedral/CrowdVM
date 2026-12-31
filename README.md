@@ -86,8 +86,7 @@ irm http://<server-ip>:8420/install.ps1 | iex               # Windows
 ```
 
 The dashboard is at `http://<server-ip>:8420/`; its API explorer (`/api-explorer`)
-lists and runs every API route. For coding agents,
-`crowdvm agent-instructions` prints a short guide to paste into `AGENTS.md`.
+lists and runs every API route. Run `crowdvm skill setup` to install the skill for coding agents.
 
 `scripts/dev-cluster.sh up --nodes 2` starts a local server with two nodes for
 development.

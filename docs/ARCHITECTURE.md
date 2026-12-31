@@ -710,7 +710,10 @@ admins can grant credits. Enforcement is optional and off by default.
   `~/.pi/agent/skills`, `~/.config/opencode/skills`, `~/.prime/agent/skills`,
   `~/.kimi-code/skills`, `~/.vibe/skills`, `~/.agents/skills`,
   `~/.hermes/skills`, `~/.openclaw/skills`, `~/.cursor/skills`), keeping
-  the user's edits and deletions.
+  the user's edits and deletions. Outside, the first command of a newer CLI
+  refreshes the copies installed in the home folder (`internal/cli/skill_copy.go`;
+  a `.crowdvm` stamp in each tells edited ones). Nothing is written to CLAUDE.md
+  or AGENTS.md; the block of versions up to 0.1.16 is removed there.
 * **CLI, `push --to` outside home (opus-2 #7):** the extract script in
   `internal/cli/transfer.go` runs as `user`; the files API rightly stays
   limited to `/home/user` and `/tmp` (Boat spec). Fix there: when

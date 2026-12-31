@@ -76,8 +76,8 @@ else
   next="Run: crowdvm onboard   (open a new terminal first to load the shell function)"
 fi
 
-# Coding agents (Claude Code, Codex, OpenCode, Cursor): offer the crowdvm skill and
-# rule. Asks on the terminal; without one (or in CI) it prints the command.
+# Coding agents (Claude Code, Codex, OpenCode, Cursor): offer the crowdvm skill.
+# Asks on the terminal; without one (or in CI) it prints the command.
 # CROWDVM_AGENT_SETUP=1 sets up without asking, CROWDVM_AGENT_SETUP=0 skips.
 echo
 "$CLI" skill setup --json=false <"$TTY" || echo "Set up coding agents later with: crowdvm skill setup"

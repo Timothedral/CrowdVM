@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/crowdvm/crowdvm/skills"
 	"github.com/spf13/cobra"
@@ -54,10 +53,13 @@ integrated agents inside a sandbox already have.
   crowdvm skill install --agent claude   # one agent (claude, codex, opencode, cursor, agents)
   crowdvm skill install --project .      # into this project (.claude/skills, ...)
   crowdvm skill path                     # where it is (or would be) installed
-  crowdvm skill setup                    # the skill plus the rule in each agent's global instructions
+  crowdvm skill setup                    # asks first; the installer runs it
 
-Also give the agent the docs (<server>/llms.txt, <server>/mcp) and the AGENTS.md
-rule from crowdvm agent-instructions.`,
+After an update of the CLI, its next command updates the installed copies in your
+home folder. It leaves copies you edited alone; 'skill install' replaces those too.
+CROWDVM_AGENT_SETUP=0 turns that off.
+
+Also give the agent the docs (<server>/llms.txt, <server>/mcp).`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
@@ -71,7 +73,7 @@ rule from crowdvm agent-instructions.`,
 			if err != nil {
 				return err
 			}
-			return a.installSkills(dirs)
+			return a.installSkills(dirs, project != "")
 		},
 	}
 	path := &cobra.Command{
@@ -136,43 +138,35 @@ func (a *App) skillTargets(agents []string, project string, all bool) ([]string,
 	return out, nil
 }
 
-// installSkills writes every embedded skill into each skills folder.
-func (a *App) installSkills(dirs []string) error {
+// installSkills writes every embedded skill into each skills folder, replacing
+// what is there. In the home folder (not a project) it also takes out the rule
+// that older versions wrote.
+func (a *App) installSkills(dirs []string, project bool) error {
 	for _, d := range dirs {
 		for _, sk := range skills.Names() {
 			dest := filepath.Join(d, sk)
-			n, err := writeSkill(sk, dest)
+			if err := os.RemoveAll(dest); err != nil {
+				return err
+			}
+			if err := writeSkill(sk, dest); err != nil {
+				return err
+			}
+			a.result(map[string]any{"event": "installed", "skill": sk, "path": dest},
+				func() { a.printf("installed %s skill: %s\n", sk, dest) })
+			if project {
+				continue
+			}
+			rules, err := dropRules(dest)
 			if err != nil {
 				return err
 			}
-			a.result(map[string]any{"event": "installed", "skill": sk, "path": dest, "files": n},
-				func() { a.printf("installed %s skill: %s\n", sk, dest) })
+			for _, p := range rules {
+				a.result(map[string]any{"event": "rule_removed", "path": p},
+					func() { a.printf("removed the old CrowdVM block: %s\n", p) })
+			}
 		}
 	}
 	return nil
-}
-
-// writeSkill copies skill name from the embedded skills to dest, replacing an older copy.
-func writeSkill(name, dest string) (int, error) {
-	if err := os.RemoveAll(dest); err != nil {
-		return 0, err
-	}
-	n := 0
-	for p, b := range skills.Files() {
-		rel, ok := strings.CutPrefix(p, name+"/")
-		if !ok {
-			continue
-		}
-		target := filepath.Join(dest, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return n, err
-		}
-		if err := os.WriteFile(target, b, 0o644); err != nil {
-			return n, err
-		}
-		n++
-	}
-	return n, nil
 }
 
 func exists(p string) bool {

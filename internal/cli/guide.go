@@ -47,8 +47,8 @@ your project's AGENTS.md or CLAUDE.md:
 
   crowdvm agent-instructions >> AGENTS.md
 
-The rule points to the crowdvm skill for the details; install that with
-'crowdvm skill install'.`,
+Most agents do not need it: they load the crowdvm skill by themselves
+('crowdvm skill install'), and updates keep that current.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if a.jsonOut && a.jsonSet {

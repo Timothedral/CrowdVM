@@ -1,6 +1,6 @@
 ---
 name: crowdvm
-description: Add compute to this computer with CrowdVM sandboxes, remote persistent Ubuntu VMs with root, Docker and a desktop on the team's own machines. Use them in addition to local compute, not instead of it, unless the user says otherwise - keep running work here and put extra or parallel work on sandboxes (test shards, a second build, variants, other agents), and move work there entirely only when it needs Docker, root or a clean machine, runs untrusted or AI-generated code, must keep running after this session, or needs a browser, GUI or a URL other people can open. Use when local CPU or RAM is busy or short, a build or test suite can be split, work can run in parallel, or the user says to use CrowdVM as availability allows. Also use whenever the user mentions CrowdVM, the `crowdvm` CLI or a sandbox id (`bx_...`), and when you are running inside a CrowdVM sandbox (`CROWDVM_SANDBOX_ID` is set) and need to host a port, keep work across a stop, snapshot or stop the sandbox, or use its desktop.
+description: Need more compute, or did the user mention CrowdVM? Use this skill! Use it when local CPU or RAM is stretched, a build or test suite is slow, you can split work or run jobs in parallel, or you need more agents. Use it for Docker, root, a clean Ubuntu machine, a GPU for rendering or CUDA, untrusted or generated code, jobs that must outlast the session, or a browser, desktop or URL others can open. Use it if you see a sandbox ID like bx_... or if CROWDVM_SANDBOX_ID is set (you are inside a sandbox). Add sandboxes alongside local work and keep short commands local.
 ---
 
 # CrowdVM
@@ -130,7 +130,11 @@ crowdvm stop "$id"                                        # or: crowdvm delete "
   remote command. For anything longer than that limit use `--detach` and
   `crowdvm wait`, which never stops the command. Run the wait in the background if
   your tool can, and you are told the moment the job ends. Otherwise give it a
-  `--timeout` below your tool's limit: exit 124 means still running, wait again.
+  `--timeout` below your tool's limit: on timeout (124), wait again.
+- A move warning on stderr can also end `wait` early (124). Finish or save work
+  before the deadline. Files stay, but all processes end. Restart jobs after the move.
+  To move now, run `crowdvm stop "$id" && crowdvm resume "$id"`.
+  Without snapshots the sandbox is erased. Copy out what you need now.
 - Never loop over `sleep` and a look at the log: `wait` returns within a second.
 - A cut connection, a restarting server or a sleeping laptop does not stop a command or a
   `push`: the CLI reconnects for up to 10 minutes. A command that cannot even start (its

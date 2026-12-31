@@ -310,6 +310,7 @@ crowdvm ci [connect|repos|job|logs|public|unlink]   # GitHub Actions on CrowdVM
 crowdvm feedback [MESSAGE]
 crowdvm agent-instructions          # alias agents-md; short AGENTS.md / CLAUDE.md rule
 crowdvm skill install [--agent A]... [--project DIR]   # this skill, for claude, codex, opencode, cursor, agents
+                                    # a CLI update refreshes installed copies by itself
 crowdvm skill path                  # where it is (or would be) installed
 crowdvm shell-init bash|zsh|fish|powershell
 crowdvm completions [bash|zsh|fish|powershell]

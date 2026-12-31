@@ -233,7 +233,7 @@ func (d *docsState) indexText() string {
 	var b strings.Builder
 	b.WriteString("# CrowdVM\n\n")
 	b.WriteString("> CrowdVM runs persistent Ubuntu VMs (\"sandboxes\") for people and coding agents on machines a team already owns (LAN or Tailscale), with a Boat-compatible CLI (`crowdvm`), HTTP API (" + d.base() + "/api/v1) and SDKs.\n\n")
-	b.WriteString("Give a coding agent the `crowdvm` CLI (signed in with `echo \"$CROWDVM_API_KEY\" | crowdvm login --key-stdin --server " + d.base() + "`), these docs, and the rule from `crowdvm agent-instructions` in AGENTS.md or CLAUDE.md.\n\n")
+	b.WriteString("Give a coding agent the `crowdvm` CLI (signed in with `echo \"$CROWDVM_API_KEY\" | crowdvm login --key-stdin --server " + d.base() + "`), the crowdvm skill (`crowdvm skill install`) and these docs. An agent without skills gets the rule from `crowdvm agent-instructions` in AGENTS.md.\n\n")
 	b.WriteString("- Docs MCP server (search and read pages): " + d.base() + "/mcp (for example `claude mcp add --transport http crowdvm-docs " + d.base() + "/mcp`)\n")
 	b.WriteString("- All pages in one file: " + d.base() + "/llms-full.txt\n")
 	b.WriteString("- One page as Markdown: " + d.base() + "/docs/<page>.md\n")
