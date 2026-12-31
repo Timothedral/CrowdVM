@@ -120,6 +120,12 @@ func (s *Server) OpenRunAfterRequeue(id string) {
 	}
 }
 
+func SetSavingTimeout(d time.Duration) func() {
+	old := savingTimeout
+	savingTimeout = d
+	return func() { savingTimeout = old }
+}
+
 // SetChainTouch sets chainTouch and returns the restore function (tests).
 func SetChainTouch(d time.Duration) func() {
 	old := chainTouch

@@ -762,8 +762,8 @@ type savedMeta struct {
 	SavedBy         string            `json:"savedBy"`
 }
 
-// savingTimeout: a save that has not stored its disk by then failed.
-const savingTimeout = 2 * time.Hour
+// savingTimeout is how long a save can go without upload progress.
+var savingTimeout = 2 * time.Hour
 
 func init() {
 	store.Register("snapverify", store.Migration{Version: 1, SQL: `ALTER TABLE snapshots ADD COLUMN verified_at INTEGER`})
@@ -894,11 +894,43 @@ func (s *Server) savedJSON(v *savedSnap) map[string]any {
 	return m
 }
 
-// expireSaves fails saves that never stored their disk.
+// expireSaves fails saves whose disk has stopped making progress.
 func (s *Server) expireSaves() {
-	cut := store.Now() - savingTimeout.Milliseconds()
-	_, _ = s.DB.Exec(`UPDATE saved_snapshots SET status='failed', error='save_timeout: the snapshot was not stored in time', pending_snapshot_id=NULL, pending_meta=NULL, saving_since=NULL, updated_at=?
-WHERE status='saving' AND COALESCE(saving_since, updated_at)<?`, store.Now(), cut)
+	now := store.Now()
+	cut := now - savingTimeout.Milliseconds()
+	// Partial uploads do not survive a restart: give their nodes a fresh
+	// window to reconnect and start sending again.
+	rows, err := s.DB.Query(`SELECT id,COALESCE(pending_snapshot_id,''),COALESCE(saving_since,updated_at)
+		FROM saved_snapshots WHERE status='saving' AND COALESCE(saving_since,updated_at)<?
+		AND (updated_at>? OR ?<?)`, cut, s.startedAt, s.startedAt, cut)
+	if err != nil {
+		return
+	}
+	type save struct {
+		id, pending string
+		since       int64
+	}
+	var overdue []save
+	for rows.Next() {
+		var v save
+		if rows.Scan(&v.id, &v.pending, &v.since) == nil {
+			overdue = append(overdue, v)
+		}
+	}
+	rows.Close()
+	for _, v := range overdue {
+		if s.snapshotUploadProgress(v.pending) >= cut {
+			continue
+		}
+		if s.snapshotChainStored(v.pending) {
+			s.completeSaves() // the server may have restarted after recording the last layer
+			continue
+		}
+		_, _ = s.DB.Exec(`UPDATE saved_snapshots SET status='failed', error='save_timeout: the snapshot was not stored in time',
+			pending_snapshot_id=NULL, pending_meta=NULL, saving_since=NULL, updated_at=?
+			WHERE id=? AND status='saving' AND pending_snapshot_id IS NULLIF(?,'') AND COALESCE(saving_since,updated_at)=?`,
+			now, v.id, v.pending, v.since)
+	}
 }
 
 // savedSnapshotFailed marks saves waiting for snapID failed; the last good

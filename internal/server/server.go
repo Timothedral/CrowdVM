@@ -293,7 +293,8 @@ type Server struct {
 	nodes  *nodeRegistry
 	nodeH  http.Handler
 	// leaving: node id -> the token of its pending offline timer (nodeLeft).
-	leaving sync.Map
+	leaving         sync.Map
+	snapshotUploads sync.Map // node ID -> last received snapshot bytes (atomic.Int64, ms)
 
 	schedMu  sync.Mutex
 	places   taskPlaces  // tasks.go

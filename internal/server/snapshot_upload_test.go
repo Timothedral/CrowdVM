@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crowdvm/crowdvm/internal/proto"
+	"github.com/crowdvm/crowdvm/internal/server"
 	"github.com/crowdvm/crowdvm/internal/server/servertest"
 	"github.com/crowdvm/crowdvm/internal/server/store"
 )
@@ -48,6 +50,111 @@ func TestFailedNamedSnapshot(t *testing.T) {
 				t.Fatalf("create from failed save: %s", r)
 			}
 		})
+	}
+}
+
+func TestNamedSnapshotKeepsUploadingPastTimeout(t *testing.T) {
+	t.Cleanup(server.SetSavingTimeout(400 * time.Millisecond))
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{NoUpload: true})
+	layer := startPendingSave(t, env)
+	streamSnapshot(t, env, n, layer, 40*time.Millisecond, 16)
+	env.WaitFor(env.AdminKey, "/api/v1/saved-snapshots/slow", "snapshot.status", 5*time.Second, "ready")
+}
+
+func TestNamedSnapshotTimesOutWithoutUploadProgress(t *testing.T) {
+	for _, disconnected := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stalled", true: "node-offline"}[disconnected], func(t *testing.T) {
+			t.Cleanup(server.SetSavingTimeout(400 * time.Millisecond))
+			env := servertest.New(t)
+			n := env.StartNode(servertest.NodeOptions{})
+			n.HoldUploads()
+			t.Cleanup(n.ReleaseUploads)
+			layer := startPendingSave(t, env)
+			if disconnected {
+				n.Disconnect()
+			} else if !n.Uploading(layer) {
+				t.Fatal("snapshot upload is not in flight")
+			}
+			r := env.WaitFor(env.AdminKey, "/api/v1/saved-snapshots/slow", "snapshot.status", 5*time.Second, "failed")
+			if !strings.HasPrefix(r.Str("snapshot.error"), "save_timeout:") {
+				t.Fatalf("save failed for another reason: %s", r)
+			}
+		})
+	}
+}
+
+func TestPendingSaveGetsNewUploadWindowAfterRestart(t *testing.T) {
+	env := servertest.New(t)
+	n := env.StartNode(servertest.NodeOptions{NoUpload: true})
+	layer := startPendingSave(t, env)
+	// The upload window elapsed while the server was down.
+	if _, err := env.S.DB.Exec(`UPDATE saved_snapshots SET saving_since=1, updated_at=1 WHERE name='slow'`); err != nil {
+		t.Fatal(err)
+	}
+	restartServer(t, env, nil)
+	env.S.Reap()
+	if r := env.Do(env.AdminKey, "GET", "/api/v1/saved-snapshots/slow", nil); r.Str("snapshot.status") != "saving" {
+		t.Fatalf("save after restart: %s", r)
+	}
+	if err := n.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	streamSnapshot(t, env, n, layer, time.Millisecond, 1)
+	env.WaitFor(env.AdminKey, "/api/v1/saved-snapshots/slow", "snapshot.status", 5*time.Second, "ready")
+}
+
+func startPendingSave(t *testing.T, env *servertest.Env) string {
+	t.Helper()
+	id := createSandbox(t, env, env.AdminKey, nil)
+	env.WaitState(env.AdminKey, id, "ready")
+	if r := env.Do(env.AdminKey, "POST", "/api/v1/saved-snapshots", map[string]any{"sandboxId": id, "name": "slow"}); r.Status != 202 {
+		t.Fatalf("save: %s", r)
+	}
+	var layer string
+	env.Eventually("save's snapshot recorded", func() bool {
+		layer = pendingOf(env, "slow")
+		_, err := env.S.SnapshotByID(layer)
+		return err == nil
+	})
+	return layer
+}
+
+// Send one PUT in pieces so no layer completes during the idle window.
+func streamSnapshot(t *testing.T, env *servertest.Env, n *servertest.FakeNode, layer string, interval time.Duration, chunks int) {
+	t.Helper()
+	body, writer := io.Pipe()
+	defer writer.Close()
+	client := &http.Client{Timeout: 5 * time.Second}
+	req, err := http.NewRequest("PUT", env.URL+"/node/v1/blobs/snapshot/"+layer, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = int64(chunks)
+	req.Header.Set("Authorization", "Bearer "+n.Token)
+	done := make(chan error, 1)
+	go func() {
+		resp, err := client.Do(req)
+		if err == nil {
+			data, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				err = fmt.Errorf("upload: %d %s", resp.StatusCode, data)
+			}
+		}
+		done <- err
+	}()
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for range chunks {
+		<-tick.C
+		if _, err := io.WriteString(writer, "x"); err != nil {
+			t.Fatalf("streaming snapshot: %v (request: %v)", err, <-done)
+		}
+	}
+	writer.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

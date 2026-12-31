@@ -849,7 +849,18 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request) {
 	defer room.Close()
 	m := s.diag.meter(blobFlow(kind), false)
 	m.f.n.Add(1)
-	bi, err := s.Blobs.Put(kind, id, &meteredBody{r.Body, m.up}, blobSHA(r), room)
+	received := m.up
+	if kind == store.BlobSnapshot {
+		value, _ := s.snapshotUploads.LoadOrStore(nodeFrom(r).ID, new(atomic.Int64))
+		last := value.(*atomic.Int64)
+		received = func(n int) {
+			m.up(n)
+			if n > 0 {
+				last.Store(store.Now())
+			}
+		}
+	}
+	bi, err := s.Blobs.Put(kind, id, &meteredBody{r.Body, received}, blobSHA(r), room)
 	if err != nil {
 		writeRawJSON(w, blobErrStatus(err), map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -1382,6 +1393,7 @@ func (s *Server) handleDeleteNode(c *Ctx) error {
 		_ = s.DB.QueryRow(`SELECT COUNT(*) FROM snapshot_locations WHERE node_id=?`, n.ID).Scan(&kept)
 	}
 	_, _ = s.DB.Exec(`DELETE FROM nodes WHERE id=?`, n.ID)
+	s.snapshotUploads.Delete(n.ID)
 	_, _ = s.DB.Exec(`DELETE FROM node_evacuations WHERE node_id=?`, n.ID)
 	s.earnMu.Lock()
 	delete(s.earned, n.ID)
